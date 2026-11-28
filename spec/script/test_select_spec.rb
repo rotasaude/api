@@ -1,0 +1,149 @@
+require "json"
+require "open3"
+require "tmpdir"
+require "fileutils"
+require_relative "../../script/test_select"
+
+RSpec.describe TestSelect do
+  around { |ex| Dir.mktmpdir { |dir| @root = dir; ex.run } }
+
+  CORE = %w[spec/invariants/i_spec.rb spec/support/s_spec.rb].freeze
+
+  before do
+    %w[spec/invariants/i_spec.rb spec/support/s_spec.rb spec/models/a_spec.rb
+       spec/services/dental/x_spec.rb spec/requests/pharmacy/lookup_spec.rb
+       spec/requests/dental/ficha_spec.rb spec/tasks/city_spec.rb
+       spec/script/test_summary_spec.rb spec/i18n/pt_spec.rb].each do |f|
+      FileUtils.mkdir_p(File.dirname(File.join(@root, f)))
+      File.write(File.join(@root, f), "")
+    end
+  end
+
+  let(:map) do
+    { "sha" => "abc", "generated_at" => "2026-11-28T03:00:00Z",
+      "files" => { "app/models/a.rb" => ["spec/models/a_spec.rb"],
+                   "app/models/gone.rb" => ["./spec/models/a_spec.rb"],
+                   "app/models/vazio.rb" => [] } }
+  end
+
+  def select_for(*changed, routes_diff: "")
+    described_class.call(changed: changed, map: map, root: @root, routes_diff: routes_diff)
+  end
+
+  it "usa o mapa para um app/ conhecido, com o núcleo" do
+    r = select_for("app/models/a.rb")
+
+    expect(r.full).to be false
+    expect(r.specs).to eq((["spec/models/a_spec.rb"] + CORE).sort)
+    expect(r.reasons).to include("mapa: app/models/a.rb → 1 specs", "núcleo")
+    expect(r.map_sha).to eq("abc")
+    expect(r.map_generated_at).to eq("2026-11-28T03:00:00Z")
+  end
+
+  it "usa o mapa mesmo para arquivo apagado em disco" do
+    expect(select_for("app/models/gone.rb").specs).to include("spec/models/a_spec.rb")
+  end
+
+  it "cai no diretório espelhado quando está fora do mapa" do
+    r = select_for("app/services/dental/novo.rb")
+
+    expect(r.full).to be false
+    expect(r.specs).to include("spec/services/dental/x_spec.rb")
+    expect(r.reasons).to include(a_string_starting_with("sem mapa: app/services/dental/novo.rb"))
+  end
+
+  it "cai no espelho quando o mapa tem lista vazia" do
+    expect(select_for("app/models/vazio.rb").specs).to include("spec/models/a_spec.rb")
+  end
+
+  it "pede suíte completa sem spec espelhado" do
+    expect(select_for("app/services/zzz/novo.rb").full).to be true
+  end
+
+  it "pede suíte completa para arquivo transversal" do
+    %w[db/migrate/1_x.rb Gemfile spec/support/foo.rb bin/test Dockerfile.dev].each do |f|
+      r = select_for(f)
+      expect(r.full).to be(true), f
+      expect(r.reasons).to include("suíte completa: #{f} (transversal)")
+    end
+  end
+
+  it "só roda o núcleo para documentação" do
+    r = select_for("README.md", ".github/x.yml")
+
+    expect(r.full).to be false
+    expect(r.specs).to eq(CORE.sort)
+  end
+
+  it "roda o próprio spec alterado e ignora o apagado" do
+    r = select_for("spec/models/a_spec.rb", "spec/models/apagado_spec.rb")
+
+    expect(r.specs).to include("spec/models/a_spec.rb")
+    expect(r.specs).not_to include("spec/models/apagado_spec.rb")
+    expect(r.full).to be false
+  end
+
+  it "resolve config/routes.rb pelos identificadores do diff" do
+    r = select_for("config/routes.rb", routes_diff: "+    resources :pharmacy\n")
+
+    expect(r.full).to be false
+    expect(r.specs).to include("spec/requests/pharmacy/lookup_spec.rb")
+    expect(r.specs).not_to include("spec/requests/dental/ficha_spec.rb")
+  end
+
+  it "pede suíte completa em config/routes.rb sem identificador ou sem spec" do
+    expect(select_for("config/routes.rb").full).to be true
+    expect(select_for("config/routes.rb", routes_diff: "+  get :nada_aqui\n").full).to be true
+  end
+
+  it "resolve views, locales, tasks e scripts" do
+    expect(select_for("app/views/pharmacy/x.erb").specs).to include("spec/requests/pharmacy/lookup_spec.rb")
+    expect(select_for("config/locales/pt.yml").specs).to include("spec/i18n/pt_spec.rb")
+    expect(select_for("lib/tasks/city.rake").specs).to include("spec/tasks/city_spec.rb")
+    expect(select_for("script/test_summary.rb").specs).to include("spec/script/test_summary_spec.rb")
+  end
+
+  it "pede suíte completa quando views, locale, task ou script não têm spec" do
+    %w[app/views/zzz/x.erb config/locales/zzz.pt.yml lib/tasks/zzz.rake script/zzz.rb].each do |f|
+      expect(select_for(f).full).to be(true), f
+    end
+  end
+
+  it "pede suíte completa e avisa para arquivo sem regra" do
+    r = select_for("Procfile")
+
+    expect(r.full).to be true
+    expect(r.reasons).to include("suíte completa: Procfile (sem regra — acrescente uma)")
+  end
+
+  it "conta cada spec uma vez, com prioridade mapa > núcleo > outros" do
+    r = select_for("app/models/a.rb", "spec/models/a_spec.rb", "spec/script/test_summary_spec.rb")
+
+    expect(r.counts).to eq("map" => 1, "core" => 2, "other" => 1)
+  end
+
+  describe "CLI" do
+    let(:script) { File.expand_path("../../script/test_select.rb", __dir__) }
+
+    it "imprime o JSON com exit 0" do
+      map_path = File.join(@root, "map.json")
+      File.write(map_path, JSON.generate(map))
+      out, status = Open3.capture2("ruby", script, "--map", map_path, "--root", @root,
+                                   stdin_data: "app/models/a.rb\n\n./README.md\n")
+      json = JSON.parse(out)
+
+      expect(status.exitstatus).to eq(0)
+      expect(json.keys).to match_array(%w[full specs reasons map_sha map_generated_at counts])
+      expect(json["specs"]).to include("spec/models/a_spec.rb")
+      expect(json["counts"]["map"]).to eq(1)
+    end
+
+    it "sai com 2 e erro quando o mapa não existe" do
+      out, status = Open3.capture2("ruby", script, "--map", File.join(@root, "nada.json"), "--root", @root,
+                                   stdin_data: "")
+
+      expect(status.exitstatus).to eq(2)
+      expect(JSON.parse(out)).to eq("error" => "sem mapa")
+    end
+  end
+end
