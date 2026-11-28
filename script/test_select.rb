@@ -81,7 +81,8 @@ module TestSelect
     elsif file == "config/routes.rb"
       routes(file, st, routes_diff)
     elsif (m = file.match(%r{\Aapp/views/([^/]+)/}))
-      found(st, file, "view", glob(st[:root], ["spec/requests/#{m[1]}/**/*_spec.rb", "spec/**/#{m[1]}/**/*_spec.rb"]))
+      views = glob(st[:root], ["spec/requests/#{m[1]}/**/*_spec.rb", "spec/**/#{m[1]}/**/*_spec.rb"])
+      found(st, file, "view", useful(st, views))
     elsif (m = file.match(%r{\Aconfig/locales/([^/.]+)\..*\.?yml\z}))
       found(st, file, "locale", all_specs(st).select { |s| s.include?(m[1]) })
     elsif (m = file.match(%r{\Alib/tasks/([^/]+)\.rake\z}))
@@ -113,31 +114,58 @@ module TestSelect
     st[:reasons] << "#{kind}: #{file} → #{specs.size} specs"
   end
 
+  # Mapa útil (não só núcleo) decide; senão, o espelho. O spec de mesmo nome
+  # entra sempre que existir.
   def ruby_source(file, st)
-    mapped = existing(st, st[:files][file] || [])
-    unless mapped.empty?
+    listed = existing(st, st[:files][file] || [])
+    mapped = useful(st, listed)
+    if mapped.empty?
+      chosen = mirror(file, st, listed.empty? ? "sem mapa" : "mapa só com núcleo")
+      same_name(file, st, chosen, st[:other]) if chosen
+    else
       st[:map].merge(mapped)
       st[:reasons] << "mapa: #{file} → #{mapped.size} specs"
+      same_name(file, st, mapped, st[:map])
+    end
+  end
+
+  # Specs do diretório espelhado em spec/ (ou do glob de fallback); nil se foi
+  # para a suíte completa.
+  def mirror(file, st, label)
+    dir = File.dirname(file)
+    if dir == "app"
+      full!(st, file, "sem espelho")
       return
     end
 
-    dir = File.dirname(file)
-    return full!(st, file, "sem espelho") if dir == "app"
-
-    mirror = dir.sub(%r{\A(app|lib)(/|\z)}) { $1 == "app" ? "spec/" : "spec/lib#{$2}" }
-    specs = useful(st, glob(st[:root], ["#{mirror}/**/*_spec.rb"]))
+    target = dir.sub(%r{\A(app|lib)(/|\z)}) { $1 == "app" ? "spec/" : "spec/lib#{$2}" }
+    specs = useful(st, glob(st[:root], ["#{target}/**/*_spec.rb"]))
+    reason = "#{label}: #{file} → #{target}"
     if specs.empty?
       fallback = "spec/**/#{File.basename(dir)}"
       specs = useful(st, glob(st[:root], ["#{fallback}/**/*_spec.rb"]))
-      return full!(st, file, "sem spec espelhado") if specs.empty?
-
-      st[:other].merge(specs)
-      st[:reasons] << "sem mapa: #{file} → #{fallback} (espelho #{mirror} vazio)"
-      return
+      if specs.empty?
+        full!(st, file, "sem spec espelhado")
+        return
+      end
+      reason = "#{label}: #{file} → #{fallback} (espelho #{target} vazio)"
     end
 
     st[:other].merge(specs)
-    st[:reasons] << "sem mapa: #{file} → #{mirror}"
+    st[:reasons] << reason
+    specs
+  end
+
+  # app/<tipo>/<ns…>/x.rb → spec/<tipo>/<ns…>/x_spec.rb; lib/<ns…>/x.rb → spec/lib/<ns…>/x_spec.rb.
+  def same_name(file, st, chosen, bucket)
+    spec = case file
+           when %r{\Aapp/([^/]+)/(.+)\.rb\z} then "spec/#{$1}/#{$2}_spec.rb"
+           when %r{\Alib/(.+)\.rb\z} then "spec/lib/#{$1}_spec.rb"
+           end
+    return if spec.nil? || chosen.include?(spec) || existing(st, [spec]).empty?
+
+    bucket << spec
+    st[:reasons] << "mesmo nome: #{spec}"
   end
 
   # Um conjunto que só tem specs do núcleo não diz nada sobre a mudança.
