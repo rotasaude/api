@@ -134,4 +134,20 @@ RSpec.describe "Sessão do cidadão com os interruptores", type: :request do
     get "/citizen/session"
     expect(JSON.parse(response.body)["features"]).not_to include("rnds_regulation")
   end
+
+  # Módulo 27 (CITIZEN_HIDDEN; Q17): a sessão nunca traz os interruptores de insumos.
+  it "GET /citizen/session nunca traz pharmacy_supplies nem supply_programs" do
+    city = home_visit_city!
+    sign_in_citizen
+    allow(Platform::Features).to receive(:missing).and_wrap_original do |original, *args, **kwargs|
+      %w[pharmacy_supplies supply_programs].include?(args[1].to_s) ? [] : original.call(*args, **kwargs)
+    end
+    maintainer = ledi_maintainer!
+    %w[pharmacy_supplies supply_programs].each do |key|
+      Platform::Features.set!(city: city, key: key, enabled: true, maintainer: maintainer)
+      expect(Platform::Features.usable?(city, key)).to be(true)
+    end
+    get "/citizen/session"
+    expect(JSON.parse(response.body)["features"]).not_to include("pharmacy_supplies", "supply_programs")
+  end
 end

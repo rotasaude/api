@@ -254,7 +254,14 @@ module Platform
       # 26c: decisões 11 e 15; desligar mantém as linhas e para o envio.
       Entry.new(key: "rnds_regulation",
                 description: "Envio da regulação à RNDS",
-                requires: %w[feature:care_regulation credential:rnds_regulation ibge_code uf])
+                requires: %w[feature:care_regulation credential:rnds_regulation ibge_code uf]),
+      # Módulo 27, insumos: sem cascata; desligar não apaga inscrição nem lote.
+      Entry.new(key: "pharmacy_supplies",
+                description: "Insumos na farmácia",
+                requires: %w[feature:pharmacy]),
+      Entry.new(key: "supply_programs",
+                description: "Programas de insumos (diabetes e estomia)",
+                requires: %w[feature:pharmacy_supplies feature:clinical_record])
     ].freeze
 
     KEYS = CATALOG.map(&:key).freeze
@@ -262,7 +269,8 @@ module Platform
     # mesmo ligadas e utilizáveis. Lista de exclusão: todo módulo futuro com
     # interruptor sensível acrescenta a sua chave aqui.
     CITIZEN_HIDDEN = %w[psychosocial_care collective_activities vector_control zoonoses
-                        bnafar bnafar_medications bnafar_vector_supplies bnafar_vaccines rnds_regulation].freeze
+                        bnafar bnafar_medications bnafar_vector_supplies bnafar_vaccines rnds_regulation
+                        pharmacy_supplies supply_programs].freeze
     class UnknownFeature < StandardError; end
 
     UNREACHABLE = [ "city_unreachable" ].freeze
