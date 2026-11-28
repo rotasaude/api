@@ -122,6 +122,50 @@ RSpec.describe TestSelect do
     expect(r.counts).to eq("map" => 1, "core" => 2, "other" => 1)
   end
 
+  it "informa exatamente a regra que decidiu (mapa)" do
+    expect(select_for("app/models/a.rb").reasons).to eq(["mapa: app/models/a.rb → 1 specs", "núcleo"])
+  end
+
+  it "nomeia o glob de fallback realmente usado" do
+    FileUtils.mkdir_p(File.join(@root, "spec/controllers/x"))
+    r = select_for("app/controllers/pharmacy/n.rb")
+
+    expect(r.specs).to include("spec/requests/pharmacy/lookup_spec.rb")
+    expect(r.reasons).to include(
+      "sem mapa: app/controllers/pharmacy/n.rb → spec/**/pharmacy (espelho spec/controllers/pharmacy vazio)"
+    )
+  end
+
+  it "vai a suíte completa quando o fallback só acha specs do núcleo" do
+    FileUtils.mkdir_p(File.join(@root, "spec/invariants/zed"))
+    File.write(File.join(@root, "spec/invariants/zed/z_spec.rb"), "")
+
+    expect(select_for("app/services/zed/n.rb").full).to be true
+  end
+
+  it "transversal vence o mapa" do
+    map["files"]["app/models/current.rb"] = ["spec/models/a_spec.rb"]
+    map["files"]["app/jobs/concerns/x.rb"] = ["spec/models/a_spec.rb"]
+
+    %w[app/models/current.rb app/jobs/concerns/x.rb].each do |f|
+      expect(select_for(f).reasons).to include("suíte completa: #{f} (transversal)")
+    end
+  end
+
+  it "explica documentação e spec alterado/apagado" do
+    expect(select_for("app/models/notes.md").reasons).to include("docs: app/models/notes.md → só núcleo")
+    expect(select_for("spec/models/a_spec.rb").reasons).to include("spec alterado: spec/models/a_spec.rb")
+    expect(select_for("spec/models/zz_spec.rb").reasons).to include(a_string_starting_with("spec apagado:"))
+  end
+
+  it "vai a suíte completa para app/x.rb de nível superior, sem // nos caminhos" do
+    r = select_for("app/x.rb")
+
+    expect(r.full).to be true
+    expect(r.reasons).to include("suíte completa: app/x.rb (sem espelho)")
+    expect(r.specs.grep(%r{//})).to be_empty
+  end
+
   describe "CLI" do
     let(:script) { File.expand_path("../../script/test_select.rb", __dir__) }
 
@@ -136,6 +180,17 @@ RSpec.describe TestSelect do
       expect(json.keys).to match_array(%w[full specs reasons map_sha map_generated_at counts])
       expect(json["specs"]).to include("spec/models/a_spec.rb")
       expect(json["counts"]["map"]).to eq(1)
+    end
+
+    it "sai com 2 para mapa ilegível ou com files que não é Hash" do
+      ["{nao json", "{}", '{"files": []}', '{"files": "x"}', "[]"].each do |body|
+        path = File.join(@root, "bad.json")
+        File.write(path, body)
+        out, status = Open3.capture2("ruby", script, "--map", path, "--root", @root, stdin_data: "")
+
+        expect(status.exitstatus).to eq(2), body
+        expect(JSON.parse(out)).to eq("error" => "sem mapa")
+      end
     end
 
     it "sai com 2 e erro quando o mapa não existe" do
