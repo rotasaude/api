@@ -31,11 +31,11 @@ module TestSelect
   module_function
 
   def call(changed:, map:, root:, routes_diff: "")
-    files = (map["files"] || {}).each_with_object({}) do |(k, v), h|
+    files = map["files"].each_with_object({}) do |(k, v), h|
       h[norm(k)] = Array(v).map { |s| norm(s) }
     end
-    st = { root: root, files: files, full: false, reasons: [], map: Set.new, other: Set.new }
     core = glob(root, CORE_GLOBS)
+    st = { root: root, files: files, full: false, reasons: [], map: Set.new, other: Set.new, core: core.to_set }
 
     changed.map { |f| norm(f) }.reject(&:empty?).uniq.each { |f| apply(f, st, routes_diff) }
 
@@ -46,7 +46,7 @@ module TestSelect
   end
 
   def norm(path)
-    path.to_s.strip.sub(%r{\A(\./)+}, "")
+    path.to_s.strip.sub(%r{\A(\./)+}, "").squeeze("/")
   end
 
   def glob(root, patterns)
@@ -73,9 +73,9 @@ module TestSelect
     if TRANSVERSAL.any? { |re| re.match?(file) }
       full!(st, file, "transversal")
     elsif DOCS.any? { |re| re.match?(file) }
-      nil
+      st[:reasons] << "docs: #{file} → só núcleo"
     elsif file.end_with?("_spec.rb") && file.start_with?("spec/")
-      st[:other].merge(existing(st, [file]))
+      spec_alterado(file, st)
     elsif file.end_with?(".rb") && file.start_with?("app/", "lib/") && !file.start_with?("app/views/", "lib/tasks/")
       ruby_source(file, st)
     elsif file == "config/routes.rb"
@@ -90,6 +90,15 @@ module TestSelect
       found(st, file, "script", glob(st[:root], ["spec/script/#{m[1]}_spec.rb"]))
     else
       full!(st, file, "sem regra — acrescente uma")
+    end
+  end
+
+  def spec_alterado(file, st)
+    if existing(st, [file]).empty?
+      st[:reasons] << "spec apagado: #{file} (fora da seleção)"
+    else
+      st[:other] << file
+      st[:reasons] << "spec alterado: #{file}"
     end
   end
 
@@ -113,13 +122,27 @@ module TestSelect
     end
 
     dir = File.dirname(file)
+    return full!(st, file, "sem espelho") if dir == "app"
+
     mirror = dir.sub(%r{\A(app|lib)(/|\z)}) { $1 == "app" ? "spec/" : "spec/lib#{$2}" }
-    specs = glob(st[:root], ["#{mirror}/**/*_spec.rb"])
-    specs = glob(st[:root], ["spec/**/#{File.basename(dir)}/**/*_spec.rb"]) if specs.empty?
-    return full!(st, file, "sem spec espelhado") if specs.empty?
+    specs = useful(st, glob(st[:root], ["#{mirror}/**/*_spec.rb"]))
+    if specs.empty?
+      fallback = "spec/**/#{File.basename(dir)}"
+      specs = useful(st, glob(st[:root], ["#{fallback}/**/*_spec.rb"]))
+      return full!(st, file, "sem spec espelhado") if specs.empty?
+
+      st[:other].merge(specs)
+      st[:reasons] << "sem mapa: #{file} → #{fallback} (espelho #{mirror} vazio)"
+      return
+    end
 
     st[:other].merge(specs)
     st[:reasons] << "sem mapa: #{file} → #{mirror}"
+  end
+
+  # Um conjunto que só tem specs do núcleo não diz nada sobre a mudança.
+  def useful(st, specs)
+    specs.all? { |s| st[:core].include?(s) } ? [] : specs
   end
 
   def routes(file, st, routes_diff)
@@ -158,7 +181,7 @@ module TestSelect
     return unless path && File.file?(path)
 
     data = JSON.parse(File.read(path, encoding: "UTF-8"))
-    data.is_a?(Hash) ? data : nil
+    data.is_a?(Hash) && data["files"].is_a?(Hash) ? data : nil
   rescue JSON::ParserError
     nil
   end
