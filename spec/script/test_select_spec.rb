@@ -166,6 +166,62 @@ RSpec.describe TestSelect do
     expect(r.specs.grep(%r{//})).to be_empty
   end
 
+  describe "mapa só com núcleo e spec de mesmo nome" do
+    def touch(*files)
+      files.each do |f|
+        FileUtils.mkdir_p(File.dirname(File.join(@root, f)))
+        File.write(File.join(@root, f), "")
+      end
+    end
+
+    it "ignora a entrada do mapa que só aponta para o núcleo e usa o espelho" do
+      touch("spec/models/z_spec.rb")
+      map["files"]["app/models/z.rb"] = ["spec/invariants/i_spec.rb"]
+      r = select_for("app/models/z.rb")
+
+      expect(r.full).to be false
+      expect(r.specs).to include("spec/models/z_spec.rb")
+      expect(r.reasons).not_to include(a_string_starting_with("mapa: app/models/z.rb"))
+      expect(r.reasons).to include("mapa só com núcleo: app/models/z.rb → spec/models")
+    end
+
+    it "vai a suíte completa quando o mapa só tem núcleo e o espelho não tem spec" do
+      map["files"]["app/services/qqq/n.rb"] = ["spec/invariants/i_spec.rb"]
+
+      expect(select_for("app/services/qqq/n.rb").full).to be true
+    end
+
+    it "acrescenta o spec de mesmo nome ao que o mapa trouxe" do
+      touch("spec/models/y_spec.rb")
+      map["files"]["app/models/y.rb"] = ["spec/requests/pharmacy/lookup_spec.rb"]
+      r = select_for("app/models/y.rb")
+
+      expect(r.specs).to include("spec/requests/pharmacy/lookup_spec.rb", "spec/models/y_spec.rb")
+      expect(r.reasons).to include("mapa: app/models/y.rb → 1 specs", "mesmo nome: spec/models/y_spec.rb")
+      expect(r.counts).to eq("map" => 2, "core" => 2, "other" => 0)
+    end
+
+    it "acrescenta o spec de mesmo nome de lib/ em spec/lib/" do
+      touch("spec/lib/foo/bar_spec.rb")
+      map["files"]["lib/foo/bar.rb"] = ["spec/requests/pharmacy/lookup_spec.rb"]
+      r = select_for("lib/foo/bar.rb")
+
+      expect(r.specs).to include("spec/lib/foo/bar_spec.rb")
+      expect(r.reasons).to include("mesmo nome: spec/lib/foo/bar_spec.rb")
+    end
+
+    it "não repete a razão quando o spec de mesmo nome já veio da regra" do
+      expect(select_for("app/models/a.rb").reasons.grep(/mesmo nome/)).to be_empty
+    end
+
+    it "vai a suíte completa para view de diretório com nome do núcleo" do
+      r = select_for("app/views/invariants/x.erb")
+
+      expect(r.full).to be true
+      expect(r.reasons).to include("suíte completa: app/views/invariants/x.erb (view sem spec)")
+    end
+  end
+
   describe "CLI" do
     let(:script) { File.expand_path("../../script/test_select.rb", __dir__) }
 
