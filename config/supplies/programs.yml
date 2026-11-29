@@ -1,0 +1,7 @@
+# Programas de insumos (módulo 27): CIDs que abrem cada um. Os grupos vêm de
+# Supplies::Catalog::PROGRAM_GROUPS. `cid_prefixes` vazio aceita qualquer
+# CID-10 válido (estomia, D18).
+diabetes:
+  cid_prefixes: [E10, E11, E12, E13, E14, O24]
+ostomy:
+  cid_prefixes: []
