@@ -3,7 +3,9 @@
 # (Billing::FromSupply, idempotente por item); a dispensação pela receita
 # (27a) não tem o que faturar. Roda na transação da cidade
 # (IdempotentConsumer); o portão lê só a plataforma (Billing::Gate).
-# Desligado no momento do evento: nada (sem retroativo). Sem o responsável do
+# Desligado no momento do evento: nada (sem retroativo). Ligado depois de uma
+# entrega que passou sem as conferências do faturamento: o FromSupply as refaz
+# (Q26) e pula o item que falha, sem retry nem erro. Sem o responsável do
 # ponto (FromSupply::ResponsibleMissing): o handle levanta, a transação da
 # cidade desfaz o ProcessedEvent e o retry_on reenfileira o MESMO evento, com
 # espera crescente, até RETRY_ATTEMPTS execuções — o molde do

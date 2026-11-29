@@ -35,11 +35,11 @@ RSpec.describe Billing::SupplyProductionJob, type: :job do
 
   def billing!(enabled) = Platform::Features.set!(city: city, key: "procedure_billing", enabled: enabled, maintainer: ledi_maintainer!)
 
-  def delivered!
+  def delivered!(quantity: "20", billing: true)
     catalog = { bag.id => bag }
     result = Pharmacy::DispenseSupplies.call(location: farmacia, enrollment: enrollment, collector: nil, override: nil, by: pharmacist, role: "pharmacist",
-                                             items: [ { "supply_catalog_item_id" => bag.id, "lot_id" => bag_lot.id, "quantity" => "20" } ],
-                                             catalog: catalog, billing: true, now: now)
+                                             items: [ { "supply_catalog_item_id" => bag.id, "lot_id" => bag_lot.id, "quantity" => quantity } ],
+                                             catalog: catalog, billing: billing, now: now)
     raise "entrega recusada: #{result.reason}" if result.failure?
 
     result.payload.fetch(:dispensation)
@@ -124,5 +124,56 @@ RSpec.describe Billing::SupplyProductionJob, type: :job do
     point.update!(ostomy_responsible_professional: nurse.professional)
     described_class.new.perform(**args)
     expect(PerformedProcedure.where(source: "supply").count).to eq(1)
+  end
+
+  # Q26: o faturamento ligado entre a entrega (que passou sem as conferências
+  # dele) e o job. O job confere de novo CNS, BPA-I e o teto do mês local
+  # (max_quantity 60); a falha consome o evento sem linha, sem retry e sem
+  # erro, e o log leva só ids e o motivo.
+  describe "Q26: entrega com o faturamento desligado, job com ele ligado" do
+    let(:quotas) { [ { "rule_id" => nil, "group" => "ostomy_bag", "quantity" => 500, "period_days" => 30 } ] }
+
+    def skip_line(dispensation, reason)
+      "[Billing::FromSupply] skipped dispensation_id=#{dispensation.id} dispensation_item_id=#{dispensation.items.sole.id} reason=#{reason}"
+    end
+
+    # Consome o evento e devolve o log de avisos; sem retry enfileirado.
+    def produce(dispensation)
+      logged = []
+      allow(Rails.logger).to receive(:warn) { |message| logged << message }
+      args = event_args(dispensation)
+      clear_enqueued_jobs
+      expect { described_class.new.perform(**args) }.not_to raise_error
+      expect(ProcessedEvent.where(event_id: args[:event_id], consumer: "Billing::SupplyProductionJob")).to exist
+      expect(enqueued_jobs).to be_empty
+      logged
+    end
+
+    it "dentro do teto → fatura" do
+      dispensation = delivered!(quantity: "60", billing: false)
+      billing!(true)
+      expect(produce(dispensation)).to be_empty
+      expect(PerformedProcedure.where(dispensation_item_id: dispensation.items.sole.id).sole).to have_attributes(quantity: 60, source: "supply")
+    end
+
+    it "acima do teto (com o já faturado no mês) → sem linha; o log só com ids e o motivo" do
+      billing!(true)
+      first = delivered!(quantity: "50", billing: false)
+      expect(produce(first)).to be_empty
+      second = delivered!(quantity: "20", billing: false)
+      logged = produce(second)
+      expect(PerformedProcedure.where(source: "supply").pluck(:quantity)).to eq([ 50 ])
+      expect(logged).to eq([ skip_line(second, "sigtap_max_quantity") ])
+      expect(logged.join).not_to include(patient.id, patient.cns, "Z933")
+    end
+
+    it "sem CNS → sem linha; o log só com ids e o motivo" do
+      dispensation = delivered!(billing: false)
+      patient.update!(cns: nil)
+      billing!(true)
+      logged = produce(dispensation)
+      expect(PerformedProcedure.where(source: "supply")).to be_empty
+      expect(logged).to eq([ skip_line(dispensation, "patient_without_cns") ])
+    end
   end
 end
