@@ -4,8 +4,9 @@ require "rails_helper"
 # POST /pharmacy/supply_dispensations (a retirada pela inscrição, 201 com o
 # <dispensation> de `prescription: null`) e GET /pharmacy/locations/:id/pharmacists
 # (quem pode liberar a exceção). A exceção do auxiliar exige o farmacêutico do
-# local e o TOTP dele, uma vez só; a recusa do código é 401
-# `override_code_invalid` (com `path`), distinta do 401 de sessão. Relógio fixo.
+# local e o TOTP dele, uma vez só; a recusa do código é 422
+# `override_code_invalid` (com `path`; Q24: nunca 401, que o dashboard lê como
+# sessão vencida). Relógio fixo.
 RSpec.describe "Farmácia — retirada de insumos pela inscrição", type: :request do
   include ActiveSupport::Testing::TimeHelpers
 
@@ -74,7 +75,7 @@ RSpec.describe "Farmácia — retirada de insumos pela inscrição", type: :requ
       expect(response.body).not_to include("viaja")
     end
 
-    it "Review Focus 2: auxiliar com o código do farmacêutico do local passa; outro local, o próprio código, o repetido → 401; sem farmacêutico → 403" do
+    it "Review Focus 2: auxiliar com o código do farmacêutico do local passa; outro local, o próprio código, o repetido → 422; sem farmacêutico → 403" do
       other_pharmacist = step_up_enrolled!(pharmacy_staff!(unit_location!, "pharmacist"))
       step_up_enrolled!(assistant)
       sign_in_as(assistant)
@@ -83,11 +84,11 @@ RSpec.describe "Farmácia — retirada de insumos pela inscrição", type: :requ
       expect([ response.status, json_body ]).to eq([ 403, { "error" => "override_requires_pharmacist", "path" => "override.pharmacist_user_id" } ])
 
       withdraw([ line("60") ], override: { reason: reason, pharmacist_user_id: other_pharmacist.id, code: code_of(other_pharmacist) })
-      expect([ response.status, json_body ]).to eq([ 401, { "error" => "override_code_invalid", "path" => "override.code" } ])
+      expect([ response.status, json_body ]).to eq([ 422, { "error" => "override_code_invalid", "path" => "override.code" } ])
       withdraw([ line("60") ], override: { reason: reason, pharmacist_user_id: assistant.id, code: code_of(assistant) })
-      expect([ response.status, json_body ]).to eq([ 401, { "error" => "override_code_invalid", "path" => "override.code" } ])
+      expect([ response.status, json_body ]).to eq([ 422, { "error" => "override_code_invalid", "path" => "override.code" } ])
       withdraw([ line("60") ], override: { reason: reason, pharmacist_user_id: SecureRandom.uuid, code: code_of(pharmacist) })
-      expect(response).to have_http_status(:unauthorized)
+      expect(response).to have_http_status(:unprocessable_entity)
       expect(written).to eq([ 0, 0, 0 ])
 
       code = code_of(pharmacist)
@@ -98,11 +99,48 @@ RSpec.describe "Farmácia — retirada de insumos pela inscrição", type: :requ
 
       # O mesmo passo duas vezes: a segunda é recusada e nada mais grava.
       withdraw([ line("5") ], override: { reason: reason, pharmacist_user_id: pharmacist.id, code: code })
-      expect([ response.status, json_body ]).to eq([ 401, { "error" => "override_code_invalid", "path" => "override.code" } ])
+      expect([ response.status, json_body ]).to eq([ 422, { "error" => "override_code_invalid", "path" => "override.code" } ])
       expect(written).to eq([ 1, 1, 1 ])
-      # O 401 da exceção não derruba a sessão.
+      # Q24: a recusa do código é 422 (nunca 401, que o dashboard lê como sessão vencida); a sessão segue.
       get "/pharmacy/locations"
       expect(response).to have_http_status(:ok)
+    end
+
+    # Fix round 1 (2): o código TOTP do farmacêutico, como nas outras rotas
+    # que aceitam TOTP, vale 10 tentativas em 3 minutos — por usuário E por
+    # farmacêutico (dois auxiliares não dividem os chutes). A retirada sem
+    # código não conta.
+    it "o 11º código em 3 minutos → 429, por auxiliar e por farmacêutico; sem código não conta" do
+      allow(Rails).to receive(:cache).and_return(ActiveSupport::Cache::MemoryStore.new)
+      helper = pharmacy_staff!(farmacia, "pharmacy_assistant")
+      wrong = { reason: reason, pharmacist_user_id: pharmacist.id, code: "000000" }
+      sign_in_as(assistant)
+      6.times do
+        withdraw([ line("60") ], override: wrong)
+        expect(response).to have_http_status(:unprocessable_entity)
+      end
+      sign_in_as(helper)
+      4.times do
+        withdraw([ line("60") ], override: wrong)
+        expect(response).to have_http_status(:unprocessable_entity)
+      end
+      withdraw([ line("60") ], override: wrong)
+      expect([ response.status, json_body ]).to eq([ 429, { "error" => "too_many_requests" } ])
+      withdraw([ line("60") ], override: wrong.merge(code: code_of(pharmacist)))
+      expect(response).to have_http_status(:too_many_requests)
+      withdraw([ line("5") ])
+      expect(response).to have_http_status(:created)
+
+      # O mesmo auxiliar contra outro farmacêutico: o teto do usuário também vale.
+      other = step_up_enrolled!(pharmacy_staff!(farmacia, "pharmacist"))
+      sign_in_as(assistant)
+      4.times do
+        withdraw([ line("60") ], override: wrong.merge(pharmacist_user_id: other.id))
+        expect(response).to have_http_status(:unprocessable_entity)
+      end
+      withdraw([ line("60") ], override: wrong.merge(pharmacist_user_id: other.id))
+      expect(response).to have_http_status(:too_many_requests)
+      expect(written).to eq([ 1, 1, 1 ])
     end
 
     it "retirada por terceiro grava nome e documento cifrados e responde só o nome" do

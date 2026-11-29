@@ -161,7 +161,7 @@ RSpec.describe Pharmacy::DispenseSupplies, type: :model do
     def code_of(user) = ROTP::TOTP.new(user.reload.otp_secret).now
     def as_assistant(override) = dispense([ line(strip, strip_lot, "60") ], by: assistant, role: "pharmacy_assistant", override: override)
 
-    it "com o código do farmacêutico do local passa e grava o farmacêutico; sem `pharmacist_user_id` → 403; código ruim → 401" do
+    it "com o código do farmacêutico do local passa e grava o farmacêutico; sem `pharmacist_user_id` → 403; código ruim → override_code_invalid" do
       expect(as_assistant({ "reason" => reason, "code" => code_of(pharmacist) }).reason).to eq(:override_requires_pharmacist)
       expect(as_assistant({ "reason" => reason, "pharmacist_user_id" => pharmacist.id, "code" => "000000" }).reason).to eq(:override_code_invalid)
       expect(as_assistant({ "reason" => reason, "pharmacist_user_id" => pharmacist.id }).reason).to eq(:override_code_invalid)
@@ -171,6 +171,29 @@ RSpec.describe Pharmacy::DispenseSupplies, type: :model do
       dispensation = result.payload.fetch(:dispensation)
       expect(dispensation).to have_attributes(dispensed_by_user_id: assistant.id, dispensed_by_role: "pharmacy_assistant")
       expect(dispensation.items.sole).to have_attributes(quota_override_reason: reason, override_by_user_id: pharmacist.id)
+    end
+
+    # Fix round 1 (3): o passo verificado na autorização é o consumido; nunca
+    # um segundo cálculo, que poderia sair nulo na virada da janela e pular o
+    # consumo.
+    it "o passo do TOTP é calculado uma vez e é o gravado, mesmo que um novo cálculo saísse nulo" do
+      code = code_of(pharmacist)
+      step = Mfa::Verify.totp_step_for(pharmacist, code)
+      allow(Mfa::Verify).to receive(:totp_step_for).and_return(step, nil)
+      result = as_assistant({ "reason" => reason, "pharmacist_user_id" => pharmacist.id, "code" => code })
+      expect(result).to be_ok
+      expect(Mfa::Verify).to have_received(:totp_step_for).once
+      expect(pharmacist.reload.last_otp_step).to eq(step)
+    end
+
+    it "sob as travas, exceção do auxiliar sem passo → override_code_invalid, nada gravado (falha fechada)" do
+      exception = described_class::Override.new(reason: reason, user: pharmacist, step: nil)
+      row = described_class::Row.new(index: 0, entry: strip, lot: strip_lot, quantity: BigDecimal("60"))
+      result = described_class.send(:persist, location: farmacia, enrollment: enrollment, rows: [ row ], collector: nil, exception: exception,
+                                              by: assistant, role: "pharmacy_assistant", now: now, today: now.to_date)
+      expect([ result.reason, result.details ]).to eq([ :override_code_invalid, { path: "override.code" } ])
+      expect(written).to eq([ 0, 0, 0, 0 ])
+      expect(pharmacist.reload.last_otp_step).to be_nil
     end
 
     it "sem exceção e acima da cota → quota_exceeded; o auxiliar dentro da cota não precisa de nada" do
@@ -227,7 +250,8 @@ RSpec.describe Pharmacy::DispenseSupplies, type: :model do
                                             quotas: [ { "rule_id" => nil, "group" => "glucose_strip", "quantity" => 50, "period_days" => 30 } ],
                                             valid_until: Time.zone.today >> 6, status: "active", origin: "import", activated_at: Time.current,
                                             opened_by_user: admin)
-      { admin: admin.id, farmacia: farmacia.id, enrollment: enrollment.id, lots: [ receive!(farmacia, admin, "COTA-A"), receive!(farmacia, admin, "COTA-B") ] }
+      { admin: admin.id, farmacia: farmacia.id, enrollment: enrollment.id, patient: patient.id,
+        lots: [ receive!(farmacia, admin, "COTA-A"), receive!(farmacia, admin, "COTA-B") ] }
     end
   end
 
@@ -254,6 +278,48 @@ RSpec.describe Pharmacy::DispenseSupplies, type: :model do
                          by: User.find(@rows[:admin]), role: "pharmacist", catalog: { strip.id => strip }, billing: false, now: Time.current)
   rescue StandardError => e
     e
+  end
+
+  # Fix round 1 (1): o RecordExternal (e a Finalize) travam paciente FOR UPDATE
+  # → inscrições FOR UPDATE (record_external.rb, write). A retirada, que trava
+  # a inscrição, pede o KEY SHARE do paciente no FK de dispensations.patient_id;
+  # sem travar o paciente ANTES (KEY SHARE, antes dos lotes) o ciclo P ↔ E dá
+  # ActiveRecord::Deadlocked. Aqui a outra transação faz os dois primeiros
+  # passos do RecordExternal#write, parando entre eles.
+  it "retirada × RecordExternal do mesmo paciente: sem deadlock, as duas terminam" do
+    holding = Queue.new
+    external = Queue.new
+    threads << Thread.new do
+      Thread.current.report_on_exception = false
+      external << in_city do
+        ApplicationRecord.transaction do
+          Patient.lock.find(@rows[:patient])
+          holding << true
+          release.pop(timeout: 10) or raise "timeout esperando release"
+          SupplyEnrollment.where(patient_id: @rows[:patient]).order(:id).lock.pluck(:id)
+          :ok
+        end
+      rescue StandardError => e
+        e
+      end
+    end
+    holding.pop(timeout: 5) or raise "o RecordExternal não segurou o paciente"
+
+    dispensed = Queue.new
+    threads << other = Thread.new do
+      Thread.current.report_on_exception = false
+      dispensed << in_city { withdraw!(@rows[:lots].first) }
+    end
+    expect(wait_for_lock_wait).to be(true)
+    expect(other.join(0.3)).to be_nil
+
+    release << true
+    expect(threads.first.join(10)).to be(threads.first)
+    expect(other.join(10)).to be(other)
+    expect(external.pop(timeout: 1)).to eq(:ok)
+    result = dispensed.pop(timeout: 1)
+    expect(result).to be_a(Result)
+    expect(result).to be_ok
   end
 
   it "duas entregas concorrentes do último saldo: uma passa, a outra `quota_exceeded` (lock da inscrição)" do

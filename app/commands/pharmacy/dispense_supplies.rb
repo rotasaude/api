@@ -17,10 +17,12 @@
 #   3. a exceção pedida pelo auxiliar, SOZINHA: sem `pharmacist_user_id` → 403
 #      override_requires_pharmacist (path `override.pharmacist_user_id`);
 #      farmacêutico sem o papel no local, código ausente ou que não verifica →
-#      401 override_code_invalid (path `override.code`); o passo do TOTP é
-#      consumido SOB as travas (repetido → 401; N6: a recusa posterior desfaz o
-#      consumo, aceito). O farmacêutico que dispensa vale pela própria sessão
-#      (o `pharmacist_user_id` e o `code` são ignorados);
+#      422 override_code_invalid (path `override.code`; Q24: nunca 401, que o
+#      dashboard lê como sessão vencida). O passo do TOTP é calculado UMA vez
+#      aqui e consumido SOB as travas (repetido ou nulo → o mesmo 422; N6: a
+#      recusa posterior desfaz o consumo, aceito). O farmacêutico que dispensa
+#      vale pela própria sessão (o `pharmacist_user_id` e o `code` são
+#      ignorados);
 #   4. todas as demais de uma vez (`error`/`path` da primeira e `problems`), por
 #      linha e depois quem retira e a exceção. Por linha: material ativo do
 #      catálogo (invalid_item `items[i].supply_catalog_item_id`), grupo fora da
@@ -38,14 +40,19 @@
 # Quando há recusa antes da trava, saldo e cota são apurados sem trava só para
 # virem juntos; o veredito da escrita é o relido SOB as travas.
 #
-# Ordem de travas (a do módulo, Pharmacy::Ledger; Task 11 rulings):
-#   1. lock_lots! — FOR UPDATE em TODOS os lotes, em ordem de id;
-#   2. lock_location! (FOR SHARE no local e na unidade) → location_inactive;
-#   3. a inscrição FOR UPDATE; sob ela, estado, cota (SupplyPrograms::Balance,
-#      com o `now` do comando) e saldo relidos.
-# O paciente NÃO é travado: a Finalize (Task 9) e o RecordExternal (Task 10)
-# travam paciente → inscrições; travar o paciente depois da inscrição inverteria
-# a ordem. Se um dia precisar, trave-o ANTES dos lotes.
+# Ordem de travas (Q24; fix round 1 da Task 11): PACIENTE → INSCRIÇÃO → LOTES
+# → LOCAL, a mesma direção da Finalize (Task 9) e do RecordExternal (Task 10),
+# que travam paciente FOR UPDATE → inscrições FOR UPDATE:
+#   1. o paciente FOR KEY SHARE (o mesmo modo que o FK de
+#      dispensations.patient_id pediria depois). Sem ele, a retirada seguraria a
+#      inscrição e esperaria o paciente no FK, enquanto o RecordExternal segura
+#      o paciente e espera a inscrição: deadlock. KEY SHARE (não FOR UPDATE)
+#      não conflita com o KEY SHARE que a dispensação de medicamento (27a)
+#      pede no FK com os lotes já travados;
+#   2. a inscrição FOR UPDATE; sob ela, estado, cota (SupplyPrograms::Balance,
+#      com o `now` do comando) e saldo relidos;
+#   3. lock_lots! — FOR UPDATE em TODOS os lotes, em ordem de id;
+#   4. lock_location! (FOR SHARE no local e na unidade) → location_inactive.
 #
 # Grava a Dispensation com `supply_enrollment_id` (e quem retira) ANTES dos
 # itens (o guarda do item exige a inscrição), um DispensationItem por linha
@@ -120,8 +127,7 @@ module Pharmacy
         return failure(by_line(problems + found, items.size) + collector_problems + reason_problems)
       end
 
-      # O passo só quando o auxiliar pediu (o farmacêutico libera pela sessão).
-      exception = override.nil? ? nil : Override.new(reason: reason, user: authorized, step: role == "pharmacist" ? nil : step_for(authorized, override))
+      exception = authorized && Override.new(reason: reason, user: authorized.first, step: authorized.last)
       persist(location: location, enrollment: enrollment, rows: rows, collector: collected, exception: exception, by: by, role: role,
               now: now, today: today)
     end
@@ -134,19 +140,22 @@ module Pharmacy
       problem("enrollment_id", :enrollment_expired) if enrollment.valid_until < today
     end
 
-    # -> o farmacêutico que libera (User), nil sem exceção, ou o Result da
-    # recusa. O farmacêutico que dispensa libera pela própria sessão.
+    # -> [ farmacêutico que libera (User), passo do TOTP | nil ], nil sem
+    # exceção, ou o Result da recusa. O farmacêutico que dispensa libera pela
+    # própria sessão (sem passo). O passo é calculado só aqui e reaproveitado
+    # na gravação: um segundo cálculo poderia sair nulo na virada da janela.
     def authorize_override(override, location:, by:, role:)
       return nil unless override.is_a?(Hash)
-      return by if role == "pharmacist"
+      return [ by, nil ] if role == "pharmacist"
 
       id = override["pharmacist_user_id"]
       return Result.fail(:override_requires_pharmacist, details: { path: "override.pharmacist_user_id" }) if id.nil?
 
       pharmacist = id.is_a?(String) && id.match?(UUID) ? User.find_by(id: id) : nil
-      valid = pharmacist && pharmacist.id != by.id && Access.allowed?(user: pharmacist, location: location, roles: %w[pharmacist]) &&
-              step_for(pharmacist, override)
-      valid ? pharmacist : code_invalid
+      return code_invalid unless pharmacist && pharmacist.id != by.id && Access.allowed?(user: pharmacist, location: location, roles: %w[pharmacist])
+
+      step = step_for(pharmacist, override)
+      step ? [ pharmacist, step ] : code_invalid
     end
 
     # O passo de 30 s que o código verifica, ou nil (só o TOTP; nunca o código
@@ -261,17 +270,19 @@ module Pharmacy
     end
 
     def write(location:, enrollment:, rows:, collector:, exception:, by:, role:, now:, today:)
+      Patient.lock("FOR KEY SHARE").find(enrollment.patient_id)
+      locked = SupplyEnrollment.lock.find(enrollment.id)
       lots = Ledger.lock_lots!(rows.map { |row| row.lot.id })
       Ledger.lock_location!(location.id)
-      locked = SupplyEnrollment.lock.find(enrollment.id)
       state = enrollment_problem(locked, today)
       refuse!(failure([ state ])) if state
 
       balances = Ledger.balances(location_id: location.id, lot_ids: lots.keys)
       problems, above = state_problems(rows, balances, SupplyPrograms::Balance.all(locked, now: now), exception: !exception.nil?)
       refuse!(failure(problems)) if problems.any?
-      # O passo do TOTP do farmacêutico (o auxiliar pediu): uma vez só.
-      refuse!(code_invalid) if exception&.step && !exception.user.consume_totp_step!(exception.step)
+      # O passo do TOTP do farmacêutico (o auxiliar pediu): uma vez só; sem
+      # passo, recusa (falha fechada).
+      refuse!(code_invalid) if exception && role != "pharmacist" && !(exception.step && exception.user.consume_totp_step!(exception.step))
 
       dispensation = Dispensation.create!(stock_location: location, patient_id: locked.patient_id, supply_enrollment: locked, dispensed_by_user: by,
                                           dispensed_by_role: role, dispensed_at: now, collector_name: collector&.name,

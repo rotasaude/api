@@ -10,15 +10,23 @@
 # usuário tem os dois no local. Inscrição inexistente → 404 not_found; id
 # malformado → 422 `enrollment_id`. 201 com o <dispensation> (`prescription:
 # null`, `supply_enrollment`, `collector: { name } | null`), sem envelope. A
-# exceção do auxiliar: 403 override_requires_pharmacist ou 401
-# override_code_invalid (com `path`), sozinhas. O catálogo dos materiais e o
+# exceção do auxiliar: 403 override_requires_pharmacist ou 422
+# override_code_invalid (com `path`; Q24: nunca 401), sozinhas. O código TOTP
+# do farmacêutico, como nas rotas de MFA e login, vale 10 tentativas em 3
+# minutos (429 too_many_requests): por usuário E por farmacêutico alvo (dois
+# auxiliares não dividem os chutes). Só a requisição com `override.code` conta. O catálogo dos materiais e o
 # `procedure_billing` são lidos AQUI, fora da transação. Sem trilha nova: a
 # lista das inscrições (GET /pharmacy/supply_enrollments) já deixou.
 module Pharmacy
   class SupplyDispensationsController < BaseController
     PRELOAD = Json::DISPENSATION_PRELOAD
 
+    OVERRIDE_CODE_LIMIT = { to: 10, within: 3.minutes, only: :create, store: RateLimitStore, if: :override_code?,
+                            with: -> { render json: { error: "too_many_requests" }, status: :too_many_requests } }.freeze
+
     before_action :require_supplies!
+    rate_limit name: "pharmacy_supply_override_code_user", by: -> { Current.user&.id || request.remote_ip }, **OVERRIDE_CODE_LIMIT
+    rate_limit name: "pharmacy_supply_override_code_pharmacist", by: -> { override_pharmacist_key }, **OVERRIDE_CODE_LIMIT
 
     def create
       location = body_location_or_refuse
@@ -44,6 +52,18 @@ module Pharmacy
     end
 
     private
+
+    # O corpo traz um código de exceção (o que o teto do TOTP conta).
+    def override_code?
+      override = body_param("override")
+      override.is_a?(Hash) && !override["code"].nil?
+    end
+
+    # O farmacêutico alvo do código (só um uuid vira chave; o resto cai numa só).
+    def override_pharmacist_key
+      id = body_param("override")["pharmacist_user_id"]
+      uuid?(id) ? id : "invalid"
+    end
 
     def require_supplies!
       return if performed? || Supplies::Gate.usable?(Current.city)
