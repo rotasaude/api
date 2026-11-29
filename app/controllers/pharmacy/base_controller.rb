@@ -28,7 +28,10 @@ module Pharmacy
                        supply_enrollment_changed: :conflict, override_requires_pharmacist: :forbidden,
                        override_code_invalid: :unprocessable_entity, enrollment_expired: :unprocessable_entity,
                        quota_exceeded: :unprocessable_entity, item_not_in_program: :unprocessable_entity,
-                       invalid_quantity: :unprocessable_entity }.freeze
+                       invalid_quantity: :unprocessable_entity,
+                       # Módulo 27 insumos, Task 14 (A13): o comodato. As recusas de forma
+                       # (term_required, invalid_serial, device_model_inactive...) ficam no 422.
+                       serial_in_use: :conflict, device_loan_changed: :conflict, device_model_changed: :conflict }.freeze
     DEFAULT_LIMIT = Catalog::DEFAULT_LIMIT
     MAX_LIMIT = Catalog::MAX_LIMIT
     KEY_PATH_MAX = 64
@@ -97,6 +100,14 @@ module Pharmacy
     end
 
     def admin? = Current.user.has_role?("municipal_admin")
+
+    # Rotas dos insumos (módulo 27): `pharmacy_supplies` utilizável; senão 403
+    # feature_disabled com a chave (A19).
+    def require_supplies!
+      return if performed? || Supplies::Gate.usable?(Current.city)
+
+      render json: { error: "feature_disabled", feature: Supplies::Gate::KEY }, status: :forbidden
+    end
 
     # Local de estoque ativo pelo uuid de `key` (corpo ou query); senão nil.
     def location_param(key = "location_id")

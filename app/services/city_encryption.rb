@@ -253,7 +253,9 @@ module CityEncryption
     # do item dispensado.
     [ SupplyEnrollment, :cid10 ], [ SupplyEnrollment, :profile ], [ SupplyEnrollment, :override_reason ],
     [ SupplyEnrollment, :external_report ],
-    [ Dispensation, :collector_name ], [ Dispensation, :collector_document ], [ DispensationItem, :quota_override_reason ]
+    [ Dispensation, :collector_name ], [ Dispensation, :collector_document ], [ DispensationItem, :quota_override_reason ],
+    # Módulo 27 insumos (Task 14): o boletim de ocorrência da perda do aparelho em comodato.
+    [ DeviceLoan, :police_report_number ]
   ].freeze
 
   module_function

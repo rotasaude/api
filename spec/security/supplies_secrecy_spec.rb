@@ -17,7 +17,9 @@ module SuppliesSecrecy
   # Task 11: quem retira (nome e documento) na retirada pela inscrição.
   COLLECTOR_NAME = "Joana Quartzolina".freeze
   COLLECTOR_DOCUMENT = "RGQZ98765".freeze
-  SECRETS = [ CID10, STOMA, "MotivoSigilosoQuartzo", "Quartzelina", "Quartzolina", COLLECTOR_DOCUMENT ].freeze
+  # Task 14: o número do boletim de ocorrência da perda do aparelho.
+  POLICE_REPORT = "BOQZ-447/2026".freeze
+  SECRETS = [ CID10, STOMA, "MotivoSigilosoQuartzo", "Quartzelina", "Quartzolina", COLLECTOR_DOCUMENT, "BOQZ-447" ].freeze
 end
 
 RSpec.describe "Sigilo dos insumos", type: :request do
@@ -152,5 +154,36 @@ RSpec.describe "Sigilo dos insumos", type: :request do
     expect(payloads).not_to include(code)
     expect(Dispensation.sole).to have_attributes(collector_name: SuppliesSecrecy::COLLECTOR_NAME, collector_document: SuppliesSecrecy::COLLECTOR_DOCUMENT)
     expect(DispensationItem.sole).to have_attributes(quota_override_reason: SuppliesSecrecy::REASON, override_by_user_id: pharmacist.id)
+  end
+
+  # Task 14: a perda do aparelho em comodato. O boletim nunca vai para o log,
+  # para o evento nem para a resposta; a lista por unidade não traz o nome do
+  # paciente nem o boletim.
+  it "comodato: o boletim da perda fora do log e do evento; a lista por unidade sem o nome do paciente nem o boletim" do
+    farmacia = unit_location!(unit)
+    pharmacist = pharmacy_staff!(farmacia, "pharmacist")
+    patient = Patient.find(draft.patient_id)
+    loan = device_loan!(patient: patient, health_unit: unit)
+    sign_in_as(pharmacist)
+    log = capture_log do
+      json_post "/pharmacy/device_loans/#{loan.id}/loss", location_id: farmacia.id, expected_version: 1, police_report_number: SuppliesSecrecy::POLICE_REPORT
+      expect(response).to have_http_status(:ok)
+      absent!(response.body)
+    end
+    expect(log).to include("Pharmacy::DeviceLoansController#loss", "UPDATE \"device_loans\"")
+    absent!(log)
+    expect(DomainEvent.where(name: "device_loan.changed").sole.payload.keys).to match_array(%w[device_loan_id status user_id])
+    absent!(payloads)
+    expect(loan.reload).to have_attributes(status: "lost", police_report_number: SuppliesSecrecy::POLICE_REPORT)
+
+    log = capture_log do
+      get "/pharmacy/device_loans?health_unit_id=#{unit.id}"
+      expect(response).to have_http_status(:ok)
+      expect(json_body["items"].sole["id"]).to eq(loan.id)
+      absent!(response.body)
+      expect(response.body).not_to include(patient.full_name, "full_name", "police_report")
+    end
+    absent!(log)
+    expect(loan.inspect).not_to include("BOQZ-447")
   end
 end

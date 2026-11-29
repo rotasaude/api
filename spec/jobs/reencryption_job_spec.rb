@@ -71,7 +71,7 @@ RSpec.describe ReencryptionJob do
                                          DiseaseNotification DiseaseNotificationEvent
                                          RegulationRequest RegulationRequestEvent RegulationAuthorization
                                          StockMovement StockTransferItem StockAdjustment StockExternalExit BnafarRecord OpeningImport ExternalPrescription
-                                         ExternalPrescriptionItem Dispensation DispensationItem SupplyEnrollment
+                                         ExternalPrescriptionItem Dispensation DispensationItem SupplyEnrollment DeviceLoan
                                          DentalTreatmentPlan DentalTreatmentPlanItem DentalProsthesisStage
                                          Immunization RndsOutboxEntry VialOpening StockLotBlock
                                          TransportDriver TransportSeries TransportTrip TransportTripPassenger
@@ -191,6 +191,25 @@ RSpec.describe ReencryptionJob do
       .to eq([ "E119", SuppliesHelpers::SUPPLY_PROFILES["diabetes"], "Hipoglicemias noturnas frequentes", report, 2 ])
     expect([ dispensation.reload.collector_name, dispensation.collector_document, line.reload.quota_override_reason ])
       .to eq([ "Rita Ribeiro", "12.345.678-9", "Viagem de 60 dias" ])
+  end
+
+  # Módulo 27 insumos (Task 14): o boletim de ocorrência da perda do aparelho.
+  # O empréstimo perdido não muda mais (trigger), mas aceita a regravação do
+  # boletim sob a marca da re-cifra, sem subir a versão.
+  it "re-cifra o boletim do aparelho perdido sem esbarrar no trigger do comodato" do
+    supplies_city!
+    loan = device_loan!(patient: registry_patient!, health_unit: create_unit("UBS Comodato Re-cifra"))
+    loan.update!(status: "lost", police_report_number: "BO-2026/0042", returned_at: Time.current, version: 2)
+    active = device_loan!(patient: registry_patient!, health_unit: loan.health_unit)
+    raw = ->(id) { ApplicationRecord.connection.select_value("SELECT police_report_number FROM device_loans WHERE id = #{ApplicationRecord.connection.quote(id)}") }
+    before = raw.call(loan.id)
+
+    stats = call_body(only: %i[device_loan])
+
+    expect(stats).to eq("DeviceLoan" => 1)
+    expect(raw.call(loan.id)).not_to eq(before)
+    expect(loan.reload).to have_attributes(police_report_number: "BO-2026/0042", status: "lost", version: 2)
+    expect(active.reload.police_report_number).to be_nil
   end
 
   # Módulo 24a (ADR 0042): versões só acréscimo e cadastro saído congelado

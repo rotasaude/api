@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_27_900003) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_27_900004) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "citext"
@@ -1378,6 +1378,45 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900003) do
     t.uuid "updated_by_user_id", null: false
     t.index "lower((name)::text)", name: "idx_departments_name", unique: true
     t.index ["updated_by_user_id"], name: "index_departments_on_updated_by_user_id"
+  end
+
+  create_table "device_loans", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.uuid "created_by_user_id", null: false
+    t.uuid "device_model_id", null: false
+    t.uuid "health_unit_id", null: false
+    t.timestamptz "loaned_at", null: false
+    t.uuid "patient_id", null: false
+    t.text "police_report_number"
+    t.uuid "replaced_by_loan_id"
+    t.timestamptz "returned_at"
+    t.string "serial_number", null: false
+    t.string "status", default: "active", null: false
+    t.timestamptz "term_accepted_at", null: false
+    t.datetime "updated_at", null: false
+    t.integer "version", default: 1, null: false
+    t.index ["health_unit_id", "loaned_at"], name: "idx_device_loans_unit"
+    t.index ["patient_id", "loaned_at"], name: "idx_device_loans_patient"
+    t.index ["replaced_by_loan_id"], name: "idx_device_loans_replaced_by", unique: true, where: "(replaced_by_loan_id IS NOT NULL)"
+    t.index ["serial_number"], name: "idx_device_loans_active_serial", unique: true, where: "((status)::text = 'active'::text)"
+    t.check_constraint "(status::text = 'active'::text) = (returned_at IS NULL)", name: "ck_device_loans_returned"
+    t.check_constraint "(status::text = 'lost'::text) = (police_report_number IS NOT NULL)", name: "ck_device_loans_lost"
+    t.check_constraint "(status::text = 'replaced'::text) = (replaced_by_loan_id IS NOT NULL) AND replaced_by_loan_id <> id", name: "ck_device_loans_replaced"
+    t.check_constraint "(status::text = ANY (ARRAY['active'::text, 'returned'::text, 'replaced'::text, 'lost'::text])) AND version >= 1", name: "ck_device_loans_status"
+  end
+
+  create_table "device_models", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.boolean "active", default: true, null: false
+    t.uuid "compatible_supply_catalog_item_id"
+    t.datetime "created_at", null: false
+    t.string "kind", null: false
+    t.string "name", null: false
+    t.string "supplier"
+    t.datetime "updated_at", null: false
+    t.integer "version", default: 1, null: false
+    t.index "lower((name)::text)", name: "idx_device_models_name", unique: true
+    t.check_constraint "char_length(name::text) >= 3 AND char_length(name::text) <= 120 AND (supplier IS NULL OR char_length(supplier::text) <= 120) AND version >= 1", name: "ck_device_models_name"
+    t.check_constraint "kind::text = ANY (ARRAY['glucometer'::text, 'cgm_reader'::text])", name: "ck_device_models_kind"
   end
 
   create_table "disease_notification_events", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -6192,6 +6231,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900003) do
   add_foreign_key "dental_treatment_plans", "patients"
   add_foreign_key "dental_treatment_plans", "users", column: "closed_by_user_id"
   add_foreign_key "departments", "users", column: "updated_by_user_id"
+  add_foreign_key "device_loans", "device_loans", column: "replaced_by_loan_id"
+  add_foreign_key "device_loans", "device_models"
+  add_foreign_key "device_loans", "health_units"
+  add_foreign_key "device_loans", "patients"
+  add_foreign_key "device_loans", "users", column: "created_by_user_id"
   add_foreign_key "disease_notification_events", "disease_notifications", column: "notification_id"
   add_foreign_key "disease_notification_events", "users", column: "by_user_id"
   add_foreign_key "disease_notifications", "consultation_addenda", column: "addendum_id"
