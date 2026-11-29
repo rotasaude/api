@@ -34,7 +34,7 @@ module Timeline
         unit = enrollment.preferred_unit
         Entry.new(kind: KIND, source_id: event.id, occurred_at: event.at, unit: unit && Labels.unit(unit),
                   professional: { name: Labels.professional_name(event.user), cbo_code: nil },
-                  title: Labels::SUPPLY_ENROLLMENT_TITLES.fetch(event.kind), summary: Labels::SUPPLY_PROGRAMS.fetch(enrollment.program),
+                  title: Labels::SUPPLY_ENROLLMENT_TITLES.fetch(event.kind), summary: Labels::SUPPLY_PROGRAMS.fetch(enrollment.program, enrollment.program),
                   status: STATUS, detail_ref: nil, citizen: nil, document: nil)
       end
       private_class_method :entry
