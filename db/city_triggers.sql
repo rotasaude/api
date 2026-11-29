@@ -5725,3 +5725,80 @@ BEGIN
   END LOOP;
 END
 $do$;
+
+-- Módulo 27 — comodato (plano, Task 14; contrato §5; D13; rulings N11): o
+-- empréstimo de glicosímetro e leitor nunca some, e só sai de `active`, uma
+-- vez, para `returned`, `replaced` ou `lost`, subindo `version` em exatamente
+-- 1. No fim mudam só a situação, `returned_at` (o fim do empréstimo, nos três),
+-- o empréstimo novo da troca e o boletim da perda; aparelho, serial, paciente,
+-- unidade, termo, data e autor nunca mudam. A re-cifra (rota.reencrypting)
+-- regrava só o boletim, também no empréstimo encerrado. O modelo do aparelho
+-- nunca some, e todo UPDATE dele sobe `version` em 1 (concorrência otimista do
+-- DeviceModels::Save), salvo o `updated_at` sozinho. TRUNCATE recusado nas duas.
+CREATE OR REPLACE FUNCTION rota_device_loan_guard() RETURNS trigger AS $fn$
+DECLARE
+  sealed text[] := ARRAY['police_report_number'];
+  ending text[] := ARRAY['status', 'returned_at', 'replaced_by_loan_id', 'police_report_number', 'version', 'updated_at'];
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'device_loans: DELETE refused';
+  END IF;
+  IF current_setting('rota.reencrypting', true) = 'on' AND (to_jsonb(NEW) - sealed) = (to_jsonb(OLD) - sealed) THEN
+    RETURN NEW;
+  END IF;
+  IF (to_jsonb(NEW) - ending) IS DISTINCT FROM (to_jsonb(OLD) - ending) THEN
+    RAISE EXCEPTION 'device_loans: only the end of the loan changes';
+  END IF;
+  IF to_jsonb(OLD) ->> 'status' <> 'active' OR to_jsonb(NEW) ->> 'status' NOT IN ('returned', 'replaced', 'lost') THEN
+    RAISE EXCEPTION 'device_loans: a loan only goes from active to returned, replaced or lost';
+  END IF;
+  IF (to_jsonb(NEW) ->> 'version')::int IS DISTINCT FROM (to_jsonb(OLD) ->> 'version')::int + 1 THEN
+    RAISE EXCEPTION 'device_loans: UPDATE refused (version must rise by 1)';
+  END IF;
+  RETURN NEW;
+END;
+$fn$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION rota_device_model_guard() RETURNS trigger AS $fn$
+DECLARE
+  touched text[] := ARRAY['updated_at'];
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'device_models: DELETE refused';
+  END IF;
+  IF (to_jsonb(NEW) - touched) = (to_jsonb(OLD) - touched) THEN
+    RETURN NEW;
+  END IF;
+  IF (to_jsonb(NEW) -> 'id', to_jsonb(NEW) -> 'created_at') IS DISTINCT FROM (to_jsonb(OLD) -> 'id', to_jsonb(OLD) -> 'created_at') THEN
+    RAISE EXCEPTION 'device_models: id and created_at never change';
+  END IF;
+  IF (to_jsonb(NEW) ->> 'version')::int IS DISTINCT FROM (to_jsonb(OLD) ->> 'version')::int + 1 THEN
+    RAISE EXCEPTION 'device_models: UPDATE refused (version must rise by 1)';
+  END IF;
+  RETURN NEW;
+END;
+$fn$ LANGUAGE plpgsql;
+
+DO $do$
+DECLARE
+  item text;
+BEGIN
+  IF to_regclass('public.device_loans') IS NOT NULL THEN
+    EXECUTE 'DROP TRIGGER IF EXISTS device_loans_guard ON device_loans';
+    EXECUTE 'CREATE TRIGGER device_loans_guard BEFORE UPDATE OR DELETE ON device_loans
+      FOR EACH ROW EXECUTE FUNCTION rota_device_loan_guard()';
+  END IF;
+  IF to_regclass('public.device_models') IS NOT NULL THEN
+    EXECUTE 'DROP TRIGGER IF EXISTS device_models_guard ON device_models';
+    EXECUTE 'CREATE TRIGGER device_models_guard BEFORE UPDATE OR DELETE ON device_models
+      FOR EACH ROW EXECUTE FUNCTION rota_device_model_guard()';
+  END IF;
+  FOREACH item IN ARRAY ARRAY['device_loans', 'device_models'] LOOP
+    IF to_regclass('public.' || item) IS NOT NULL THEN
+      EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', item || '_append_only_truncate', item);
+      EXECUTE format('CREATE TRIGGER %I BEFORE TRUNCATE ON %I FOR EACH STATEMENT EXECUTE FUNCTION rota_append_only()',
+                     item || '_append_only_truncate', item);
+    END IF;
+  END LOOP;
+END
+$do$;

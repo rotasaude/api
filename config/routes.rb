@@ -576,6 +576,17 @@ Rails.application.routes.draw do
     # Retirada pela inscrição e os farmacêuticos do local que liberam a exceção de cota (módulo 27, Task 11; D10, Q10).
     post   "supply_dispensations",       to: "supply_dispensations#create"
     get    "locations/:id/pharmacists",  to: "location_pharmacists#index"
+    # Comodato de aparelhos (módulo 27, Task 14; D13): os modelos pelo municipal_admin (escrita com step-up) e
+    # os ativos para quem entrega; empréstimo, devolução, troca e perda por quem dispensa; listas por unidade e nominal.
+    get    "admin/device_models",        to: "admin/device_models#index"
+    post   "admin/device_models",        to: "admin/device_models#create"
+    patch  "admin/device_models/:id",    to: "admin/device_models#update"
+    get    "device_models",              to: "device_models#index"
+    get    "device_loans",               to: "device_loans#index"
+    post   "device_loans",               to: "device_loans#create"
+    post   "device_loans/:id/return",    to: "device_loans#give_back"
+    post   "device_loans/:id/replace",   to: "device_loans#replace"
+    post   "device_loans/:id/loss",      to: "device_loans#loss"
     # Meus locais, mínimos por local e busca de item no catálogo.
     get    "locations",                 to: "locations#index"
     get    "locations/:id/minimums",    to: "minimums#show"

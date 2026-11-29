@@ -3,7 +3,7 @@
 # laudo. `detail` traz os três e a origem, só na leitura de uma inscrição,
 # com trilha (quem chama grava). `pharmacy` é a da lista da farmácia (Task 10):
 # a cota com o saldo do ciclo (SupplyPrograms::Balance) e `expired`, também sem
-# CID, perfil nem laudo; `devices` a Task 14 preenche.
+# CID, perfil nem laudo; `devices`, os aparelhos em comodato (Task 14).
 module SupplyPrograms
   module Json
     module_function
@@ -15,8 +15,9 @@ module SupplyPrograms
         last_withdrawal_at: enrollment.last_withdrawal_at&.iso8601, version: enrollment.version }
     end
 
-    # balances: { group => Balance::Cycle } (Balance.all).
-    def pharmacy(enrollment, balances:, today:)
+    # balances: { group => Balance::Cycle } (Balance.all); devices: os
+    # aparelhos em comodato ativos (DeviceLoans::Json.device), que quem chama monta.
+    def pharmacy(enrollment, balances:, today:, devices: [])
       unit = enrollment.preferred_unit
       quotas = Array(enrollment.quotas).map do |quota|
         cycle = balances.fetch(quota["group"])
@@ -25,7 +26,7 @@ module SupplyPrograms
       end
       { id: enrollment.id, program: enrollment.program, status: enrollment.status, valid_until: enrollment.valid_until.iso8601,
         expired: enrollment.valid_until < today, preferred_unit: unit && { id: unit.id, name: unit.name },
-        last_withdrawal_at: enrollment.last_withdrawal_at&.iso8601, quotas: quotas, devices: [] }
+        last_withdrawal_at: enrollment.last_withdrawal_at&.iso8601, quotas: quotas, devices: devices }
     end
 
     # Unidades inteiras como inteiro; fração (rara) como número.

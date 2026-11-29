@@ -852,4 +852,13 @@ RSpec.describe "home visit bindings (ADR 0052)" do
       expect(DomainEvents.registry[name]).to be_empty
     end
   end
+
+  # Módulo 27 insumos, Task 14 (contrato §9): o andamento do comodato
+  # (emprestado, devolvido, trocado, perdido); só ids (device_loan_id, status,
+  # user_id), nunca o boletim.
+  it "declares device_loan.changed with no consumer" do
+    expect(Supplies::Catalog::DOMAIN_EVENTS).to include("device_loan.changed")
+    expect(DomainEvents.registry.keys).to include("device_loan.changed")
+    expect(DomainEvents.registry["device_loan.changed"]).to be_empty
+  end
 end

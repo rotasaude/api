@@ -79,6 +79,18 @@ module SuppliesHelpers
                                origin: "import", activated_at: Time.current, opened_by_user: pharmacy_admin! }.merge(over))
   end
 
+  # Task 14: modelo de aparelho da cidade, direto na linha (sem o
+  # DeviceModels::Save). Sem `name`, um único por chamada.
+  def device_model!(name: "Glicosímetro #{SecureRandom.hex(3)}", kind: "glucometer", compatible: nil, active: true, supplier: "Fornecedor X")
+    DeviceModel.create!(name: name, kind: kind, supplier: supplier, compatible_supply_catalog_item_id: compatible&.id, active: active)
+  end
+
+  # Task 14: empréstimo ativo cru (sem o DeviceLoans::Lend), na unidade dada.
+  def device_loan!(patient:, health_unit:, model: device_model!, serial: "SN-#{SecureRandom.hex(4).upcase}", at: Time.current)
+    DeviceLoan.create!(device_model: model, serial_number: serial, patient: patient, health_unit: health_unit, term_accepted_at: at,
+                       loaned_at: at, created_by_user: pharmacy_admin!)
+  end
+
   # Ponto de estomia (nunca UBS) com o profissional responsável (Professional,
   # ou o usuário com vínculo profissional).
   def ostomy_unit!(responsible:)

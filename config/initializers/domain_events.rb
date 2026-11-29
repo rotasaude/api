@@ -274,8 +274,9 @@ Rails.application.config.to_prepare do
   DomainEvents.bind "prosthesis_order.created", to: []
   DomainEvents.bind "prosthesis_order.stage_changed", to: []
   # Módulo 27a (ADR 0045): locais, equipe, parâmetros e mínimos da farmácia
-  # alterados (`subject`: location, staff, settings ou minimums); só trilha, só
-  # ids (stock_location_id, staff_user_id, user_id), sem consumidor.
+  # alterados (`subject`: location, staff, settings ou minimums; no módulo 27,
+  # supply_quota_rules e device_models); só trilha, só ids (stock_location_id,
+  # staff_user_id, device_model_id, user_id), sem consumidor.
   DomainEvents.bind "pharmacy.settings_changed", to: []
   # Módulo 29 (ADR 0047): sala de vacina e equipe da sala; só trilha, só ids
   # (vaccine_room_id, staff_user_id, user_id), sem consumidor.
@@ -413,6 +414,10 @@ Rails.application.config.to_prepare do
   DomainEvents.bind "supply_enrollment.opened", to: []
   DomainEvents.bind "supply_enrollment.renewed", to: []
   DomainEvents.bind "supply_enrollment.closed", to: []
+  # Andamento do comodato (Task 14): emprestado, devolvido, trocado (um por
+  # empréstimo) e perdido; só ids e a situação (device_loan_id, status,
+  # user_id) — nunca o boletim, o serial nem o paciente —, sem consumidor.
+  DomainEvents.bind "device_loan.changed", to: []
   # Receita externa digitada na farmácia; só trilha, só ids
   # (external_prescription_id, user_id) — nunca prescritor, número da
   # notificação, item nem paciente —, sem consumidor.

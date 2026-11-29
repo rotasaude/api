@@ -13,12 +13,16 @@
 # GET /pharmacy/supply_enrollments?patient_id= — as inscrições `active` e
 # `inactive` do paciente com o saldo do ciclo de cada cota
 # (SupplyPrograms::Json.pharmacy: sem CID, perfil nem laudo), `{ items,
-# next_before: null }`. Leitura NOMINAL: trilha clinical_record.viewed (access
-# "pharmacy") quando lista alguma. Quem dispensa em algum local `unit` ativo;
+# next_before: null }`; a de diabetes com os aparelhos em comodato ativos do
+# paciente (`devices`, Task 14), cada um com a tira compatível. Leitura
+# NOMINAL: trilha clinical_record.viewed (access "pharmacy") quando lista
+# alguma. Quem dispensa em algum local `unit` ativo;
 # senão 403. Só `patient_id` na query (outra chave → 422). 30 por minuto.
 module Pharmacy
   class SupplyEnrollmentsController < BaseController
     LISTED = %w[active inactive].freeze
+    # Glicosímetro e leitor (Task 14) são do programa de diabetes.
+    DEVICE_PROGRAMS = %w[diabetes].freeze
 
     rate_limit to: 30, within: 1.minute, only: :index, name: "pharmacy_supply_enrollments", store: RateLimitStore,
                by: -> { Current.user&.id || request.remote_ip },
@@ -58,13 +62,23 @@ module Pharmacy
 
       now = Time.current
       today = Time.zone.today
+      devices = enrollments.any? ? active_devices(patient) : []
       items = enrollments.map do |enrollment|
-        SupplyPrograms::Json.pharmacy(enrollment, balances: SupplyPrograms::Balance.all(enrollment, now: now), today: today)
+        SupplyPrograms::Json.pharmacy(enrollment, balances: SupplyPrograms::Balance.all(enrollment, now: now), today: today,
+                                                  devices: DEVICE_PROGRAMS.include?(enrollment.program) ? devices : [])
       end
       render json: { items: items, next_before: nil }
     end
 
     private
+
+    # Os aparelhos em comodato ATIVOS do paciente, com a tira compatível (Task
+    # 14): os modelos de uma vez e os materiais numa consulta à plataforma.
+    def active_devices(patient)
+      loans = DeviceLoan.active.where(patient_id: patient.id).includes(:device_model).order(:loaned_at, :id).to_a
+      catalog = DeviceLoans::Json.catalog_for(loans.map(&:device_model))
+      loans.map { |loan| DeviceLoans::Json.device(loan, catalog: catalog) }
+    end
 
     def pharmacist_at?(location)
       location.kind == "unit" && location.active && Access.allowed?(user: Current.user, location: location, roles: %w[pharmacist])
