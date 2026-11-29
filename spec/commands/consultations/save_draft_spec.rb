@@ -38,4 +38,56 @@ RSpec.describe Consultations::SaveDraft do
     consultation.update!(status: "finalized", finalized_at: Time.current, care_type: 5, draft_items: {})
     expect(save({ "plan" => "depois" }).reason).to eq(:not_draft)
   end
+
+  # Módulo 27 (Valor 5, D4; Q7, Q15): o bloco `supply_programs`, com o
+  # interruptor lido fora da transação; a resposta traz a cota calculada.
+  describe "supply_programs" do
+    before do
+      supplies_city!
+      quota_rules!(program: "diabetes", rules: [ { group: "lancet", kind: "fixed", quantity: 100 } ])
+    end
+
+    let(:programs) do
+      [ { "action" => "open", "program" => "diabetes", "cid10" => "E119", "valid_until" => (Time.zone.today >> 6).iso8601,
+          "profile" => { "insulin_type" => "none", "applications_per_day" => 0, "measurements_per_day" => 2 },
+          "preferred_unit_id" => unit.id, "quotas" => [ { "group" => "lancet", "quantity" => 9_999 } ] } ]
+    end
+
+    def programs_on!(enabled = true)
+      Platform::Features.set!(city: Current.city, key: SupplyPrograms::Gate::KEY, enabled: enabled, maintainer: ledi_maintainer!)
+      CityCatalog.reset_cache!
+    end
+
+    it "com `supply_programs` desligado → 403 com a chave; o resto do rascunho não muda" do
+      save(draft_body)
+      result = save({ "plan" => "outro plano", "supply_programs" => programs })
+      expect([ result.reason, result.details ]).to eq([ :feature_disabled, { feature: "supply_programs" } ])
+      expect(consultation.reload.plan).to eq("Metformina 500 mg; retorno em 30 dias")
+      expect(consultation.draft_items).not_to have_key("supply_programs")
+    end
+
+    it "o `PATCH` responde `supply_programs[0].quotas` com a cota calculada, e a `quotas` do cliente é ignorada (Q7)" do
+      programs_on!
+      result = save(draft_body("supply_programs" => programs))
+      expect(result).to be_ok
+      rule = SupplyQuotaRule.active.sole
+      expected = [ { "rule_id" => rule.id, "group" => "lancet", "quantity" => 100, "period_days" => 30 } ]
+      expect(consultation.reload.draft_items["supply_programs"].sole["quotas"]).to eq(expected)
+      json = Consultations::Json.consultation(result.payload[:consultation].reload).deep_stringify_keys
+      expect(json["supply_programs"].sole).to include("action" => "open", "program" => "diabetes", "quotas" => expected)
+      # A lista substitui a anterior; um autosave sem a chave não a toca.
+      expect(save({ "plan" => "x" })).to be_ok
+      expect(consultation.reload.draft_items["supply_programs"].size).to eq(1)
+      expect(save({ "supply_programs" => [] })).to be_ok
+      expect(consultation.reload.draft_items["supply_programs"]).to eq([])
+    end
+
+    it "recusa do bloco não grava nada do corpo" do
+      programs_on!
+      save(draft_body)
+      result = save({ "plan" => "novo", "supply_programs" => [ programs.first.merge("cid10" => "I10") ] })
+      expect([ result.reason, result.details ]).to eq([ :cid_not_in_program, { path: "supply_programs[0].cid10" } ])
+      expect(consultation.reload.plan).to eq("Metformina 500 mg; retorno em 30 dias")
+    end
+  end
 end

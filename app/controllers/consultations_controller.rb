@@ -13,12 +13,15 @@ class ConsultationsController < ApplicationController
 
   ERROR_STATUS = {
     missing_role: :forbidden, missing_link: :forbidden, cbo_not_allowed: :forbidden, not_author: :forbidden,
-    out_of_context: :forbidden, feature_disabled: :forbidden,
+    out_of_context: :forbidden, feature_disabled: :forbidden, enroller_not_allowed: :forbidden,
     not_in_care: :conflict, not_caller: :conflict, already_exists: :conflict, citizen_not_verified: :conflict,
-    not_draft: :conflict, not_finalized: :conflict, already_closed: :conflict, consultation_in_progress: :conflict, conflict: :conflict
+    not_draft: :conflict, not_finalized: :conflict, already_closed: :conflict, consultation_in_progress: :conflict, conflict: :conflict,
+    # Módulo 27 (pré-voo A13): a outra ativa do programa (farmácia, por exemplo).
+    enrollment_exists: :conflict
   }.freeze
   # Módulo 28: `dental` (<dental_fields>) só na consulta odontológica (SaveDraft).
-  DRAFT_KEYS = (Consultation::TEXT_FIELDS + %w[vitals care_type evaluated_problems conducts exam_requests dental]).freeze
+  # Módulo 27: `supply_programs` só na consulta `general` (SupplyPrograms::DraftInput).
+  DRAFT_KEYS = (Consultation::TEXT_FIELDS + %w[vitals care_type evaluated_problems conducts exam_requests dental supply_programs]).freeze
 
   before_action :require_clinical_record!
   before_action :require_professional, except: :options

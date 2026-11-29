@@ -26,6 +26,12 @@
 # `outcome` —, sem tipo de atendimento, sem exigir o nome do provisório, e NÃO
 # fecha o atendimento (quem fecha é o desfecho, Urgency::RecordOutcome); nada
 # vai ao LEDI (Ledi::ConsultationFichaJob.enqueue_for a exclui).
+# Módulo 27 (contrato §3; Valor 5, D4; pré-voo A14, A15): na consulta
+# `general` com linhas em `supply_programs`, o interruptor é lido aqui fora
+# (desligado → feature_disabled antes da transação; a consulta segue
+# rascunho) e as regras de cota também; o SupplyPrograms::Materialize roda
+# depois do dental e antes do finalized, e a falha volta com rollback.
+# Travas: atendimento → consulta → paciente → inscrições do paciente (por id).
 module Consultations
   class Finalize
     OUTCOME_KEYS = %w[outcome referral_unit_id referral_note].freeze
@@ -44,6 +50,10 @@ module Consultations
       tracking = Exams::Gate.usable?(Current.city)
       regulating = CareRegulation::Gate.usable?(Current.city)
       dental_care = DentalCare::Gate.usable?(Current.city)
+      supplying = SupplyPrograms::Gate.usable?(Current.city)
+      return Result.fail(:feature_disabled, details: { feature: SupplyPrograms::Gate::KEY }) if supply_lines?(consultation) && !supplying
+
+      supply_rules = SupplyPrograms::DraftInput.active_rules if supplying
       result = nil
       ApplicationRecord.transaction(requires_new: true) do
         attendance = Attendance.lock.find(consultation.attendance_id)
@@ -61,6 +71,11 @@ module Consultations
           raise ActiveRecord::Rollback
         end
         DentalCare::Materialize.call(consultation: consultation, patient: patient, by: by) if consultation.dental?
+        failure = supply_programs!(consultation, patient, by, supplying, supply_rules)
+        if failure
+          result = failure
+          raise ActiveRecord::Rollback
+        end
         consultation.update!(status: "finalized", finalized_at: Time.current, draft_items: {})
         promoted = CareRegulation::Promote.call(consultation: consultation, by: by, dental_care: dental_care) if regulating
         regulation = promoted && (promoted.payload[:count] + promoted.payload[:not_sent].size)
@@ -83,6 +98,19 @@ module Consultations
       end
       consultation.reload if result.failure?
       result
+    end
+
+    def self.supply_lines?(consultation)
+      consultation.kind == "general" && Array(consultation.draft_items["supply_programs"]).any?
+    end
+
+    # Devolve nil, ou o Result de falha. Linhas que chegaram depois da leitura
+    # do interruptor (desligado) também recusam.
+    def self.supply_programs!(consultation, patient, by, supplying, rules)
+      return nil unless supply_lines?(consultation)
+      return Result.fail(:feature_disabled, details: { feature: SupplyPrograms::Gate::KEY }) unless supplying
+
+      SupplyPrograms::Materialize.call(consultation: consultation, patient: patient, by: by, rules: rules)
     end
 
     # A urgência não fecha o atendimento: devolve o atendimento ainda in_care.
@@ -176,6 +204,6 @@ module Consultations
       params = params.to_unsafe_h if params.respond_to?(:to_unsafe_h)
       params.is_a?(Hash) ? params.deep_stringify_keys.slice(*OUTCOME_KEYS) : {}
     end
-    private_class_method :close, :requirements, :dental_requirements, :materialize!, :normalize
+    private_class_method :close, :supply_lines?, :supply_programs!, :requirements, :dental_requirements, :materialize!, :normalize
   end
 end

@@ -73,4 +73,24 @@ RSpec.describe Consultations::Json do
       .to include("id" => consultation.id, "author_name" => doctor.professional.professional_name,
                   "care_type_label" => "Consulta no dia", "addenda_count" => 1)
   end
+
+  # Módulo 27 (Q15): `supply_programs` no topo, só no rascunho, cada linha com a
+  # cota calculada; finalizada, o campo não vem.
+  it "supply_programs: o rascunho traz o bloco com a cota; a finalizada não traz o campo" do
+    city = supplies_city!
+    Platform::Features.set!(city: city, key: SupplyPrograms::Gate::KEY, enabled: true, maintainer: ledi_maintainer!)
+    CityCatalog.reset_cache!
+    quota_rules!(program: "ostomy", rules: [ { group: "ostomy_bag", kind: "fixed", quantity: 60 } ])
+    consultation = started_consultation!(unit: unit, doctor: doctor, citizen: verified_citizen!(1))
+    line = { "action" => "open", "program" => "ostomy", "cid10" => "N390", "profile" => { "stoma_type" => "colostomy" },
+             "valid_until" => (Time.zone.today >> 6).iso8601, "preferred_unit_id" => unit.id }
+    saved = Consultations::SaveDraft.call(consultation: consultation, params: draft_body("supply_programs" => [ line ]), by: doctor)
+    expect(saved).to be_ok
+    json = described_class.consultation(consultation.reload).deep_stringify_keys
+    expect(json.keys).to match_array(keys + [ "supply_programs" ])
+    expect(json["supply_programs"]).to eq([ line.merge("quotas" => [ { "rule_id" => SupplyQuotaRule.active.sole.id, "group" => "ostomy_bag",
+                                                                        "quantity" => 60, "period_days" => 30 } ]) ])
+    expect(Consultations::Finalize.call(consultation: consultation, outcome_params: { "outcome" => "discharged" }, by: doctor)).to be_ok
+    expect(described_class.consultation(consultation.reload).deep_stringify_keys).not_to have_key("supply_programs")
+  end
 end

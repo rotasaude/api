@@ -191,6 +191,10 @@ Rails.application.routes.draw do
     get  "patients/:id/medications",       to: "patient_medications#index"
     post "consultations/:id/medications",  to: "patient_medications#create"
     get  "consultations/:id/renewal",      to: "patient_medications#renewal"
+    # Módulo 27 (D5; Q7): inscrições nos programas de insumos no painel da consulta
+    # (lista sem CID nem perfil; o detalhe com os dois), pela regra do prontuário.
+    get  "patients/:id/supply_enrollments", to: "supply_enrollments#index"
+    get  "supply_enrollments/:id",          to: "supply_enrollments#show"
     post  "sigtap/search",                   to: "sigtap_procedures#search"
     # Busca no catálogo de medicamentos (ADR 0033; contrato §5).
     post  "medications/search",              to: "medication_searches#search"
