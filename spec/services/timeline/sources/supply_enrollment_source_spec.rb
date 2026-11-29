@@ -4,7 +4,7 @@ require "rails_helper"
 # do tempo do PROFISSIONAL. Uma entrada por andamento clínico (aberta, renovada,
 # encerrada) pela `at`; a inativação automática não é ato clínico e fica fora.
 # Resumo = o rótulo do programa; nunca CID nem perfil. Não lê interruptor.
-RSpec.describe Timeline::Sources::SupplyEnrollmentSource do
+RSpec.describe Timeline::Sources::SupplyEnrollmentSource, type: :model do
   include ActiveSupport::Testing::TimeHelpers
 
   def now = Time.zone.local(2026, 11, 25, 10)
@@ -43,6 +43,12 @@ RSpec.describe Timeline::Sources::SupplyEnrollmentSource do
     closed = event!("closed", now - 1.day, of: ostomy)
 
     expect(entries.first).to have_attributes(source_id: closed.id, title: "Encerramento em programa de insumos", summary: "Estomia")
+  end
+
+  # Task 17 m1: o rótulo de cada programa do catálogo (um programa novo sem
+  # rótulo não derruba a linha do tempo, mas o spec cobra o rótulo).
+  it "Labels::SUPPLY_PROGRAMS cobre exatamente Supplies::Catalog::PROGRAMS" do
+    expect(Timeline::Sources::Labels::SUPPLY_PROGRAMS.keys).to match_array(Supplies::Catalog::PROGRAMS)
   end
 
   it "inativação não entra" do
