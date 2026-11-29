@@ -42,6 +42,15 @@ RSpec.describe Billing::FromSupply, type: :model do
 
   def line(item, lot, quantity) = { "supply_catalog_item_id" => item.id, "lot_id" => lot.id, "quantity" => quantity }
 
+  # O log do item pulado (Q26): só ids e o motivo.
+  def skip_line(dispensation, item, reason) = "[Billing::FromSupply] skipped dispensation_id=#{dispensation.id} dispensation_item_id=#{item.id} reason=#{reason}"
+
+  def capture_skips
+    logged = []
+    allow(Rails.logger).to receive(:warn) { |message| logged << message }
+    logged
+  end
+
   def deliver(lines, billing: true, at: now)
     catalog = SupplyCatalogItem.where(id: lines.map { |row| row["supply_catalog_item_id"] }).index_by(&:id)
     result = Pharmacy::DispenseSupplies.call(location: farmacia, enrollment: enrollment, items: lines, collector: nil, override: nil, by: pharmacist,
@@ -56,7 +65,7 @@ RSpec.describe Billing::FromSupply, type: :model do
     dispensation = deliver([ line(bag, bag_lot, "20"), line(lancet, lancet_lot, "10") ])
     item = dispensation.items.find_by!(supply_group: "ostomy_bag")
 
-    expect(described_class.call(dispensation)).to eq(created: 1)
+    expect(described_class.call(dispensation)).to eq(created: 1, skipped: 0)
     row = PerformedProcedure.where(source: "supply").sole
     expect(row).to have_attributes(dispensation_item_id: item.id, patient_id: patient.id, health_unit_id: point.id, exam_provider_id: nil,
                                    professional_user_id: nurse.id, cbo_code: "223505", sigtap_code: bag_code, quantity: 20,
@@ -72,8 +81,8 @@ RSpec.describe Billing::FromSupply, type: :model do
   it "reprocessar não duplica" do
     bag_sigtap!("202611")
     dispensation = deliver([ line(bag, bag_lot, "20"), line(bag, bag_lot, "5") ])
-    expect(described_class.call(dispensation)).to eq(created: 2)
-    expect(described_class.call(dispensation)).to eq(created: 0)
+    expect(described_class.call(dispensation)).to eq(created: 2, skipped: 0)
+    expect(described_class.call(dispensation)).to eq(created: 0, skipped: 0)
     expect(PerformedProcedure.where(source: "supply").pluck(:quantity)).to contain_exactly(20, 5)
   end
 
@@ -90,16 +99,80 @@ RSpec.describe Billing::FromSupply, type: :model do
   it "sem a release do mês, usa a última ativa anterior; código que não é BPA-I nela é pulado sem erro" do
     bag_sigtap!("202610")
     dispensation = deliver([ line(bag, bag_lot, "20") ])
-    expect(described_class.call(dispensation)).to eq(created: 1)
+    expect(described_class.call(dispensation)).to eq(created: 1, skipped: 0)
     expect(PerformedProcedure.where(source: "supply").sole).to have_attributes(sigtap_competence: "202610", performed_on: now.to_date)
   end
 
   it "código sem o instrumento BPA-I, ou sem release nenhuma: o item é pulado (a entrega sem faturamento passou)" do
     dispensation = deliver([ line(bag, bag_lot, "20") ], billing: false)
-    expect(described_class.call(dispensation)).to eq(created: 0)
+    logged = capture_skips
+    expect(described_class.call(dispensation)).to eq(created: 0, skipped: 1)
     bag_sigtap!("202611", instruments: %w[01])
-    expect(described_class.call(dispensation)).to eq(created: 0)
+    expect(described_class.call(dispensation)).to eq(created: 0, skipped: 1)
     expect(PerformedProcedure.where(source: "supply")).to be_empty
+    expect(logged).to eq([ skip_line(dispensation, dispensation.items.sole, "supply_without_sigtap") ] * 2)
+  end
+
+  # Q26: o job confere de novo o que a entrega com o faturamento ligado teria
+  # conferido — CNS, BPA-I na release e o teto do mês local contra as linhas
+  # `supply` já faturadas —, sob a trava da entrega (paciente KEY SHARE →
+  # inscrição). A falha pula o item: sem linha, sem erro; o log, só ids e o motivo.
+  describe "Q26: a reconferência na produção" do
+    let(:quotas) { [ { "rule_id" => nil, "group" => "ostomy_bag", "quantity" => 500, "period_days" => 30 } ] }
+
+    it "teto: as linhas `supply` já faturadas do paciente com o código no mês local mais as da entrega; a que estoura é pulada" do
+      bag_sigtap!("202611") # max_quantity 60
+      first = deliver([ line(bag, bag_lot, "40") ], billing: false)
+      expect(described_class.call(first)).to eq(created: 1, skipped: 0)
+
+      second = deliver([ line(bag, bag_lot, "20"), line(bag, bag_lot, "1") ], billing: false)
+      logged = capture_skips
+      expect(described_class.call(second)).to eq(created: 1, skipped: 1)
+      over = second.items.find_by!(quantity: 1)
+      expect(PerformedProcedure.where(source: "supply").pluck(:quantity)).to contain_exactly(40, 20)
+      expect(PerformedProcedure.where(dispensation_item_id: over.id)).not_to exist
+      expect(logged).to eq([ skip_line(second, over, "sigtap_max_quantity") ])
+    end
+
+    it "a linha cancelada e a do mês anterior não contam no teto" do
+      bag_sigtap!("202611") # max_quantity 60; dezembro cai nela (Q25)
+      billed = deliver([ line(bag, bag_lot, "50") ], billing: false)
+      expect(described_class.call(billed)).to eq(created: 1, skipped: 0)
+      cancelled = deliver([ line(bag, bag_lot, "30") ], billing: false)
+      expect(described_class.call(cancelled)).to eq(created: 0, skipped: 1)
+      Billing::Cancel.call(procedure: PerformedProcedure.find_by!(source: "supply"), reason: "Lançado em duplicidade", by: pharmacist)
+      expect(described_class.call(cancelled)).to eq(created: 1, skipped: 0)
+
+      december = Time.zone.local(2026, 12, 2, 10)
+      travel_to(december)
+      within = deliver([ line(bag, bag_lot, "60") ], billing: false, at: december)
+      expect(described_class.call(within)).to eq(created: 1, skipped: 0)
+      expect(PerformedProcedure.where(source: "supply", status: "recorded").pluck(:quantity)).to contain_exactly(30, 60)
+    end
+
+    it "paciente sem CNS: nenhuma linha, sem erro; o log só com ids e o motivo" do
+      bag_sigtap!("202611")
+      dispensation = deliver([ line(bag, bag_lot, "20") ], billing: false)
+      patient.update!(cns: nil)
+      logged = capture_skips
+      expect(described_class.call(dispensation)).to eq(created: 0, skipped: 1)
+      expect(PerformedProcedure.where(source: "supply")).to be_empty
+      expect(logged).to eq([ skip_line(dispensation, dispensation.items.sole, "patient_without_cns") ])
+    end
+
+    it "conta sob a trava da entrega: paciente KEY SHARE, depois a inscrição FOR UPDATE, depois as linhas já faturadas" do
+      bag_sigtap!("202611")
+      dispensation = deliver([ line(bag, bag_lot, "20") ], billing: false)
+      sql = []
+      callback = ->(*, payload) { sql << payload[:sql] }
+      ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { described_class.call(dispensation) }
+      patient_lock = sql.index { |q| q.include?(%("patients")) && q.include?("FOR KEY SHARE") }
+      enrollment_lock = sql.index { |q| q.include?(%("supply_enrollments")) && q.include?("FOR UPDATE") }
+      billed = sql.index { |q| q.include?("SUM") && q.include?(%("performed_procedures")) }
+      expect([ patient_lock, enrollment_lock, billed ]).to all(be_an(Integer))
+      expect(patient_lock).to be < enrollment_lock
+      expect(enrollment_lock).to be < billed
+    end
   end
 
   it "`performed_on` é o dia local da entrega (23h30 do dia 30 já é dezembro em UTC)" do
@@ -108,7 +181,7 @@ RSpec.describe Billing::FromSupply, type: :model do
     travel_to(late)
     dispensation = deliver([ line(bag, bag_lot, "20") ], at: late)
     travel_to(late + 1.hour)
-    expect(described_class.call(dispensation)).to eq(created: 1)
+    expect(described_class.call(dispensation)).to eq(created: 1, skipped: 0)
     expect(PerformedProcedure.where(source: "supply").sole).to have_attributes(performed_on: Date.new(2026, 11, 30), sigtap_competence: "202611")
   end
 
