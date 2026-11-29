@@ -39,6 +39,25 @@ RSpec.describe Stock::Domain, type: :model do
     end
   end
 
+  # Módulo 27 insumos (Task 3): o lote `supply` é do domínio MEDICATION (entra
+  # no central e na unidade, nunca na rede de frio nem no vector_control); a
+  # lista é explícita por item_kind.
+  it "`of_lot` de insumo é MEDICATION e `allows?` no `central` e no `unit`; insumo numa sala de vacina → falso" do
+    supply = lot("supply")
+    expect(described_class.of_lot(supply)).to eq("medication")
+    expect(described_class::MEDICATION_ITEM_KINDS).to eq(%w[medication supply])
+    expect(described_class.allows?(location("central"), supply)).to be(true)
+    expect(described_class.allows?(location("unit"), supply)).to be(true)
+    expect(described_class.allows?(location("vaccine_room"), supply)).to be(false)
+    expect(described_class.allows?(location("cold_chain_central"), supply)).to be(false)
+    expect(described_class.allows?(location("vector_control"), supply)).to be(false)
+  end
+
+  it "`item_kind` desconhecido → ArgumentError" do
+    expect { described_class.of_lot(lot("hospital")) }.to raise_error(ArgumentError)
+    expect { described_class.of_lot(lot(nil)) }.to raise_error(ArgumentError)
+  end
+
   it "usable? lê o interruptor do domínio" do
     city = Object.new
     allow(VectorControl::Gate).to receive(:usable?).with(city).and_return(true)

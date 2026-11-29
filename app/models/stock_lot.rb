@@ -7,7 +7,9 @@
 # pode ser nulo), sempre em doses (CHECK). Módulo 35a (ADR 0054; contrato §4):
 # o lote vector_control só tem o produto da vigilância ambiental (sem CATMAT,
 # imunobiológico nem fabricante; CHECK); a unidade de dispensação é a do
-# produto, conferida no comando.
+# produto, conferida no comando. Módulo 27 insumos: o lote supply tem o
+# material do catálogo da plataforma (`supply_catalog_item_id`, sem FK) e o
+# CATMAT, nunca o AMPP (CHECK); número único por material.
 class StockLot < ApplicationRecord
   belongs_to :created_by_user, class_name: "User"
   belongs_to :vector_product, optional: true, inverse_of: :stock_lots
@@ -24,6 +26,10 @@ class StockLot < ApplicationRecord
 
   def immunobiological? = item_kind == "immunobiological"
   def vector_control? = item_kind == "vector_control"
+  def supply? = item_kind == "supply"
+
+  # Item do catálogo da plataforma: o medicamento ou o material.
+  def item_id = catalog_item_id || supply_catalog_item_id
 
   def expired?(today = Time.zone.today) = expires_on < today
 end

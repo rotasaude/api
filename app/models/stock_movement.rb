@@ -11,6 +11,8 @@
 # a dose ou a coleira por documento.
 # Módulo 27b: a saída externa tem a saída por documento; o desfazer da abertura
 # (`opening_reversal`) tem a entrada de abertura.
+# Módulo 27 insumos: o material do catálogo da plataforma é cópia do lote
+# (trigger), a quarta chave de item.
 class StockMovement < ApplicationRecord
   encrypts :reason
 
@@ -28,6 +30,9 @@ class StockMovement < ApplicationRecord
   belongs_to :collar, optional: true, inverse_of: :movements
   belongs_to :stock_external_exit, optional: true, inverse_of: :movements
   belongs_to :recorded_by_user, class_name: "User"
+
+  # Item do catálogo da plataforma: o medicamento ou o material.
+  def item_id = catalog_item_id || supply_catalog_item_id
 
   def inspect = "#<StockMovement id=#{id} kind=#{kind}>"
   def to_s = inspect

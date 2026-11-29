@@ -83,7 +83,8 @@ module Pharmacy
     # `document` é StockEntry | StockTransfer | DispensationItem |
     # StockAdjustment | VialOpening | Immunization | UrgencyAdministration |
     # VectorInspectionMeasure. A chave de item do movimento (catálogo,
-    # imunobiológico OU produto da vigilância ambiental) é cópia da do lote.
+    # imunobiológico, produto da vigilância ambiental OU material do módulo 27)
+    # é cópia da do lote.
     # Saldo que ficaria negativo → Insufficient, pela conta daqui ou pelo
     # trigger. Erro de programação (tipo, quantidade, documento) →
     # ArgumentError.
@@ -99,7 +100,7 @@ module Pharmacy
       StockMovement.transaction(requires_new: true) do
         StockMovement.create!(stock_location: location, stock_lot: lot, catalog_item_id: lot.catalog_item_id,
                               immunobiological_code: lot.immunobiological_code, vector_product_id: lot.vector_product_id,
-                              kind: kind, quantity: signed,
+                              supply_catalog_item_id: lot.supply_catalog_item_id, kind: kind, quantity: signed,
                               reference => document, reason: reason, recorded_by_user: by, recorded_at: at,
                               package_units: units&.fetch(:units_per_package), packages: units&.fetch(:packages))
       end
