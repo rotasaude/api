@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_27_900002) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_27_900003) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "citext"
@@ -4983,6 +4983,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900002) do
     t.check_constraint "program::text = ANY (ARRAY['diabetes'::text, 'ostomy'::text]) AND (status::text = ANY (ARRAY['active'::text, 'inactive'::text, 'closed'::text])) AND (origin::text = ANY (ARRAY['consultation'::text, 'external_report'::text, 'import'::text]))", name: "ck_supply_enrollments_domains"
   end
 
+  create_table "supply_quota_rule_sets", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.string "program", null: false
+    t.datetime "updated_at", null: false
+    t.uuid "updated_by_user_id"
+    t.bigint "version", default: 0, null: false
+    t.index ["program"], name: "idx_supply_quota_rule_sets_program", unique: true
+    t.check_constraint "program::text = ANY (ARRAY['diabetes'::text, 'ostomy'::text]) AND version >= 0", name: "ck_supply_quota_rule_sets"
+  end
+
   create_table "supply_quota_rules", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.integer "cap"
     t.datetime "created_at", null: false
@@ -6705,6 +6714,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900002) do
   add_foreign_key "supply_enrollments", "health_units", column: "preferred_unit_id"
   add_foreign_key "supply_enrollments", "patients"
   add_foreign_key "supply_enrollments", "users", column: "opened_by_user_id"
+  add_foreign_key "supply_quota_rule_sets", "users", column: "updated_by_user_id"
   add_foreign_key "supply_quota_rules", "users", column: "created_by_user_id"
   add_foreign_key "supply_quota_rules", "users", column: "replaced_by_user_id"
   add_foreign_key "tfd_accountability", "exam_files"

@@ -5651,6 +5651,12 @@ BEGIN
 END;
 $fn$ LANGUAGE plpgsql;
 
+CREATE OR REPLACE FUNCTION rota_supply_quota_rule_set_guard() RETURNS trigger AS $fn$
+BEGIN
+  RAISE EXCEPTION 'supply_quota_rule_sets: % refused', TG_OP;
+END;
+$fn$ LANGUAGE plpgsql;
+
 CREATE OR REPLACE FUNCTION rota_supply_enrollment_guard() RETURNS trigger AS $fn$
 DECLARE
   sealed text[] := ARRAY['cid10', 'profile', 'override_reason', 'external_report'];
@@ -5687,6 +5693,14 @@ DO $do$
 DECLARE
   item text;
 BEGIN
+  IF to_regclass('public.supply_quota_rule_sets') IS NOT NULL THEN
+    EXECUTE 'DROP TRIGGER IF EXISTS supply_quota_rule_sets_no_delete ON supply_quota_rule_sets';
+    EXECUTE 'CREATE TRIGGER supply_quota_rule_sets_no_delete BEFORE DELETE ON supply_quota_rule_sets
+      FOR EACH ROW EXECUTE FUNCTION rota_supply_quota_rule_set_guard()';
+    EXECUTE 'DROP TRIGGER IF EXISTS supply_quota_rule_sets_no_truncate ON supply_quota_rule_sets';
+    EXECUTE 'CREATE TRIGGER supply_quota_rule_sets_no_truncate BEFORE TRUNCATE ON supply_quota_rule_sets
+      FOR EACH STATEMENT EXECUTE FUNCTION rota_supply_quota_rule_set_guard()';
+  END IF;
   IF to_regclass('public.supply_quota_rules') IS NOT NULL THEN
     EXECUTE 'DROP TRIGGER IF EXISTS supply_quota_rules_guard ON supply_quota_rules';
     EXECUTE 'CREATE TRIGGER supply_quota_rules_guard BEFORE UPDATE OR DELETE ON supply_quota_rules

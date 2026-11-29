@@ -1,7 +1,7 @@
 # Troca o conjunto de regras de cota de um programa (módulo 27; contrato §4; D8).
 # `rules`: lista de até `MAX_RULES` `{ group, kind, quantity | factor_field [+ cap], period_days?, profile_match? }`
 # (a ordem é a prioridade: a primeira que casa vale). `expected_version` = versão
-# do conjunto (MAX(version) das ativas; 0 sem nenhuma). Só acréscimo: as antigas
+# do conjunto (supply_quota_rule_sets.version; 0 sem linha). Só acréscimo: as antigas
 # ganham `replaced_at`, as novas entram na versão seguinte. Todas as recusas
 # voltam de uma vez: `error`/`path` da primeira e `problems: [{ path, error }]`.
 # Evento `pharmacy.settings_changed` (subject `supply_quota_rules`), só ids.
@@ -22,19 +22,20 @@ module SupplyPrograms
       return refuse(problems) if problems.any?
 
       SupplyQuotaRule.transaction(requires_new: true) do
-        # Duas trocas do mesmo programa não se misturam (vale também para a lista vazia).
-        SupplyQuotaRule.connection.execute("SELECT pg_advisory_xact_lock(#{lock_key(program)})")
-        active = SupplyQuotaRule.where(program: program, replaced_at: nil).lock.to_a
-        current = active.map(&:version).max.to_i
-        next Result.fail(:supply_quota_rules_changed) unless current == expected_version
+        # A linha do programa guarda a versão do conjunto (só sobe) e serializa as
+        # trocas: a segunda espera a primeira e relê a versão (Q21; vale para a lista vazia).
+        SupplyQuotaRuleSet.insert_all([ { program: program, version: 0 } ], unique_by: :program)
+        set = SupplyQuotaRuleSet.lock.find_by!(program: program)
+        next Result.fail(:supply_quota_rules_changed) unless set.version == expected_version
 
-        now = Time.current
-        SupplyQuotaRule.where(id: active.map(&:id)).update_all(replaced_at: now, replaced_by_user_id: by.id)
+        version = set.version + 1
+        SupplyQuotaRule.where(program: program, replaced_at: nil).update_all(replaced_at: Time.current, replaced_by_user_id: by.id)
         attrs.each_with_index do |row, index|
-          SupplyQuotaRule.create!(row.merge(program: program, position: index + 1, version: current + 1, created_by_user: by))
+          SupplyQuotaRule.create!(row.merge(program: program, position: index + 1, version: version, created_by_user: by))
         end
+        set.update!(version: version, updated_by_user: by)
         DomainEvents.publish("pharmacy.settings_changed", subject: "supply_quota_rules", user_id: by.id)
-        Result.ok(version: current + 1)
+        Result.ok(version: version)
       end
     end
 
@@ -89,7 +90,6 @@ module SupplyPrograms
       end
     end
 
-    def lock_key(program) = OpenSSL::Digest::SHA256.digest("supply-quota-rules:#{program}").unpack1("q>")
     def problem(path, error) = { path: path, error: error.to_s }
 
     def refuse(problems)
@@ -97,6 +97,6 @@ module SupplyPrograms
       Result.fail(first[:error].to_sym, details: { path: first[:path], problems: problems })
     end
 
-    private_class_method :validate, :validate_rule, :valid_match?, :lock_key, :problem, :refuse
+    private_class_method :validate, :validate_rule, :valid_match?, :problem, :refuse
   end
 end
