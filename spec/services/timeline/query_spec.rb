@@ -70,10 +70,10 @@ RSpec.describe Timeline::Query do
     expect(described_class.citizen_kinds(verified: true, documents: false)).not_to include("clinical_document", "controlled_notification")
     # 27a: dispensação só para o profissional (nunca na visão do cidadão).
     # 24b: a atividade coletiva também é só do profissional.
-    expect(described_class.citizen_kinds(verified: true, documents: true)).to eq(Timeline::KINDS - %w[dispensation collective_activity])
+    expect(described_class.citizen_kinds(verified: true, documents: true)).to eq(Timeline::KINDS - %w[dispensation collective_activity supply_enrollment])
     expect(described_class.citizen_kinds(verified: true, documents: false)).not_to include("dispensation")
-    expect(described_class::PROFESSIONAL_ONLY_KINDS).to eq(%w[dispensation collective_activity])
-    expect(Timeline::KINDS.last(6)).to eq(%w[dispensation vaccination transport urgency home_visit collective_activity])
+    expect(described_class::PROFESSIONAL_ONLY_KINDS).to eq(%w[dispensation collective_activity supply_enrollment])
+    expect(Timeline::KINDS.last(7)).to eq(%w[dispensation vaccination transport urgency home_visit collective_activity supply_enrollment])
   end
 
   # Módulo 24b (contrato §12, Q1/W-1, Q22, Q23): as listas novas moram em
@@ -114,6 +114,17 @@ RSpec.describe Timeline::Query do
     expect(PecTimelinesController::KINDS.grep(/\Apsychosocial/)).to eq([])
     expect(described_class::SOURCES.keys).to include("psychosocial", "psychosocial_link")
     expect(described_class::SOURCES.keys.grep(/\Apsychosocial/)).to match_array(described_class::CAPS_ONLY_KINDS + described_class::LINK_KINDS)
+  end
+
+  # Módulo 27 insumos, Task 17: o kind novo é só do profissional e o cursor o aceita.
+  it "cursor aceita o kind novo; supply_enrollment é só do profissional" do
+    entry = Timeline::Entry.new(kind: "supply_enrollment", source_id: SecureRandom.uuid, occurred_at: Time.zone.local(2026, 11, 25, 10), unit: nil,
+                                professional: nil, title: "x", summary: nil, status: "recorded", detail_ref: nil, citizen: nil, document: nil)
+    decoded = Timeline::Cursor.decode(Timeline::Cursor.encode(entry))
+    expect([ decoded.kind, decoded.id ]).to eq([ "supply_enrollment", entry.source_id ])
+    expect(described_class::SOURCES.fetch("supply_enrollment")).to eq(Timeline::Sources::SupplyEnrollmentSource)
+    expect(described_class::PROFESSIONAL_KINDS).to include("supply_enrollment")
+    [ true, false ].each { |documents| expect(described_class.citizen_kinds(verified: true, documents: documents)).not_to include("supply_enrollment") }
   end
 
   it "kinds: dispensation recorta só a dispensação (o filtro kinds[]=dispensation do controlador)" do

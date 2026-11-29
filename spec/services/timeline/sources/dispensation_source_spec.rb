@@ -87,4 +87,54 @@ RSpec.describe Timeline::Sources::DispensationSource do
     ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { expect(entries.size).to eq(2) }
     expect(queries.size).to eq(1)
   end
+
+  # Módulo 27 insumos, Task 17 (D18): a retirada pela inscrição entra com o
+  # título próprio e os materiais pelo rótulo da plataforma (`description`),
+  # sem lote nem quantidade; a de medicamento não muda.
+  context "com uma retirada de insumos pela inscrição" do
+    around { |example| travel_to(Time.zone.local(2026, 11, 25, 10)) { example.run } }
+
+    let(:strip) { supply_item!(group: "glucose_strip") }
+    let(:lancet) { supply_item!(group: "lancet") }
+    let(:quotas) do
+      [ { "rule_id" => nil, "group" => "glucose_strip", "quantity" => 50, "period_days" => 30 },
+        { "rule_id" => nil, "group" => "lancet", "quantity" => 50, "period_days" => 30 } ]
+    end
+
+    def supply_dispensed!(at:)
+      Platform::Features.set!(city: Current.city, key: Supplies::Gate::KEY, enabled: true, maintainer: ledi_maintainer!)
+      CityCatalog.reset_cache!
+      enrollment = SupplyEnrollment.find_by(patient_id: patient.id) ||
+                   supply_enrollment!(patient: patient, program: "diabetes", quotas: quotas, cid10: "E11")
+      lots = [ strip, lancet ].map { |item| supply_lot!(farmacia, item: item) }
+      lines = [ strip, lancet ].zip(lots).map { |item, lot| { "supply_catalog_item_id" => item.id, "lot_id" => lot.id, "quantity" => "20" } }
+      result = Pharmacy::DispenseSupplies.call(location: farmacia, enrollment: enrollment, collector: nil, override: nil, by: pharmacist, role: "pharmacist",
+                                               items: lines, catalog: { strip.id => strip, lancet.id => lancet }, billing: false, now: at)
+      raise result.inspect if result.failure?
+
+      result.payload.fetch(:dispensation)
+    end
+
+    it "título 'Retirada de insumos', resumo pelos rótulos do material, sem lote nem quantidade; a de medicamento fica como estava" do
+      medication = dispensed!([ losartana ], at: Time.current - 2.hours)
+      supply = supply_dispensed!(at: Time.current)
+
+      rows = entries
+      expect(rows.map(&:source_id)).to eq([ supply.id, medication.id ])
+      expect(rows.first).to have_attributes(kind: "dispensation", title: "Retirada de insumos", status: "dispensed", detail_ref: nil, citizen: nil,
+                                            unit: { id: unit.id, name: unit.name })
+      expect(rows.first.summary.split("; ")).to contain_exactly(strip.description, lancet.description)
+      expect(rows.last).to have_attributes(title: "Dispensação de medicamentos", summary: losartana.label)
+      expect(Timeline::Json.professional(rows.first).to_s).not_to include("LOTE", "20.0")
+    end
+
+    it "os materiais da plataforma são lidos de uma vez para a página" do
+      supply_dispensed!(at: Time.current - 1.hour)
+      supply_dispensed!(at: Time.current)
+      queries = []
+      callback = ->(*, payload) { queries << payload[:sql] if payload[:sql].match?(/FROM "supply_catalog_items"/) }
+      ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { expect(entries.size).to eq(2) }
+      expect(queries.size).to eq(1)
+    end
+  end
 end

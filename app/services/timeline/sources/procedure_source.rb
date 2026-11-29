@@ -9,7 +9,8 @@
 # na linha do tempo restrita da equipe lotada. Módulo 32a: na visão do
 # cidadão (`citizen: true`), sem as linhas da urgência (`source: "urgency"`) —
 # a entrada da urgência resume a visita e o óbito nunca aparece (Q13); o
-# profissional segue vendo as linhas.
+# profissional segue vendo as linhas. Módulo 27 insumos (D18): também sem a
+# linha BPA da bolsa de estomia (`source: "supply"`), só do profissional.
 module Timeline
   module Sources
     module ProcedureSource
@@ -23,7 +24,7 @@ module Timeline
 
         scope = ::PerformedProcedure.recorded.where(patient_id: person.patient_id).merge(::PerformedProcedure.outside_caps)
                                     .includes(:health_unit, :exam_provider, professional_user: :professional)
-        scope = scope.where.not(source: "urgency") if citizen
+        scope = scope.where.not(source: %w[urgency supply]) if citizen
         rows = Window.apply(scope, kind: KIND, column: "performed_procedures.created_at", id_column: "performed_procedures.id",
                                    before: before, from: from, to: to).limit(limit).to_a
         labels = {}

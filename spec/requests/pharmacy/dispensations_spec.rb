@@ -270,11 +270,15 @@ RSpec.describe "Farmácia — dispensação e histórico do paciente", type: :re
         expect(medication_row["items"].sole["item"]).to include("catalog_item_id" => losartana.id, "name" => losartana.label)
       end
 
-      it "`Dispensed.last_on` não ganha chave nula (Review Focus 3); a linha do tempo de hoje não mistura o insumo" do
+      # Task 17 (D18): a retirada de insumos entra na linha do tempo do profissional
+      # (título e rótulo próprios); a de medicamento fica como estava.
+      it "`Dispensed.last_on` não ganha chave nula (Review Focus 3); a linha do tempo traz o insumo à parte, sem mudar o medicamento" do
         expect(Pharmacy::Dispensed.last_on(patient.id)).to eq(losartana.id => today)
         entries = Timeline::Query.call(person: Timeline::Person.for_patient(patient), kinds: %w[dispensation]).entries
-        expect(entries.map(&:source_id)).to eq([ Dispensation.find_by!(clinical_document_id: document.id).id ])
-        expect(entries.sole.summary).to eq(losartana.label)
+        medication = Dispensation.find_by!(clinical_document_id: document.id)
+        expect(entries.map(&:source_id)).to contain_exactly(medication.id, supply_dispensation.id)
+        expect(entries.find { |entry| entry.source_id == medication.id }).to have_attributes(title: "Dispensação de medicamentos", summary: losartana.label)
+        expect(entries.find { |entry| entry.source_id == supply_dispensation.id }).to have_attributes(title: "Retirada de insumos", summary: strip.description)
       end
     end
 
