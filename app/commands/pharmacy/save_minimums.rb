@@ -5,6 +5,11 @@
 # no catálogo da plataforma e não pode se repetir; `minimum` é a quantidade como
 # no papel (String com ponto, até 2 casas; "0" vale e desliga o alerta).
 #
+# `supplies:` (Supplies::Gate.usable?, lido fora da transação): ligado, a troca
+# vale para as duas chaves; desligado, só para medicamento (o mínimo de insumo
+# gravado fica como está) e linha de insumo → `feature_disabled` (feature
+# `pharmacy_supplies`).
+#
 # O mínimo nunca é apagado (trigger): "substituir" é gravar os da lista e levar
 # a 0 os que sobraram no local. Por isso o GET só mostra os maiores que zero.
 #
@@ -19,9 +24,13 @@ module Pharmacy
 
     # -> Result.ok(changed:) | fail(:invalid_request, details: { path: "minimums", problems: [ … ] }) |
     # fail(<primeiro erro>, details: { path:, problems: [ { path:, error: } ] }).
-    def call(location:, rows:, by:)
+    def call(location:, rows:, by:, supplies: false)
       unless rows.is_a?(Array) && rows.size <= Catalog::MAX_MINIMUM_ROWS
         return Result.fail(:invalid_request, details: { path: "minimums", problems: [ problem("minimums", :invalid_request) ] })
+      end
+
+      if !supplies && rows.any? { |row| row.is_a?(Hash) && row.key?("supply_catalog_item_id") }
+        return Result.fail(:feature_disabled, details: { feature: Supplies::Gate::KEY })
       end
 
       wanted, problems = validate(rows)
@@ -33,7 +42,7 @@ module Pharmacy
       StockMinimum.transaction(requires_new: true) do
         # Duas trocas da lista do mesmo local não se misturam.
         StockLocation.lock.find(location.id)
-        changed = replace(location, wanted, by)
+        changed = replace(location, wanted, by, supplies: supplies)
         DomainEvents.publish("pharmacy.settings_changed", subject: "minimums", stock_location_id: location.id, user_id: by.id) if changed
         Result.ok(changed: changed)
       end
@@ -75,10 +84,12 @@ module Pharmacy
 
     # Grava a lista pedida e leva a 0 o que sobrou (as duas chaves). -> true
     # quando a lista efetiva (os maiores que zero) mudou.
-    def replace(location, wanted, by)
+    def replace(location, wanted, by, supplies:)
       current = StockMinimum.where(stock_location_id: location.id).where("catalog_item_id IS NOT NULL OR supply_catalog_item_id IS NOT NULL")
                             .pluck(:catalog_item_id, :supply_catalog_item_id, :minimum)
                             .to_h { |medication, supply, value| [ supply ? [ :supply, supply ] : [ :medication, medication ], value ] }
+      # Q19: com `pharmacy_supplies` fora de uso o mínimo de insumo já gravado fica como está.
+      current = current.reject { |(kind, _id), _value| kind == :supply } unless supplies
       before = current.select { |_key, value| value.positive? }
       after = wanted.select { |_key, value| value.positive? }
       return false if before == after

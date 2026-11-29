@@ -670,6 +670,18 @@ RSpec.describe "Farmácia — posição, extrato e alertas", type: :request do
       expect(json_body["minimums"].map { |row| row["supply_catalog_item_id"] }).to eq([ lancet.id ])
     end
 
+    it "PUT /minimums com pharmacy_supplies desligado: linha de insumo → 403 feature_disabled; só medicamento mantém o do insumo" do
+      StockMinimum.create!(stock_location: central, supply_catalog_item_id: lancet.id, minimum: 30, updated_by_user: central_keeper)
+      Platform::Features.set!(city: city, key: Supplies::Gate::KEY, enabled: false, maintainer: ledi_maintainer!)
+      CityCatalog.reset_cache!
+      sign_in_as(central_keeper)
+      json_put "/pharmacy/locations/#{central.id}/minimums", minimums: [ { supply_catalog_item_id: lancet.id, minimum: "5" } ]
+      expect([ response.status, json_body ]).to eq([ 403, { "error" => "feature_disabled", "feature" => "pharmacy_supplies" } ])
+      json_put "/pharmacy/locations/#{central.id}/minimums", minimums: [ { catalog_item_id: losartana.id, minimum: "7" } ]
+      expect(response).to have_http_status(:ok)
+      expect(StockMinimum.find_by!(stock_location_id: central.id, supply_catalog_item_id: lancet.id).minimum).to eq(30)
+    end
+
     it "insumo com mínimo e sem movimento entra com saldo 0" do
       StockMinimum.create!(stock_location: central, supply_catalog_item_id: strip.id, minimum: 5, updated_by_user: central_keeper)
       row = positions(location_id: central.id)["positions"].sole
