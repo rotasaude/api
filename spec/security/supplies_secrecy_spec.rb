@@ -12,7 +12,9 @@ module SuppliesSecrecy
   CID10 = "N185".freeze
   STOMA = "ileostomy".freeze
   REASON = "MotivoSigilosoQuartzo da exceção de cota".freeze
-  SECRETS = [ CID10, STOMA, "MotivoSigilosoQuartzo" ].freeze
+  # Task 10: o nome do profissional do laudo externo.
+  PROFESSIONAL = "Dra. Quartzelina Sigilosa".freeze
+  SECRETS = [ CID10, STOMA, "MotivoSigilosoQuartzo", "Quartzelina" ].freeze
 end
 
 RSpec.describe "Sigilo dos insumos", type: :request do
@@ -80,5 +82,37 @@ RSpec.describe "Sigilo dos insumos", type: :request do
     expect(DomainEvent.where(name: "consultation.draft_discarded").count).to eq(1)
     absent!(payloads)
     expect(SupplyEnrollment.count).to eq(0)
+  end
+
+  # Task 10: a inscrição pela farmácia com o laudo externo. O CID, o perfil e
+  # o nome do profissional do laudo nunca vão para o log nem para o payload
+  # dos eventos (opened e a trilha); a lista da farmácia não traz o CID.
+  it "farmácia: o POST do laudo fora do log e dos eventos; a lista sem o CID" do
+    farmacia = unit_location!(unit)
+    pharmacist = pharmacy_staff!(farmacia, "pharmacist")
+    report = { "professional_name" => SuppliesSecrecy::PROFESSIONAL, "council" => "COREN", "council_state" => "PR", "council_number" => "98765",
+               "issued_on" => Time.zone.today.iso8601 }
+    sign_in_as(pharmacist)
+    log = capture_log do
+      json_post "/pharmacy/supply_enrollments", location_id: farmacia.id, patient_id: draft.patient_id, program: "ostomy", cid10: SuppliesSecrecy::CID10,
+                                                profile: { "stoma_type" => SuppliesSecrecy::STOMA }, preferred_unit_id: unit.id,
+                                                valid_until: (Time.zone.today >> 3).iso8601, external_report: report
+      expect(response).to have_http_status(:created)
+      absent!(response.body)
+    end
+    expect(log).to include("Pharmacy::SupplyEnrollmentsController#create", "INSERT INTO \"supply_enrollments\"")
+    absent!(log)
+    expect(DomainEvent.where(name: %w[supply_enrollment.opened clinical_record.viewed]).count).to eq(2)
+    absent!(payloads)
+    expect(SupplyEnrollment.sole).to have_attributes(cid10: SuppliesSecrecy::CID10, external_report: report, origin: "external_report")
+
+    log = capture_log do
+      get "/pharmacy/supply_enrollments?patient_id=#{draft.patient_id}"
+      expect(response).to have_http_status(:ok)
+      expect(json_body["items"].size).to eq(1)
+      absent!(response.body)
+    end
+    absent!(log)
+    absent!(payloads)
   end
 end
