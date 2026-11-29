@@ -66,6 +66,68 @@ RSpec.describe "Farmácia — importação do saldo inicial", type: :request do
     expect(json_body["report"]).to include("rows_valid" => 0)
   end
 
+  # Módulo 27 insumos (Task 6, D15): a linha `insumo` pelo CATMAT do material,
+  # com o `pharmacy_supplies` lido no controlador (conferência e aplicação).
+  describe "insumo" do
+    let(:lancet) { supply_item!(group: "lancet", catmat_code: 470_401) }
+    let(:supply_csv) do
+      [ header_line,
+        [ "2384299", "insumo", lancet.catmat_code, "", "LAN-1", (Time.zone.today + 200).iso8601, "60", "0,35", bnafar_cnpj,
+          "1234567890123", "AFB" ].join(";"),
+        [ "2384299", "medicamento", losartana.catmat_code, "", "IMP-9", (Time.zone.today + 200).iso8601, "10", "1,25", bnafar_cnpj,
+          "1234567890123", "AFB" ].join(";") ]
+        .join("\r\n") + "\r\n"
+    end
+
+    it "pharmacy_supplies ligado: confere e aplica o lote supply com o CATMAT e a abertura do material" do
+      supplies_city!
+      stepped_up!(keeper)
+
+      upload(supply_csv)
+      expect(response).to have_http_status(:created)
+      body = json_body
+      expect(body).to include("rows_total" => 2, "rows_valid" => 2)
+      expect(OpeningImportRow.find_by!(line: 2)).to have_attributes(item_kind: "supply", supply_catalog_item_id: lancet.id, catalog_item_id: nil)
+
+      act(body["id"], "apply", 2)
+      expect(response).to have_http_status(:ok)
+      expect(json_body).to include("status" => "applied", "rows_valid" => 2)
+      lot = StockLot.find_by!(lot_number: "LAN-1")
+      expect(lot).to have_attributes(item_kind: "supply", supply_catalog_item_id: lancet.id, catmat_code: 470_401, unit_price_cents: 35,
+                                     ampp_code: nil)
+      expect(balance_of(central, lot)).to eq(60)
+      expect(StockOpening.where(stock_location_id: central.id, supply_catalog_item_id: lancet.id).count).to eq(1)
+      expect(balance_of(central, StockLot.find_by!(lot_number: "IMP-9"))).to eq(10)
+    end
+
+    it "pharmacy_supplies desligado → domain_disabled na conferência; o medicamento segue" do
+      expect(Supplies::Gate.usable?(city)).to be(false)
+      stepped_up!(keeper)
+
+      upload(supply_csv)
+      expect(response).to have_http_status(:created)
+      expect(json_body["rows"].map { |row| row.slice("line", "status", "error_codes") })
+        .to eq([ { "line" => 2, "status" => "error", "error_codes" => [ "domain_disabled" ] },
+                 { "line" => 3, "status" => "valid", "error_codes" => [] } ])
+    end
+
+    it "pharmacy_supplies desligado depois da conferência → domain_disabled no apply, sem estoque do material" do
+      supplies_city!
+      stepped_up!(keeper)
+      upload(supply_csv)
+      id = json_body["id"]
+      Platform::Features.set!(city: city, key: Supplies::Gate::KEY, enabled: false, maintainer: ledi_maintainer!)
+      CityCatalog.reset_cache!
+
+      act(id, "apply", 2)
+      expect(response).to have_http_status(:ok)
+      expect(json_body).to include("status" => "applied", "rows_valid" => 1)
+      expect(OpeningImportRow.find_by!(line: 2)).to have_attributes(status: "error", error_codes: [ "domain_disabled" ], stock_entry_id: nil)
+      expect(StockLot.where(supply_catalog_item_id: lancet.id)).to be_empty
+      expect(balance_of(central, StockLot.find_by!(lot_number: "IMP-9"))).to eq(10)
+    end
+  end
+
   it "rows paginam por before/limit e filtram por status" do
     stepped_up!(keeper)
     upload

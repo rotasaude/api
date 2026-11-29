@@ -35,6 +35,31 @@ RSpec.describe Bnafar::Pendencies, type: :model do
     expect(codes(found)).not_to include([ "lot_incomplete", lot.id ])
   end
 
+  # Módulo 27 insumos (Task 6): o material sempre tem CATMAT (nunca
+  # `product_without_code`) e não tem VMP (nunca pede AMPP); o resto do lote
+  # é exigido como no medicamento.
+  describe "insumo" do
+    let(:lancet) { supply_item!(group: "lancet") }
+
+    it "lote de insumo sem preço → lot_incomplete; nunca product_without_code" do
+      lot = bnafar_complete!(supply_lot!(central, item: lancet, quantity: "10"), unit_price_cents: nil)
+
+      expect(found.map(&:to_h)).to eq([ { code: "lot_incomplete", stock_location_id: central.id, location_name: central.name,
+                                          item_key: "supply:#{lancet.id}", item_label: lancet.description, stock_lot_id: lot.id,
+                                          lot_id: lot.id, lot_number: lot.lot_number, lot_version: lot.bnafar_version, vmp_code: nil,
+                                          fields: [ "unit_price_cents" ] } ])
+    end
+
+    it "lote de insumo nu → lot_incomplete sem ampp_code; completo → sem pendência" do
+      bare = supply_lot!(central, item: lancet, quantity: "10")
+      expect(found.map { |pendency| [ pendency.code, pendency.fields ] })
+        .to eq([ [ "lot_incomplete", %w[unit_price_cents manufacturer_cnpj anvisa_registration health_program] ] ])
+
+      bnafar_complete!(bare)
+      expect(found).to eq([])
+    end
+  end
+
   describe "vmp_code (Q46)" do
     it "medicamento: o do catálogo; vacina: o obm_vmp do YAML (nulo sem ele); vetorial: nulo" do
       losartana.update_columns(vmp_code: "@brasil1000")

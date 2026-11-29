@@ -37,8 +37,8 @@ RSpec.describe OpeningImports::Validator, type: :service do
   def vaccine_row(**over) = row(cnes: "3333333", tipo_produto: "vacina", codigo_produto: "15", lote: "VAC-1", quantidade: "3",
                                 valor_unitario: "12,00", cnpj_fabricante: fiocruz_cnpj, programa: "IMUN", **over)
 
-  def validate(*rows, usable: all_domains, required: [])
-    described_class.call(rows: rows, today: Time.zone.today, usable_domains: usable, required_domains: required)
+  def validate(*rows, usable: all_domains, required: [], supplies: true)
+    described_class.call(rows: rows, today: Time.zone.today, usable_domains: usable, required_domains: required, supplies: supplies)
   end
 
   def codes_of(*rows, **opts) = validate(*rows, **opts).map(&:error_codes)
@@ -66,6 +66,68 @@ RSpec.describe OpeningImports::Validator, type: :service do
     result = validate(row(cnes: "4444444", tipo_produto: "vetorial", codigo_produto: "pyr1", quantidade: "500")).sole
     expect(result).to have_attributes(status: "valid", stock_location_id: base.id, item_kind: vector, vector_product_id: supply.id,
                                       quantity: BigDecimal("500"))
+  end
+
+  # Módulo 27 insumos (Task 6, D15): `tipo_produto` `insumo` pelo CATMAT de
+  # um material ATIVO do catálogo da plataforma; o domínio é o MEDICATION (os
+  # locais da farmácia) e a linha leva a chave do material. O interruptor
+  # `pharmacy_supplies` vem do chamador (`supplies:`).
+  describe "insumo" do
+    let(:lancet) { supply_item!(group: "lancet", catmat_code: 470_301) }
+
+    def supply_row(**over) = row(tipo_produto: "insumo", codigo_produto: lancet.catmat_code.to_s, lote: "LAN-1", **over)
+
+    it "linha insumo com CATMAT ativo vira lote supply, sem VMP nem AMPP exigidos" do
+      result = validate(supply_row(cnes: "7654321"), required: [ med ]).sole
+      expect(result).to have_attributes(status: "valid", error_codes: [], stock_location_id: farmacia.id, item_kind: "supply",
+                                        supply_catalog_item_id: lancet.id, catalog_item_id: nil, quantity: BigDecimal("100"),
+                                        value_cents: 100 * 123_456, send_fields_missing: false)
+    end
+
+    it "CATMAT de medicamento como insumo, CATMAT de material como medicamento, material removido ou inexistente → product_unknown" do
+      removed = supply_item!(group: "other", catmat_code: 470_399).tap { |item| item.update!(status: "removed") }
+      found = codes_of(supply_row(codigo_produto: losartana.catmat_code.to_s), row(line: 3, codigo_produto: lancet.catmat_code.to_s),
+                       supply_row(line: 4, lote: "LAN-4", codigo_produto: removed.catmat_code.to_s),
+                       supply_row(line: 5, lote: "LAN-5", codigo_produto: "999999999"))
+      expect(found).to all(eq([ "product_unknown" ]))
+    end
+
+    it "pharmacy_supplies desligado → domain_disabled (o medicamento segue)" do
+      expect(codes_of(supply_row, row(line: 3), supplies: false)).to eq([ [ "domain_disabled" ], [] ])
+    end
+
+    it "insumo no CNES só da sala de vacina → item_not_allowed_here" do
+      expect(codes_of(supply_row(cnes: "3333333"))).to eq([ [ "item_not_allowed_here" ] ])
+    end
+
+    it "AMPP na linha de insumo → ampp_unknown (o material nunca tem AMPP)" do
+      expect(codes_of(supply_row(ampp: "@brasil20038375080"))).to eq([ [ "ampp_unknown" ] ])
+    end
+
+    it "duplicate_line, opening_exists e lot_mismatch pela chave do material" do
+      expect(codes_of(supply_row, supply_row(line: 3), row(line: 4, lote: "LAN-1"))).to eq([ [], [ "duplicate_line" ], [] ])
+
+      stored = supply_lot!(central, item: lancet)
+      later = (stored.expires_on + 30).iso8601
+      expect(codes_of(supply_row(cnes: "7654321", lote: stored.lot_number, validade: later))).to eq([ [ "lot_mismatch" ] ])
+
+      opened = Pharmacy::RecordEntry.call(location: central, kind: "opening", document: nil, by: pharmacy_admin!, catalog: { lancet.id => lancet },
+                                          items: [ { "supply_catalog_item_id" => lancet.id, "lot_number" => "ABR-1", "quantity" => "5",
+                                                     "expires_on" => (Time.zone.today + 90).iso8601 } ], supplies: true)
+      expect(opened).to be_ok
+      expect(codes_of(supply_row(lote: "OUTRO"), supply_row(line: 3, cnes: "7654321", lote: "OUTRO"))).to eq([ [ "opening_exists" ], [] ])
+    end
+
+    it "entry_item: a linha do RecordEntry pelo material" do
+      result = validate(supply_row).sole
+      stored = Struct.new(:item_kind, :supply_catalog_item_id, :catalog_item_id, :lote, :validade, :quantidade, :attributes)
+                     .new(result.item_kind, result.supply_catalog_item_id, nil, "LAN-1", supply_row[:validade], "100",
+                          supply_row.except(:line).transform_keys(&:to_s))
+      expect(described_class.entry_item(stored))
+        .to eq("lot_number" => "LAN-1", "expires_on" => supply_row[:validade], "supply_catalog_item_id" => lancet.id, "quantity" => "100",
+               "unit_price_cents" => 123_456, "anvisa_registration" => "1234567890123", "health_program" => "HIPERTEN",
+               "manufacturer_cnpj" => bnafar_cnpj)
+    end
   end
 
   it "cnes_unknown: CNES sem local ativo ou malformado" do

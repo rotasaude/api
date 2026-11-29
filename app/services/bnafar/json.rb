@@ -49,11 +49,13 @@ module Bnafar
       ids = ->(domain) { Array(keys[domain]).map { |key| key.split(":", 2).last } }
       catalog = MedicationCatalogItem.where(id: ids.call(Stock::Domain::MEDICATION)).index_by { |item| item.id.to_s }
       vector = VectorProduct.where(id: ids.call(Stock::Domain::VECTOR_CONTROL)).index_by { |item| item.id.to_s }
+      supplies = SupplyCatalogItem.where(id: ids.call(Items::SUPPLY)).index_by { |item| item.id.to_s }
       records.map(&:item_key).uniq.to_h do |key|
         domain, id = key.split(":", 2)
         label = case domain
                 when Stock::Domain::IMMUNOBIOLOGICAL then Vaccination::Immunobiologicals.find(id)&.name || id
                 when Stock::Domain::VECTOR_CONTROL then vector[id]&.name || id
+                when Items::SUPPLY then supplies[id]&.description || id
                 else catalog[id]&.label || id
                 end
         [ key, label ]

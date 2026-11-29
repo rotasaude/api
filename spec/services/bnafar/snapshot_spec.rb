@@ -95,6 +95,26 @@ RSpec.describe Bnafar::Snapshot, type: :model do
                                                                  [ "7654321", "immunobiological:42" ])
   end
 
+  # Módulo 27 insumos (Task 6): o material é do domínio MEDICATION, o do
+  # `bnafar_medications` (Bnafar::Gate::DOMAIN_KEYS não muda); a chave é o material.
+  it "lanceta na unidade entra na posição com bnafar_medications; desligado → fora" do
+    city = supplies_city!
+    unit = unit_location!(create_unit("UBS Lanceta", cnes: "7654321"))
+    lancet = supply_item!(group: "lancet")
+    strip = supply_item!(group: "glucose_strip")
+    lot, other = travel_to(at(day, 8)) { [ supply_lot!(unit, item: lancet, quantity: "50"), supply_lot!(unit, item: strip, quantity: "7") ] }
+
+    bnafar_on!(city, since: 3.days.ago, domains: %w[bnafar_medications])
+    on = Bnafar::Gate.domains_enabled(city)
+    expect(on).to eq([ med ])
+    rows = snapshot(domains: on)
+    expect(rows.map { |row| [ row.cnes, row.type, row.item_key, row.item_label, row.lot, row.quantity ] })
+      .to contain_exactly([ "7654321", "F", "supply:#{lancet.id}", lancet.description, lot, 50 ],
+                          [ "7654321", "F", "supply:#{strip.id}", strip.description, other, 7 ])
+
+    expect(snapshot(domains: [ vaccine ])).to eq([])
+  end
+
   it "local sem CNES entra com cnes nil (a pendência é das Pendencies)" do
     central.update_columns(cnes: nil)
     travel_to(at(day, 8)) { stocked_lot!(central, item: losartana, quantity: "5") }

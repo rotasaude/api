@@ -13,7 +13,8 @@
 # (`Pharmacy::Access.central_keeper?`); outro → 403 `missing_role`. Exige só o
 # estoque de algum domínio utilizável (`require_stock_feature!`), nunca o
 # `bnafar` (Q19). Os interruptores (domínios utilizáveis, R24; domínios com o
-# envio ligado, Q26) são lidos AQUI, fora da transação da cidade.
+# envio ligado, Q26; o `pharmacy_supplies` da linha `insumo`, módulo 27) são
+# lidos AQUI, fora da transação da cidade.
 #
 # O arquivo chega em base64 num corpo JSON (o 415 `json_required` é da
 # Authentication). O tamanho do corpo (MAX_BODY_BYTES ≈ 5 MB decodificados
@@ -66,7 +67,8 @@ module Pharmacy
 
       bytes = decode(raw) or return render_refusal("file_base64", "invalid_file")
       result = OpeningImports::Upload.call(bytes: bytes, by: Current.user, usable_domains: usable_domains,
-                                           required_domains: ::Bnafar::Gate.domains_enabled(Current.city))
+                                           required_domains: ::Bnafar::Gate.domains_enabled(Current.city),
+                                           supplies: Supplies::Gate.usable?(Current.city))
       return render_failure(result) if result.failure?
 
       @import = result.payload.fetch(:import)
@@ -83,7 +85,7 @@ module Pharmacy
       require_step_up!
       return if performed?
 
-      act(OpeningImports::Apply, usable_domains: usable_domains, now: Time.current)
+      act(OpeningImports::Apply, usable_domains: usable_domains, supplies: Supplies::Gate.usable?(Current.city), now: Time.current)
     end
 
     def revert

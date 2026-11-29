@@ -9,7 +9,8 @@
 #   - location_without_cnes: a origem, ou o destino da S-T (o local de destino
 #     é o da pendência);
 #   - product_without_code: medicamento sem `vmp_code` (Q15), vacina sem
-#     `obm_vmp`, vetorial sem `catmat_code`;
+#     `obm_vmp`, vetorial sem `catmat_code`; o insumo (módulo 27) nunca: tem
+#     sempre o CATMAT e não tem VMP (nem AMPP no `lot_incomplete`);
 #   - fractional_balance: quantidade que não fecha na unidade BNAFAR (o
 #     imunobiológico fora do YAML não tem frasco: só `product_without_code`);
 #   - exit_type_missing: movimento negativo sem tipo DM12;
