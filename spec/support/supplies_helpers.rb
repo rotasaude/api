@@ -32,21 +32,20 @@ module SuppliesHelpers
                               sigtap_code: sigtap_code, supply_unit: supply_unit, first_release: release, last_release: release)
   end
 
-  # Lote de insumo com saldo no local: o lote `supply` (CATMAT e a unidade de
-  # fornecimento do material) e uma nota com o recebimento pelo razão
-  # (Pharmacy::Ledger, lote travado). A entrada pelo comando chega na Task 4.
+  # Lote de insumo com saldo no local, pelo caminho real (Pharmacy::RecordEntry
+  # com `supplies: true`): uma nota com um lote novo do material (o lote
+  # `supply` com o CATMAT e a unidade de fornecimento do material).
   def supply_lot!(location, item:, quantity: "100")
-    by = pharmacy_admin!
-    ApplicationRecord.transaction(requires_new: true) do
-      lot = StockLot.create!(item_kind: "supply", supply_catalog_item_id: item.id, catmat_code: item.catmat_code,
-                             lot_number: "S#{SecureRandom.hex(3).upcase}", expires_on: Time.zone.today + 180,
-                             dispensing_unit: item.supply_unit, created_by_user: by)
-      entry = StockEntry.create!(stock_location: location, kind: "invoice", document_number: "NF-#{SecureRandom.hex(3)}",
-                                 supplier: "Distribuidora de Teste", recorded_by_user: by)
-      Pharmacy::Ledger.lock_lots!([ lot.id ])
-      Pharmacy::Ledger.record!(location: location, lot: lot, kind: "receipt", quantity: BigDecimal(quantity.to_s), by: by, document: entry)
-      lot
-    end
+    lot_number = "S#{SecureRandom.hex(3).upcase}"
+    result = Pharmacy::RecordEntry.call(
+      location: location, kind: "invoice", document: { "number" => "NF-#{SecureRandom.hex(3)}", "supplier" => "Distribuidora de Teste" },
+      items: [ { "supply_catalog_item_id" => item.id, "lot_number" => lot_number, "expires_on" => (Time.zone.today + 180).iso8601,
+                 "quantity" => quantity.to_s } ],
+      by: pharmacy_admin!, catalog: { item.id => item }, supplies: true
+    )
+    raise ArgumentError, "supply_lot!: #{result.reason} #{result.details.inspect}" if result.failure?
+
+    StockLot.find_by!(supply_catalog_item_id: item.id, lot_number: lot_number)
   end
 end
 

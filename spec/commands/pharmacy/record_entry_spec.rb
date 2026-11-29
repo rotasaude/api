@@ -530,4 +530,93 @@ RSpec.describe Pharmacy::RecordEntry do
       end
     end
   end
+
+  # Módulo 27 insumos, Task 4 (Q9; plano D9; pré-voo A7): o material do
+  # catálogo da plataforma (`supply_catalog_item_id`) entra no domínio
+  # MEDICATION com o interruptor `pharmacy_supplies` (lido fora, `supplies:`).
+  describe "insumo" do
+    let(:lancet) { supply_item!(group: "lancet") }
+
+    def supply_line(item = lancet, **over)
+      { "supply_catalog_item_id" => item.id, "lot_number" => "LAN-1", "expires_on" => (today + 300).iso8601, "quantity" => "200" }
+        .merge(over.transform_keys(&:to_s))
+    end
+
+    def supply_entry!(items, supplies: true, kind: "invoice", location: central)
+      ids = items.filter_map { |row| row["catalog_item_id"] || row["supply_catalog_item_id"] }
+      described_class.call(location: location, kind: kind, document: document, items: items, by: keeper, catalog: Pharmacy::Json.catalog_for(ids),
+                           now: now, supplies: supplies)
+    end
+
+    it "nota com uma linha de losartana e uma de lanceta grava dois lotes, a lanceta `supply` em `unidade`" do
+      result = supply_entry!([ line(losartana, lot_number: "LOS-1"), supply_line(manufacturer: "Accu") ])
+      expect(result).to be_ok
+      expect(StockLot.count).to eq(2)
+      expect(StockLot.find_by!(lot_number: "LOS-1")).to have_attributes(item_kind: "medication", catalog_item_id: losartana.id,
+                                                                       supply_catalog_item_id: nil)
+      lot = StockLot.find_by!(lot_number: "LAN-1")
+      expect(lot).to have_attributes(item_kind: "supply", supply_catalog_item_id: lancet.id, catalog_item_id: nil, catmat_code: lancet.catmat_code,
+                                     dispensing_unit: "unidade", manufacturer: "Accu", ampp_code: nil)
+      movement = result.payload.fetch(:movements).find { |row| row.stock_lot_id == lot.id }
+      expect(movement).to have_attributes(kind: "receipt", quantity: 200, supply_catalog_item_id: lancet.id, catalog_item_id: nil)
+      expect(balance_of(central, lot)).to eq(200)
+
+      # O mesmo lote de novo é reaproveitado.
+      expect(supply_entry!([ supply_line(quantity: "5") ])).to be_ok
+      expect(StockLot.where(supply_catalog_item_id: lancet.id).count).to eq(1)
+      expect(balance_of(central, lot)).to eq(205)
+    end
+
+    it "linha com as duas chaves → `invalid_request` `items[0]`" do
+      result = supply_entry!([ supply_line.merge("catalog_item_id" => losartana.id) ])
+      expect([ result.reason, result.details[:problems] ]).to eq([ :invalid_request, [ { path: "items[0]", error: "invalid_request" } ] ])
+      expect(written).to eq([ 0, 0, 0, 0 ])
+    end
+
+    it "lanceta com `supplies: false` → `item_not_allowed_here`" do
+      result = supply_entry!([ supply_line ], supplies: false)
+      expect(result.details[:problems]).to eq([ { path: "items[0]", error: "item_not_allowed_here" } ])
+      expect(written).to eq([ 0, 0, 0, 0 ])
+    end
+
+    it "lanceta na rede de frio → `item_not_allowed_here`" do
+      result = supply_entry!([ supply_line ], location: cold_chain_central!)
+      expect(result.details[:problems]).to eq([ { path: "items[0]", error: "item_not_allowed_here" } ])
+      expect(written).to eq([ 0, 0, 0, 0 ])
+    end
+
+    it "abertura de lanceta duas vezes → `opening_exists` path `items[0].supply_catalog_item_id`" do
+      expect(supply_entry!([ supply_line ], kind: "opening")).to be_ok
+      expect(StockOpening.sole).to have_attributes(supply_catalog_item_id: lancet.id, catalog_item_id: nil, stock_location_id: central.id)
+      before = written
+      result = supply_entry!([ supply_line(lot_number: "LAN-2") ], kind: "opening")
+      expect([ result.reason, result.details[:path] ]).to eq([ :opening_exists, "items[0].supply_catalog_item_id" ])
+      expect(written).to eq(before)
+    end
+
+    it "material `removed` → `invalid_item`; o id do material em `catalog_item_id` (ou o do medicamento como material) também" do
+      removed = supply_item!(group: "glucose_strip")
+      removed.update_columns(status: "removed")
+      expect(supply_entry!([ supply_line(removed) ]).details[:problems]).to eq([ { path: "items[0].supply_catalog_item_id", error: "invalid_item" } ])
+
+      as_medication = supply_entry!([ line(lancet) ])
+      expect(as_medication.details[:problems]).to eq([ { path: "items[0].catalog_item_id", error: "invalid_item" } ])
+      as_supply = supply_entry!([ supply_line.merge("supply_catalog_item_id" => losartana.id) ])
+      expect(as_supply.details[:problems]).to eq([ { path: "items[0].supply_catalog_item_id", error: "invalid_item" } ])
+      expect(written).to eq([ 0, 0, 0, 0 ])
+    end
+
+    it "AMPP num insumo → `invalid_request` `items[0].ampp_code` (nunca o CHECK); os outros campos BNAFAR valem, sem AMPP exigido" do
+      ObmPresentation.create!(ampp_code: "@brasil20038375080", vmp_code: "@brasil1000", anvisa_registration: "1234567890123",
+                              description: "Paracetamol 500 mg", imported_at: Time.current)
+      result = supply_entry!([ supply_line(ampp_code: "@brasil20038375080") ])
+      expect(result.details[:problems]).to eq([ { path: "items[0].ampp_code", error: "invalid_request" } ])
+
+      fields = { unit_price_cents: 35, manufacturer_cnpj: "11222333000181", anvisa_registration: "1234567890123", health_program: "AFB" }
+      ok = described_class.call(location: central, kind: "invoice", document: document, items: [ supply_line(**fields) ], by: keeper,
+                                catalog: Pharmacy::Json.catalog_for([ lancet.id ]), now: now, supplies: true, bnafar_required: true)
+      expect(ok).to be_ok
+      expect(StockLot.sole).to have_attributes(unit_price_cents: 35, health_program: "AFB", ampp_code: nil)
+    end
+  end
 end

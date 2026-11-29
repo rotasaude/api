@@ -132,7 +132,7 @@ module Pharmacy
 
     # <transfer> de cada uma, com o catálogo lido numa consulta só.
     def present_many(transfers, reasons: false)
-      catalog = Json.catalog_for(transfers.flat_map { |transfer| transfer.items.map { |item| item.stock_lot.catalog_item_id } })
+      catalog = Json.catalog_for(transfers.flat_map { |transfer| transfer.items.map { |item| item.stock_lot.item_id } })
       transfers.map { |transfer| Json.transfer(transfer, catalog: catalog, reasons: reasons) }
     end
   end

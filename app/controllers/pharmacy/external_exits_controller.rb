@@ -69,7 +69,7 @@ module Pharmacy
 
     # <external_exit> de cada uma, com o catálogo lido numa consulta só.
     def present(rows, reason: false)
-      catalog = Json.catalog_for(rows.flat_map { |row| row.items.map { |item| item.stock_lot.catalog_item_id } })
+      catalog = Json.catalog_for(rows.flat_map { |row| row.items.map { |item| item.stock_lot.item_id } })
       rows.map { |row| Json.external_exit(row, catalog: catalog, reason: reason) }
     end
   end

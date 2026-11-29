@@ -69,6 +69,19 @@
 # `lot_mismatch` (guard do banco). Toda escrita no lote sobe `bnafar_version`
 # uma vez, sob a trava do lote. Na vacina o CNPJ vem do YAML (Q21): o corpo
 # não o traz.
+#
+# Módulo 27 insumos (Q9, D9): no domínio MEDICATION a linha traz UM de
+# `catalog_item_id` (medicamento) ou `supply_catalog_item_id` (material do
+# catálogo da plataforma; os dois → `invalid_request` em `items[i]`). O
+# material só entra com `supplies:` (o `pharmacy_supplies`, lido pelo
+# controlador FORA da transação; senão `item_not_allowed_here`) e precisa
+# estar ATIVO no `catalog` (que traz os dois catálogos, Json.catalog_for; a
+# classe é conferida: o id de um não vale como o outro). O lote nasce
+# `item_kind: "supply"` com o CATMAT e a unidade de fornecimento do material
+# como unidade de dispensação, único por (material, número); a abertura, por
+# (local, material). Os campos BNAFAR valem como no medicamento, sem VMP e
+# nunca com AMPP (`invalid_request`, pré-voo A7). Nos outros domínios a chave
+# do material é estrangeira.
 module Pharmacy
   module RecordEntry
     ISO_DATE = /\A\d{4}-\d{2}-\d{2}\z/
@@ -80,19 +93,23 @@ module Pharmacy
     IMMUNOBIOLOGICAL_KEY = "immunobiological:".freeze
     # Prefixo da chave de item do produto da vigilância ambiental.
     VECTOR_KEY = "vector_control:".freeze
-    OPENING_INDEXES = %w[idx_stock_openings_once idx_stock_openings_immunobiological_once idx_stock_openings_vector_product_once].freeze
+    # Prefixo da chave de item do material (módulo 27 insumos; uuid: nunca colide).
+    SUPPLY_KEY = "supply:".freeze
+    OPENING_INDEXES = %w[idx_stock_openings_once idx_stock_openings_immunobiological_once idx_stock_openings_vector_product_once
+                         idx_stock_openings_supply_once].freeze
     # Chaves de item que não são do domínio do local (a linha inteira é recusada).
     FOREIGN_KEYS = { Stock::Domain::MEDICATION => %w[immunobiological_code vector_product_id],
-                     Stock::Domain::IMMUNOBIOLOGICAL => %w[catalog_item_id vector_product_id],
-                     Stock::Domain::VECTOR_CONTROL => %w[catalog_item_id immunobiological_code] }.freeze
+                     Stock::Domain::IMMUNOBIOLOGICAL => %w[catalog_item_id vector_product_id supply_catalog_item_id],
+                     Stock::Domain::VECTOR_CONTROL => %w[catalog_item_id immunobiological_code supply_catalog_item_id] }.freeze
 
-    # Linha já validada: `item` (medicamento), `product` (imunobiológico, com
-    # a `manufacturer_key`) OU `vector_product` (insumo de campo).
-    Row = Struct.new(:index, :item, :product, :vector_product, :lot_number, :expires_on, :manufacturer, :manufacturer_key, :quantity,
+    # Linha já validada: `item` (medicamento), `supply` (material), `product`
+    # (imunobiológico, com a `manufacturer_key`) OU `vector_product` (insumo de campo).
+    Row = Struct.new(:index, :item, :supply, :product, :vector_product, :lot_number, :expires_on, :manufacturer, :manufacturer_key, :quantity,
                      :package, :bnafar, keyword_init: true) do
       def item_key
         return "#{IMMUNOBIOLOGICAL_KEY}#{product.code}" if product
         return "#{VECTOR_KEY}#{vector_product.id}" if vector_product
+        return "#{SUPPLY_KEY}#{supply.id}" if supply
 
         item.id
       end
@@ -105,6 +122,7 @@ module Pharmacy
       def opening_path
         field = if product then "immunobiological_code"
                 elsif vector_product then "vector_product_id"
+                elsif supply then "supply_catalog_item_id"
                 else "catalog_item_id"
                 end
         "items[#{index}].#{field}"
@@ -115,7 +133,7 @@ module Pharmacy
 
     # -> Result.ok(entry:, movements:) |
     # fail(<primeiro erro>, details: { path:, problems: [ { path:, error: } ] })
-    def call(location:, kind:, document:, items:, by:, catalog:, now: Time.current, bnafar_required: false)
+    def call(location:, kind:, document:, items:, by:, catalog:, now: Time.current, bnafar_required: false, supplies: false)
       today = now.in_time_zone.to_date
       problems = kind == "opening" ? [] : document_problems(document, kind)
       unless items.is_a?(Array) && items.size.between?(1, Catalog::MAX_ENTRY_ITEMS)
@@ -125,7 +143,7 @@ module Pharmacy
 
       domain = Stock::Domain.for(location)
       products = domain == Stock::Domain::VECTOR_CONTROL ? vector_products(items) : {}
-      rows, row_problems = validate_rows(items, catalog, today, domain, products, bnafar_required)
+      rows, row_problems = validate_rows(items, catalog, today, domain, products, bnafar_required, supplies)
       problems += merge_by_line(row_problems, stored_lot_problems(rows))
       return failure(problems) if problems.any?
 
@@ -203,14 +221,14 @@ module Pharmacy
     end
 
     # -> [ [ Row ], [ problem ] ]. As linhas só valem sem problema algum.
-    def validate_rows(items, catalog, today, domain, products, bnafar_required)
+    def validate_rows(items, catalog, today, domain, products, bnafar_required, supplies)
       rows = []
       problems = []
       declared = {}
       items.each_with_index do |raw, index|
         next problems << problem("items[#{index}]", :invalid_request) unless raw.is_a?(Hash)
 
-        row, found = validate_row(raw, index, catalog, today, domain, products, bnafar_required)
+        row, found = validate_row(raw, index, catalog, today, domain, products, bnafar_required, supplies)
         problems.concat(found)
         next unless row
 
@@ -221,7 +239,7 @@ module Pharmacy
     end
 
     # -> [ Row | nil, [ problem ] ]
-    def validate_row(raw, index, catalog, today, domain, products, bnafar_required)
+    def validate_row(raw, index, catalog, today, domain, products, bnafar_required, supplies)
       prefix = "items[#{index}]"
       foreign = FOREIGN_KEYS.fetch(domain).any? { |key| !raw[key].nil? }
       return [ nil, [ problem(prefix, :item_not_allowed_here) ] ] if foreign
@@ -234,10 +252,19 @@ module Pharmacy
         return validate_vector_row(raw, index, (vector_product if vector_product&.active), today, bnafar_required)
       end
 
+      supply_id = raw["supply_catalog_item_id"]
+      return [ nil, [ problem(prefix, :invalid_request) ] ] if !supply_id.nil? && !raw["catalog_item_id"].nil?
+      return [ nil, [ problem(prefix, :item_not_allowed_here) ] ] if !supply_id.nil? && !supplies
+
       problems = []
-      item = raw["catalog_item_id"].is_a?(String) ? catalog[raw["catalog_item_id"]] : nil
-      item = nil unless item&.status == "active"
-      problems << problem("#{prefix}.catalog_item_id", :invalid_item) unless item
+      item = supply = nil
+      if supply_id.nil?
+        item = catalog_entry(catalog, raw["catalog_item_id"], supply: false)
+        problems << problem("#{prefix}.catalog_item_id", :invalid_item) unless item
+      else
+        supply = catalog_entry(catalog, supply_id, supply: true)
+        problems << problem("#{prefix}.supply_catalog_item_id", :invalid_item) unless supply
+      end
 
       problems.concat(lot_problems(raw, prefix, today))
       lot_number = raw["lot_number"]
@@ -255,12 +282,20 @@ module Pharmacy
       quantity, package, quantity_problems = quantity_and_package(raw, prefix)
       problems.concat(quantity_problems)
       bnafar, bnafar_problems = ::Bnafar::LotFields.parse(raw, prefix: prefix, stock_domain: Stock::Domain::MEDICATION, required: bnafar_required,
-                                                          vmp_code: item.try(:vmp_code))
+                                                          vmp_code: item.try(:vmp_code), supply: !supply_id.nil?)
       problems.concat(bnafar_problems)
       return [ nil, problems ] if problems.any?
 
-      [ Row.new(index: index, item: item, lot_number: lot_number, expires_on: expires_on, manufacturer: manufacturer,
+      [ Row.new(index: index, item: item, supply: supply, lot_number: lot_number, expires_on: expires_on, manufacturer: manufacturer,
                 quantity: quantity, package: package, bnafar: bnafar), [] ]
+    end
+
+    # Item ATIVO do catálogo, ou nil: o material (`supply: true`) é sempre um
+    # SupplyCatalogItem; o medicamento é qualquer outra entrada (o catálogo de
+    # medicamentos, ou o dublê dos specs), nunca o material.
+    def catalog_entry(catalog, id, supply:)
+      entry = id.is_a?(String) ? catalog[id] : nil
+      entry if entry && entry.is_a?(SupplyCatalogItem) == supply && entry.status == "active"
     end
 
     # Linha do insumo de campo (35a): produto ativo, sem embalagem, quantidade
@@ -453,6 +488,7 @@ module Pharmacy
       return lots if mismatch_problems(rows, lots).any?
 
       vectors, others = missing.partition(&:vector_product)
+      supply_rows, others = others.partition(&:supply)
       medications, immunobiologicals = others.partition(&:item)
       if vectors.any?
         first_declared = vectors.to_h { |row| [ row.key, rows.select { |other| other.key == row.key }.filter_map(&:manufacturer).first ] }
@@ -468,6 +504,14 @@ module Pharmacy
           { catalog_item_id: row.item.id, catmat_code: row.item.catmat_code, lot_number: row.lot_number, expires_on: row.expires_on,
             manufacturer: first_declared.fetch(row.key), dispensing_unit: DispensingUnit.for(row.item), created_by_user_id: by.id }.merge(bnafar_columns(rows, row.key))
         end, unique_by: :idx_stock_lots_number)
+      end
+      if supply_rows.any?
+        first_declared = supply_rows.to_h { |row| [ row.key, rows.select { |other| other.key == row.key }.filter_map(&:manufacturer).first ] }
+        StockLot.insert_all(supply_rows.map do |row|
+          { item_kind: "supply", supply_catalog_item_id: row.supply.id, catmat_code: row.supply.catmat_code, lot_number: row.lot_number,
+            expires_on: row.expires_on, manufacturer: first_declared.fetch(row.key), dispensing_unit: row.supply.supply_unit,
+            created_by_user_id: by.id }.merge(bnafar_columns(rows, row.key))
+        end, unique_by: :idx_stock_lots_supply_number)
       end
       if immunobiologicals.any?
         StockLot.insert_all(immunobiologicals.map do |row|
@@ -485,6 +529,7 @@ module Pharmacy
       return {} if keys.empty?
 
       vector_keys, other_keys = keys.map(&:first).uniq.partition { |key| key.start_with?(VECTOR_KEY) }
+      supply_keys, other_keys = other_keys.partition { |key| key.start_with?(SUPPLY_KEY) }
       codes, item_ids = other_keys.partition { |key| key.start_with?(IMMUNOBIOLOGICAL_KEY) }
       numbers = keys.map(&:last).uniq
       found = []
@@ -492,6 +537,9 @@ module Pharmacy
         found += StockLot.where(vector_product_id: vector_keys.map { |key| key.delete_prefix(VECTOR_KEY) }, lot_number: numbers).to_a
       end
       found += StockLot.where(catalog_item_id: item_ids, lot_number: numbers).to_a if item_ids.any?
+      if supply_keys.any?
+        found += StockLot.where(supply_catalog_item_id: supply_keys.map { |key| key.delete_prefix(SUPPLY_KEY) }, lot_number: numbers).to_a
+      end
       found += StockLot.where(immunobiological_code: codes.map { |key| key.delete_prefix(IMMUNOBIOLOGICAL_KEY) }, lot_number: numbers).to_a if codes.any?
       found.index_by { |lot| lot_key(lot) }.slice(*keys)
     end
@@ -499,6 +547,7 @@ module Pharmacy
     def lot_key(lot)
       item = if lot.immunobiological? then "#{IMMUNOBIOLOGICAL_KEY}#{lot.immunobiological_code}"
              elsif lot.vector_control? then "#{VECTOR_KEY}#{lot.vector_product_id}"
+             elsif lot.supply? then "#{SUPPLY_KEY}#{lot.supply_catalog_item_id}"
              else lot.catalog_item_id
              end
       [ item, lot.lot_number ]
@@ -557,13 +606,15 @@ module Pharmacy
                         .pluck(:immunobiological_code).map { |code| "#{IMMUNOBIOLOGICAL_KEY}#{code}" }
       opened += openings.where(vector_product_id: rows.filter_map { |row| row.vector_product&.id }.uniq)
                         .pluck(:vector_product_id).map { |id| "#{VECTOR_KEY}#{id}" }
+      opened += openings.where(supply_catalog_item_id: rows.filter_map { |row| row.supply&.id }.uniq)
+                        .pluck(:supply_catalog_item_id).map { |id| "#{SUPPLY_KEY}#{id}" }
       rows.select { |row| opened.include?(row.item_key) }.map { |row| problem(row.opening_path, :opening_exists) }
     end
 
     def mark_openings(location, entry, rows)
       rows.uniq(&:item_key).sort_by(&:item_key).each do |row|
         StockOpening.create!(stock_location: location, catalog_item_id: row.item&.id, immunobiological_code: row.product&.code,
-                             vector_product_id: row.vector_product&.id, stock_entry: entry)
+                             vector_product_id: row.vector_product&.id, supply_catalog_item_id: row.supply&.id, stock_entry: entry)
       end
     end
 
@@ -576,7 +627,7 @@ module Pharmacy
       Result.fail(first[:error], details: { path: first[:path], problems: problems })
     end
 
-    private_class_method :persist, :write, :document_problems, :validate_rows, :validate_row, :validate_vector_row, :manufacturer_of,
+    private_class_method :persist, :write, :document_problems, :validate_rows, :validate_row, :catalog_entry, :validate_vector_row, :manufacturer_of,
                          :vector_products, :lock_vector_products!, :validate_immunobiological_row, :lot_problems,
                          :quantity_and_package, :package_product, :parse_date, :repeated_lot_problems, :stored_lot_problems, :merge_by_line,
                          :ensure_lots, :find_lots, :lot_key, :mismatch_problems, :bnafar_columns, :update_bnafar!, :opening_problems, :mark_openings, :problem, :failure

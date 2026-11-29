@@ -25,8 +25,10 @@ module Bnafar
     # chaves String; chave ausente ou nula = não informado. `required` exige o
     # que o envio pede (preço, fabricante, ANVISA, programa, e o AMPP só quando
     # o item tem VMP: `vmp_code`). `current_anvisa` é a ANVISA já gravada, para
-    # o AMPP sozinho no complemento.
-    def parse(raw, prefix:, stock_domain:, required:, vmp_code:, current_anvisa: nil)
+    # o AMPP sozinho no complemento. `supply`: o lote é de insumo (módulo 27,
+    # domínio MEDICATION, nunca com AMPP: CHECK do lote), e `ampp_code` no
+    # corpo é `invalid_request`, como no produto vetorial.
+    def parse(raw, prefix:, stock_domain:, required:, vmp_code:, current_anvisa: nil, supply: false)
       domain = stock_domain
       fields = {}
       problems = []
@@ -42,7 +44,7 @@ module Bnafar
       read_anvisa(raw, fields, add, required)
       read_program(raw, fields, add, required)
       read_ium(raw, fields, add)
-      read_ampp(raw, fields, add, stock_domain: domain, required: required, vmp_code: vmp_code, current_anvisa: current_anvisa)
+      read_ampp(raw, fields, add, stock_domain: domain, required: required, vmp_code: vmp_code, current_anvisa: current_anvisa, supply: supply)
       [ fields, problems ]
     end
 
@@ -199,14 +201,14 @@ module Bnafar
       end
     end
 
-    def read_ampp(raw, fields, add, stock_domain:, required:, vmp_code:, current_anvisa:)
-      domain = stock_domain
+    def read_ampp(raw, fields, add, stock_domain:, required:, vmp_code:, current_anvisa:, supply:)
+      without_ampp = supply || stock_domain == Stock::Domain::VECTOR_CONTROL
       value = raw["ampp_code"]
       if value.nil?
-        add.call("ampp_code", :required) if required && vmp_code.present? && domain != Stock::Domain::VECTOR_CONTROL
+        add.call("ampp_code", :required) if required && vmp_code.present? && !without_ampp
         return
       end
-      return add.call("ampp_code", :invalid_request) if domain == Stock::Domain::VECTOR_CONTROL
+      return add.call("ampp_code", :invalid_request) if without_ampp
       return add.call("ampp_code", :invalid_request) unless value.is_a?(String) && value.match?(Catalog::AMPP)
 
       presentation = ObmPresentation.active.find_by(ampp_code: value)
@@ -235,7 +237,7 @@ module Bnafar
       case domain
       when Stock::Domain::IMMUNOBIOLOGICAL then Vaccination::Immunobiologicals.find(lot.immunobiological_code)&.obm_vmp
       when Stock::Domain::VECTOR_CONTROL then nil
-      else MedicationCatalogItem.where(id: lot.catalog_item_id).pick(:vmp_code)
+      else lot.supply? ? nil : MedicationCatalogItem.where(id: lot.catalog_item_id).pick(:vmp_code)
       end
     end
 

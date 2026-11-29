@@ -85,7 +85,7 @@ module Pharmacy
     # primeiras linhas: o resto o comando recusa por tamanho), numa consulta.
     def catalog_for(prescription, items)
       chosen = Array(items).first(Catalog::MAX_DISPENSE_ITEMS).filter_map { |row| row["catalog_item_id"] if row.is_a?(Hash) && uuid?(row["catalog_item_id"]) }
-      Json.catalog_for(prescription.items.filter_map(&:catalog_item_id) + chosen)
+      Json.medication_catalog_for(prescription.items.filter_map(&:catalog_item_id) + chosen)
     end
   end
 end
