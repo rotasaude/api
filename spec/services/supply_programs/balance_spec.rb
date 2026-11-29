@@ -6,7 +6,10 @@ require "rails_helper"
 # acumula; a devolução abate a retirada original (fica no ciclo dela). As
 # retiradas e devoluções entram pelos caminhos reais (dispensação por
 # inscrição com o movimento `dispensing` do razão e Pharmacy::RecordReturn),
-# com o relógio fixo: o dia N é 1º de março de 2026 + N dias, às 10h locais.
+# com o relógio fixo (travel_to): o dia N é 1º de março de 2026 + N dias, às
+# 10h locais salvo indicação. Q23: o ciclo vai do dia 1 ao dia 30 inclusive
+# (`period_end` = início + 29), o dia 31 abre ciclo novo, e a conta é em DATAS
+# no fuso da cidade (a data local da retirada), nunca em instantes.
 RSpec.describe SupplyPrograms::Balance, type: :model do
   include ActiveSupport::Testing::TimeHelpers
 
@@ -31,13 +34,13 @@ RSpec.describe SupplyPrograms::Balance, type: :model do
     end
   end
 
-  def at(day) = Time.zone.local(2026, 3, 1, 10) + day.days
+  def at(day, hour = 10, min = 0) = Time.zone.local(2026, 3, 1, hour, min) + day.days
   def date(day) = at(day).to_date
 
   # Retirada pela inscrição: a dispensação, o item com o grupo e o movimento
   # `dispensing` do razão, como o Pharmacy::DispenseSupplies (Task 11) fará.
-  def withdraw!(quantity, day:, location: farmacia, item: strip, of: enrollment)
-    travel_to(at(day)) do
+  def withdraw!(quantity, day:, hour: 10, min: 0, location: farmacia, item: strip, of: enrollment)
+    travel_to(at(day, hour, min)) do
       ApplicationRecord.transaction do
         lot = lots.fetch([ location.id, item.group ])
         dispensation = Dispensation.create!(stock_location: location, patient_id: of.patient_id, supply_enrollment: of, dispensed_by_user: pharmacist,
@@ -59,7 +62,7 @@ RSpec.describe SupplyPrograms::Balance, type: :model do
     end
   end
 
-  def balance(day, group = "glucose_strip") = described_class.for(enrollment.reload, group, now: at(day))
+  def balance(day, group = "glucose_strip", hour: 10, min: 0) = described_class.for(enrollment.reload, group, now: at(day, hour, min))
 
   def expect_cycle(result, available:, delivered:, start:)
     expect(result).to have_attributes(quantity: 100, available: available, delivered: delivered, period_start: date(start),
@@ -133,6 +136,29 @@ RSpec.describe SupplyPrograms::Balance, type: :model do
     expect(all["glucose_strip"]).to have_attributes(available: 70, delivered: 30, period_start: date(1))
     expect(all["lancet"]).to have_attributes(quantity: 50, available: 40, delivered: 10, period_start: date(3), period_end: date(32))
     expect(described_class.for(enrollment, "pen_needle", now: at(3))).to be_nil
+  end
+
+  # Q23 (c): 23h30 locais já é o dia seguinte em UTC; o ciclo conta a data local.
+  describe "datas locais (Q23)" do
+    it "23h30 locais do dia 1 contam no dia 1: às 23h50 do dia 30 o ciclo vale; às 00h10 do dia 31 não há ciclo" do
+      withdraw!(60, day: 1, hour: 23, min: 30)
+      expect(at(1, 23, 30).utc.to_date).to eq(date(2))
+      expect_cycle(balance(30, hour: 23, min: 50), available: 40, delivered: 60, start: 1)
+      expect(balance(31, hour: 0, min: 10)).to have_attributes(available: 100, delivered: 0, period_start: nil, period_end: nil)
+    end
+
+    it "23h30 locais do dia 1 e 00h30 locais do dia 31 → ciclo novo no dia 31" do
+      withdraw!(60, day: 1, hour: 23, min: 30)
+      withdraw!(50, day: 31, hour: 0, min: 30)
+      expect_cycle(balance(31, hour: 0, min: 40), available: 50, delivered: 50, start: 31)
+    end
+
+    it "23h30 locais do dia 1 e 23h30 locais do dia 30 → mesmo ciclo (o dia 30 ainda é do ciclo)" do
+      withdraw!(60, day: 1, hour: 23, min: 30)
+      withdraw!(30, day: 30, hour: 23, min: 30)
+      expect_cycle(balance(30, hour: 23, min: 45), available: 10, delivered: 90, start: 1)
+      expect(balance(31, hour: 0, min: 10)).to have_attributes(available: 100, period_start: nil, period_end: nil)
+    end
   end
 
   it "acima da cota (exceção do farmacêutico) o disponível fica em 0" do
