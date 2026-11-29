@@ -37,12 +37,16 @@ module Pharmacy
         render_refusal("program") unless Supplies::Catalog::PROGRAMS.include?(@program)
       end
 
+      # A versão é lida ANTES das regras: uma troca que comite entre as duas leituras
+      # devolve regras mais novas que a versão, e o PUT com ela dá 409 (nunca
+      # sobrescreve regra que o cliente não viu).
       def payload
+        version = SupplyQuotaRuleSet.version_of(@program)
         rules = SupplyQuotaRule.active.where(program: @program).order(:position).map do |rule|
           { id: rule.id, position: rule.position, group: rule.group, kind: rule.kind, quantity: rule.quantity, factor_field: rule.factor_field,
             period_days: rule.period_days, cap: rule.cap, profile_match: rule.profile_match }
         end
-        { program: @program, version: SupplyQuotaRuleSet.version_of(@program), rules: rules }
+        { program: @program, version: version, rules: rules }
       end
     end
   end
