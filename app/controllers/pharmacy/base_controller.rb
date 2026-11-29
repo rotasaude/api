@@ -23,11 +23,10 @@ module Pharmacy
                        not_found: :not_found, prescription_not_found: :not_found,
                        supply_quota_rules_changed: :conflict, catalog_unavailable: :service_unavailable,
                        enrollment_exists: :conflict, enrollment_not_active: :unprocessable_entity,
-                       # Módulo 27 insumos, Task 11 (A13): a retirada pela inscrição. O 401 da
-                       # exceção traz `path` (`override.code`), distinto do `unauthenticated` e do
-                       # `mfa_required` da sessão: o dashboard não desloga por ele (N5).
+                       # Módulo 27 insumos, Task 11 (A13): a retirada pela inscrição. O código da
+                       # exceção recusado é 422 (Q24): o dashboard lê todo 401 como sessão vencida.
                        supply_enrollment_changed: :conflict, override_requires_pharmacist: :forbidden,
-                       override_code_invalid: :unauthorized, enrollment_expired: :unprocessable_entity,
+                       override_code_invalid: :unprocessable_entity, enrollment_expired: :unprocessable_entity,
                        quota_exceeded: :unprocessable_entity, item_not_in_program: :unprocessable_entity,
                        invalid_quantity: :unprocessable_entity }.freeze
     DEFAULT_LIMIT = Catalog::DEFAULT_LIMIT
