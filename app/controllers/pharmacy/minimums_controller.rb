@@ -35,11 +35,22 @@ module Pharmacy
     end
 
     # Só os maiores que zero (zero é "sem mínimo": a linha fica, o alerta não).
+    # A linha de material (módulo 27) traz `supply_catalog_item_id` (o
+    # `catalog_item_id` vai nulo) e o <item> do insumo; a de medicamento não muda.
     def minimums_json
       rows = StockMinimum.where(stock_location_id: @location.id).where("minimum > 0").to_a
-      catalog = Json.catalog_for(rows.map(&:catalog_item_id))
-      rows.map { |row| { catalog_item_id: row.catalog_item_id, minimum: Quantity.dump(row.minimum), item: Json.catalog_item(catalog.fetch(row.catalog_item_id)) } }
-          .sort_by { |row| [ row.dig(:item, :name).to_s, row[:catalog_item_id] ] }
+      catalog = Json.catalog_for(rows.map { |row| row.catalog_item_id || row.supply_catalog_item_id })
+      rows.map { |row| minimum_json(row, catalog) }.sort_by { |row| [ row.dig(:item, :name).to_s, row[:catalog_item_id] || row[:supply_catalog_item_id] ] }
+    end
+
+    def minimum_json(row, catalog)
+      if row.supply_catalog_item_id
+        item = catalog.fetch(row.supply_catalog_item_id)
+        { catalog_item_id: nil, supply_catalog_item_id: item.id, minimum: Quantity.dump(row.minimum),
+          item: Json.supply_item(item, dispensing_unit: item.supply_unit) }
+      else
+        { catalog_item_id: row.catalog_item_id, minimum: Quantity.dump(row.minimum), item: Json.catalog_item(catalog.fetch(row.catalog_item_id)) }
+      end
     end
   end
 end

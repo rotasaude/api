@@ -4,6 +4,8 @@
 # `quantity_sent` dos itens de transferências `sent` com destino no local, por
 # lote (sem movimento até o recebimento).
 #
+# Item = medicamento (`catalog_item_id`) ou material (`supply_catalog_item_id`,
+# módulo 27): a chave das CTEs é COALESCE dos dois, com o alias `catalog_item_id`.
 # Uma posição por (local, item) que tem movimento, lote em trânsito para o
 # local ou mínimo cadastrado (> 0); item com mínimo e sem movimento entra com
 # saldo 0. Ordem estável por (local, item) com cursor opaco: `next_before` =
@@ -63,9 +65,11 @@ module Pharmacy
                    .map { |row| row["catalog_item_id"] }
       return [] if candidates.empty?
 
-      tokens.reduce(MedicationCatalogItem.where(id: candidates)) do |relation, token|
-        relation.where("search_text LIKE ?", "%#{MedicationCatalogItem.sanitize_sql_like(token)}%")
-      end.pluck(:id)
+      [ MedicationCatalogItem, SupplyCatalogItem ].flat_map do |model|
+        tokens.reduce(model.where(id: candidates)) do |relation, token|
+          relation.where("search_text LIKE ?", "%#{model.sanitize_sql_like(token)}%")
+        end.pluck(:id)
+      end
     end
 
     # Executa `tail` sobre as CTEs `lots`, `keys`, `positions` e `flagged`
@@ -76,19 +80,19 @@ module Pharmacy
       only_items = item_ids ? " AND %<column>s IN (:item_ids)" : ""
       sql = <<~SQL
         WITH balances AS (
-          SELECT m.stock_location_id AS location_id, m.catalog_item_id, m.stock_lot_id AS lot_id,
+          SELECT m.stock_location_id AS location_id, COALESCE(m.catalog_item_id, m.supply_catalog_item_id) AS catalog_item_id, m.stock_lot_id AS lot_id,
                  SUM(m.quantity) AS balance, 0::numeric AS in_transit
           FROM stock_movements m
-          WHERE m.stock_location_id IN (:location_ids)#{format(only_items, column: 'm.catalog_item_id')}
-          GROUP BY m.stock_location_id, m.catalog_item_id, m.stock_lot_id
+          WHERE m.stock_location_id IN (:location_ids)#{format(only_items, column: 'COALESCE(m.catalog_item_id, m.supply_catalog_item_id)')}
+          GROUP BY m.stock_location_id, COALESCE(m.catalog_item_id, m.supply_catalog_item_id), m.stock_lot_id
         ), transit AS (
-          SELECT t.to_location_id AS location_id, l.catalog_item_id, i.stock_lot_id AS lot_id,
+          SELECT t.to_location_id AS location_id, COALESCE(l.catalog_item_id, l.supply_catalog_item_id) AS catalog_item_id, i.stock_lot_id AS lot_id,
                  0::numeric AS balance, SUM(i.quantity_sent) AS in_transit
           FROM stock_transfer_items i
           JOIN stock_transfers t ON t.id = i.stock_transfer_id
           JOIN stock_lots l ON l.id = i.stock_lot_id
-          WHERE t.status = 'sent' AND t.to_location_id IN (:location_ids)#{format(only_items, column: 'l.catalog_item_id')}
-          GROUP BY t.to_location_id, l.catalog_item_id, i.stock_lot_id
+          WHERE t.status = 'sent' AND t.to_location_id IN (:location_ids)#{format(only_items, column: 'COALESCE(l.catalog_item_id, l.supply_catalog_item_id)')}
+          GROUP BY t.to_location_id, COALESCE(l.catalog_item_id, l.supply_catalog_item_id), i.stock_lot_id
         ), lots AS (
           SELECT location_id, catalog_item_id, lot_id, SUM(balance) AS balance, SUM(in_transit) AS in_transit
           FROM (SELECT * FROM balances UNION ALL SELECT * FROM transit) joined
@@ -96,8 +100,8 @@ module Pharmacy
         ), keys AS (
           SELECT location_id, catalog_item_id FROM lots
           UNION
-          SELECT stock_location_id, catalog_item_id FROM stock_minimums
-          WHERE minimum > 0 AND stock_location_id IN (:location_ids)#{format(only_items, column: 'catalog_item_id')}
+          SELECT stock_location_id, COALESCE(catalog_item_id, supply_catalog_item_id) FROM stock_minimums
+          WHERE minimum > 0 AND COALESCE(catalog_item_id, supply_catalog_item_id) IS NOT NULL AND stock_location_id IN (:location_ids)#{format(only_items, column: 'COALESCE(catalog_item_id, supply_catalog_item_id)')}
         ), positions AS (
           SELECT k.location_id, k.catalog_item_id,
                  COALESCE(SUM(l.balance), 0) AS balance,
@@ -106,7 +110,7 @@ module Pharmacy
           FROM keys k
           LEFT JOIN lots l ON l.location_id = k.location_id AND l.catalog_item_id = k.catalog_item_id
           LEFT JOIN stock_lots sl ON sl.id = l.lot_id
-          LEFT JOIN stock_minimums mn ON mn.stock_location_id = k.location_id AND mn.catalog_item_id = k.catalog_item_id
+          LEFT JOIN stock_minimums mn ON mn.stock_location_id = k.location_id AND COALESCE(mn.catalog_item_id, mn.supply_catalog_item_id) = k.catalog_item_id
           GROUP BY k.location_id, k.catalog_item_id, mn.minimum
         ), flagged AS (
           SELECT positions.*, (minimum IS NOT NULL AND balance < minimum) AS below_minimum FROM positions
@@ -145,12 +149,22 @@ module Pharmacy
         item = catalog.fetch(row["catalog_item_id"])
         minimum = row["minimum"]&.to_d
         { location: Json.location(locations.fetch(row["location_id"])),
-          item: Json.item(item, dispensing_unit: dispensing_unit_of(lots) || DispensingUnit.for(item)),
+          item: item_json(item, lots),
           lots: lots, balance: Quantity.dump(row["balance"].to_d), minimum: minimum && Quantity.dump(minimum),
           below_minimum: flag(row["below_minimum"]), expiring_soon: flag(row["expiring_soon"]) }
       end
     end
     private_class_method :present
+
+    # <item> da posição: o do insumo (unidade = a do lote, senão a de fornecimento
+    # do material) ou o do medicamento (unidade do lote, senão a regra do YAML).
+    def item_json(item, lots)
+      unit = dispensing_unit_of(lots)
+      return Json.supply_item(item, dispensing_unit: unit || item.supply_unit) if item.is_a?(SupplyCatalogItem)
+
+      Json.item(item, dispensing_unit: unit || DispensingUnit.for(item))
+    end
+    private_class_method :item_json
 
     # Unidade do primeiro lote com estoque (saldo ou trânsito > 0) na ordem FEFO;
     # sem nenhum, a do primeiro lote; sem lotes, nil. A unidade é gravada por

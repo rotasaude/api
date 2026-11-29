@@ -582,4 +582,99 @@ RSpec.describe "Farmácia — posição, extrato e alertas", type: :request do
       expect(response).to have_http_status(:unauthorized)
     end
   end
+
+  # Módulo 27 insumos, Task 5 (A9): o material entra na posição pela chave
+  # COALESCE(catalog_item_id, supply_catalog_item_id); o <item> sai como o do insumo.
+  describe "GET /pharmacy/positions com insumo" do
+    let!(:supplies) { supplies_city! }
+    let(:lancet) { supply_item!(group: "lancet") }
+    let(:strip) { supply_item!(group: "glucose_strip") }
+
+    def supply_key_of(body) = body.fetch("positions").map { |row| [ row.dig("item", "item_kind"), row.dig("item", "supply_catalog_item_id") || row.dig("item", "catalog_item_id") ] }
+
+    it "a unidade com losartana e lanceta lista as duas posições em ordem estável, a lanceta com item_kind: supply" do
+      stocked_lot!(central, item: losartana, quantity: "10")
+      supply_lot!(central, item: lancet, quantity: "200")
+
+      body = positions(location_id: central.id)
+      expect(response).to have_http_status(:ok)
+      expect(body["positions"].size).to eq(2)
+      ids = body["positions"].map { |row| row.dig("item", "supply_catalog_item_id") || row.dig("item", "catalog_item_id") }
+      expect(ids).to eq(ids.sort)
+      supply_row = body["positions"].find { |row| row.dig("item", "item_kind") == "supply" }
+      expect(supply_row["item"]).to include("supply_catalog_item_id" => lancet.id, "catalog_item_id" => nil, "group" => "lancet",
+                                            "dispensing_unit" => lancet.supply_unit)
+      expect(supply_row).to include("balance" => "200.00", "minimum" => nil, "below_minimum" => false)
+      expect(supply_row["lots"].sole["lot"]["item"]).to include("supply_catalog_item_id" => lancet.id, "item_kind" => "supply")
+      medication_row = body["positions"].find { |row| row.dig("item", "catalog_item_id") == losartana.id }
+      expect(medication_row["item"]).not_to have_key("item_kind")
+    end
+
+    it "supply_catalog_item_id filtra; catalog_item_id não casa o insumo; uuid inválido → 422" do
+      stocked_lot!(central, item: losartana, quantity: "10")
+      supply_lot!(central, item: lancet)
+      supply_lot!(central, item: strip)
+
+      expect(supply_key_of(positions(location_id: central.id, supply_catalog_item_id: lancet.id))).to eq([ [ "supply", lancet.id ] ])
+      expect(positions(location_id: central.id, catalog_item_id: lancet.id)["positions"]).to eq([])
+      expect(keys_of(positions(location_id: central.id, catalog_item_id: losartana.id))).to eq([ [ central.id, losartana.id ] ])
+      get "/pharmacy/positions", params: { location_id: central.id, supply_catalog_item_id: "x" }
+      expect([ response.status, json_body ]).to eq([ 422, refusal("invalid_request", "supply_catalog_item_id") ])
+    end
+
+    it "sem pharmacy_supplies as posições de insumo continuam saindo" do
+      supply_lot!(central, item: lancet)
+      Platform::Features.set!(city: city, key: Supplies::Gate::KEY, enabled: false, maintainer: ledi_maintainer!)
+      CityCatalog.reset_cache!
+      expect(supply_key_of(positions(location_id: central.id))).to eq([ [ "supply", lancet.id ] ])
+    end
+
+    it "q=lanceta acha a posição do insumo e não a do medicamento" do
+      stocked_lot!(central, item: losartana, quantity: "10")
+      supply_lot!(central, item: lancet)
+      supply_lot!(central, item: strip)
+      expect(supply_key_of(positions(location_id: central.id, q: "lanceta"))).to eq([ [ "supply", lancet.id ] ])
+      expect(keys_of(positions(location_id: central.id, q: "losartana")).map(&:last)).to eq([ losartana.id ])
+    end
+
+    it "cursor de duas páginas misturando os dois" do
+      stocked_lot!(central, item: losartana, quantity: "10")
+      supply_lot!(central, item: lancet)
+      supply_lot!(central, item: strip)
+      first = positions(location_id: central.id, limit: 2)
+      expect(first["positions"].size).to eq(2)
+      expect(first["next_before"]).to be_present
+      second = positions(location_id: central.id, limit: 2, before: first["next_before"])
+      expect(second["positions"].size).to eq(1)
+      expect(second["next_before"]).to be_nil
+      all = (first["positions"] + second["positions"]).map { |row| row.dig("item", "supply_catalog_item_id") || row.dig("item", "catalog_item_id") }
+      expect(all).to match_array([ losartana.id, lancet.id, strip.id ])
+      expect(all).to eq(all.sort)
+    end
+
+    it "mínimo de lanceta acima do saldo → below_minimum" do
+      supply_lot!(central, item: lancet, quantity: "20")
+      StockMinimum.create!(stock_location: central, supply_catalog_item_id: lancet.id, minimum: 50, updated_by_user: central_keeper)
+      row = positions(location_id: central.id, below_minimum: "true")["positions"].sole
+      expect(row).to include("balance" => "20.00", "minimum" => "50.00", "below_minimum" => true)
+      expect(row["item"]).to include("supply_catalog_item_id" => lancet.id)
+    end
+
+    it "PUT/GET /minimums grava e lista a linha do insumo com o <item> do insumo" do
+      sign_in_as(central_keeper)
+      json_put "/pharmacy/locations/#{central.id}/minimums", minimums: [ { supply_catalog_item_id: lancet.id, minimum: "30" } ]
+      expect(response).to have_http_status(:ok)
+      expect(json_body["minimums"].sole).to include("catalog_item_id" => nil, "supply_catalog_item_id" => lancet.id, "minimum" => "30.00")
+      expect(json_body["minimums"].sole["item"]).to include("item_kind" => "supply", "supply_catalog_item_id" => lancet.id)
+      get "/pharmacy/locations/#{central.id}/minimums"
+      expect(json_body["minimums"].map { |row| row["supply_catalog_item_id"] }).to eq([ lancet.id ])
+    end
+
+    it "insumo com mínimo e sem movimento entra com saldo 0" do
+      StockMinimum.create!(stock_location: central, supply_catalog_item_id: strip.id, minimum: 5, updated_by_user: central_keeper)
+      row = positions(location_id: central.id)["positions"].sole
+      expect(row).to include("balance" => "0.00", "minimum" => "5.00", "below_minimum" => true, "lots" => [])
+      expect(row["item"]).to include("supply_catalog_item_id" => strip.id, "dispensing_unit" => strip.supply_unit)
+    end
+  end
 end

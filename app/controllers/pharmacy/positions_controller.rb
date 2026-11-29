@@ -35,7 +35,7 @@ module Pharmacy
     before_action :require_stock_feature!
 
     def index
-      return unless query_only!(:location_id, :q, :catalog_item_id, :expiring, :below_minimum, :before, :limit)
+      return unless query_only!(:location_id, :q, :catalog_item_id, :supply_catalog_item_id, :expiring, :below_minimum, :before, :limit)
 
       locations = positions_locations or return
       location_ids = locations.map(&:id)
@@ -47,6 +47,8 @@ module Pharmacy
 
       item_id = params[:catalog_item_id]
       return render_refusal("catalog_item_id") if params.key?(:catalog_item_id) && !uuid?(item_id)
+      supply_id = params[:supply_catalog_item_id]
+      return render_refusal("supply_catalog_item_id") if params.key?(:supply_catalog_item_id) && (!uuid?(supply_id) || params.key?(:catalog_item_id))
 
       limit = page_limit or return
       cursor = params.key?(:before) ? Cursor.decode(params[:before]) : nil
@@ -55,7 +57,7 @@ module Pharmacy
         return vaccine_positions(location_ids, expiring: expiring, below_minimum: below_minimum, cursor: cursor, limit: limit, stock_domain: domain)
       end
 
-      item_ids = item_ids_for(item_id, location_ids)
+      item_ids = item_ids_for(item_id, supply_id, location_ids)
       return if performed?
       return render json: { positions: [], next_before: nil } if item_ids&.empty?
 
@@ -93,7 +95,7 @@ module Pharmacy
 
     def vaccine_positions(location_ids, expiring:, below_minimum:, cursor:, limit:, stock_domain:)
       codes = nil
-      codes = [] if params.key?(:catalog_item_id) || below_minimum
+      codes = [] if params.key?(:catalog_item_id) || params.key?(:supply_catalog_item_id) || below_minimum
       if params.key?(:q) && params[:q].to_s.strip.present?
         q = params[:q]
         return render_refusal("q") unless q.is_a?(String) && q.strip.length.between?(Medications::Search::MIN_QUERY, Catalog::SEARCH_QUERY_MAX)
@@ -129,8 +131,13 @@ module Pharmacy
     # posição nos locais lidos (sem limite e sem o filtro "prescritível" da
     # busca do catálogo). `q` inválido responde 422 (quem chama confere
     # `performed?`).
-    def item_ids_for(item_id, location_ids)
-      ids = uuid?(item_id) ? [ item_id ] : nil
+    # `catalog_item_id` só casa medicamento e `supply_catalog_item_id` só casa
+    # material (módulo 27): o id de um não acha o outro.
+    def item_ids_for(item_id, supply_id, location_ids)
+      ids = if uuid?(item_id) then MedicationCatalogItem.where(id: item_id).pluck(:id)
+            elsif uuid?(supply_id) then SupplyCatalogItem.where(id: supply_id).pluck(:id)
+            end
+      return ids if ids&.empty?
       return ids unless params.key?(:q) && params[:q].to_s.strip.present?
 
       q = params[:q]
