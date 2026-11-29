@@ -9,8 +9,9 @@ module Timeline
     DOCUMENT_KINDS = %w[clinical_document controlled_notification].freeze
     DECLARED_KINDS = %w[triage appointment].freeze
     # 27a (H7): só o profissional vê; nunca entra na visão do cidadão. 24b
-    # (contrato §12): a atividade coletiva também.
-    PROFESSIONAL_ONLY_KINDS = %w[dispensation collective_activity].freeze
+    # (contrato §12): a atividade coletiva também. 27 insumos (D18): a inscrição
+    # em programa de insumos também.
+    PROFESSIONAL_ONLY_KINDS = %w[dispensation collective_activity supply_enrollment].freeze
     # Módulo 31 (ADR 0049; contrato §10, P18): os kinds do CAPS ficam FORA de
     # Timeline::KINDS, então o cidadão, o PEC externo e todo filtro que valida
     # contra KINDS nunca os veem. O marcador do vínculo entra só na lista do
@@ -30,7 +31,8 @@ module Timeline
       "dispensation" => Sources::DispensationSource, "vaccination" => Sources::VaccinationSource,
       "transport" => Sources::TransportSource, "psychosocial" => Sources::PsychosocialSource,
       "psychosocial_link" => Sources::PsychosocialLinkSource, "urgency" => Sources::UrgencySource,
-      "home_visit" => Sources::HomeVisitSource, "collective_activity" => Sources::CollectiveActivitySource
+      "home_visit" => Sources::HomeVisitSource, "collective_activity" => Sources::CollectiveActivitySource,
+      "supply_enrollment" => Sources::SupplyEnrollmentSource
     }.freeze
     # Módulo 32a (contrato §14 Q13, Q25): fontes com recorte próprio na visão
     # do cidadão (`citizen_view: true`) — a urgência só fechada, sem óbito nem

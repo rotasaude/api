@@ -111,7 +111,7 @@ RSpec.describe "Página do PEC", type: :request do
     get "/pec/timeline/more", params: { before: response.body[/data-before="([^"]+)"/, 1] }, headers: headers
     expect(response).to have_http_status(:ok)
     expect(kinds.size).to eq(2)
-    expect(kinds).to all(eq(Timeline::KINDS - %w[transport home_visit collective_activity]))
+    expect(kinds).to all(eq(Timeline::KINDS - %w[transport home_visit collective_activity supply_enrollment]))
     expect(Timeline::KINDS).to include("transport") # o dashboard e o wpda continuam com ela
     # Contrato §14 Q27: a urgência (32a) entra no PEC (fora do LEDI); ver pec_timeline_urgency_spec.
     expect(kinds.first).to include("urgency")
@@ -134,6 +134,25 @@ RSpec.describe "Página do PEC", type: :request do
     expect(kinds.flatten).not_to include("home_visit", "collective_activity")
     expect(PecTimelinesController::KINDS).not_to include("home_visit", "collective_activity")
     expect(Timeline::KINDS).to include("home_visit", "collective_activity") # o dashboard (e o wpda, a visita) continuam com elas
+  end
+
+  # Módulo 27 insumos, Task 17 (D18): a inscrição em programa de insumos é só do
+  # profissional; a página do PEC externo nunca a pede nem a mostra.
+  it "a página do PEC externo não traz supply_enrollment" do
+    kinds = []
+    allow(Timeline::Query).to receive(:call).and_wrap_original do |original, **args|
+      kinds << args[:kinds]
+      original.call(**args)
+    end
+    patient = Patients::Resolve.call(citizen).payload.fetch(:patient)
+    enrollment = supply_enrollment!(patient: patient, program: "diabetes", quotas: [], cid10: "E119")
+    SupplyEnrollmentEvent.create!(supply_enrollment: enrollment, kind: "opened", at: Time.current - 1.hour, user: pharmacy_admin!)
+    open_page
+    expect(response).to have_http_status(:ok)
+    expect(kinds.flatten).not_to include("supply_enrollment")
+    expect(PecTimelinesController::KINDS).not_to include("supply_enrollment")
+    expect(Timeline::KINDS).to include("supply_enrollment")
+    expect(response.body).not_to include("insumos", "E119")
   end
 
   it "carregar mais: cursor inválido 422; última página com X-Next-Before vazio; fragmento com no-store e frame-ancestors" do

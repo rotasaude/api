@@ -200,4 +200,84 @@ RSpec.describe "Linha do tempo do profissional", type: :request do
       expect(response).to have_http_status(:ok)
     end
   end
+
+  # Módulo 27 insumos, Task 17 (D18): a inscrição e a retirada de insumos são
+  # só do profissional; o cidadão não vê nenhuma das duas nem a linha BPA da
+  # bolsa de estomia. O CID e o perfil nunca saem no corpo.
+  context "insumos (módulo 27)" do
+    def now = Time.zone.local(2026, 11, 25, 10)
+    around { |example| travel_to(now) { example.run } }
+
+    let(:point) { HealthUnit.create!(name: "Ambulatório de Estomia", kind: "other", cnes: billing_cnes, ostomy_service: true) }
+    let!(:farmacia) { unit_location!(point) }
+    let(:pharmacist) { pharmacy_staff!(farmacia, "pharmacist") }
+    let!(:nurse) { screener!(point, cbo: "223505").tap { |user| point.update!(ostomy_responsible_professional: user.professional) } }
+    let(:bag) { supply_item!(group: "ostomy_bag", sigtap_code: "0701050020") }
+    let(:lancet) { supply_item!(group: "lancet") }
+    let(:patient) { consultation.patient }
+    let(:consultation) { finalized_consultation!(unit: unit, doctor: doctor, citizen: citizen) }
+
+    before do
+      supplies_city!
+      ciap2_release!
+      cid10_release!
+      city_profile!
+      maintainer = ledi_maintainer!
+      %w[patient_timeline procedure_billing].each { |key| Platform::Features.set!(city: Current.city, key: key, enabled: true, maintainer: maintainer) }
+      CityCatalog.reset_cache!
+      release = TerminologyRelease.create!(kind: "sigtap", version: "202611", source_sha256: "e" * 64, imported_by: "rspec", imported_at: Time.current,
+                                           status: "importing")
+      ClinicalRecordHelpers::SIGTAP.each { |code, name| SigtapProcedure.create!(release: release, code: code, name: name) }
+      SigtapProcedure.create!(release: release, code: "0701050020", name: "EQUIPAMENTO COLETOR PARA ESTOMIA", max_quantity: 60)
+      SigtapProcedureInstrument.create!(release: release, procedure_code: "0701050020", instrument_code: "02", instrument_name: "BPA 02")
+      release.update!(status: "active", activated_at: Time.current)
+      patient.update!(cns: Professionals::Cns.generate(patient.id))
+    end
+
+    # Inscrição de estomia com CID e perfil marcadores, uma abertura e a retirada da bolsa e da lanceta.
+    def withdraw!
+      enrollment = supply_enrollment!(patient: patient, program: "ostomy", cid10: "E119", profile: { "stoma_type" => "MARCADOR-PERFIL" },
+                                      quotas: [ { "rule_id" => nil, "group" => "ostomy_bag", "quantity" => 90, "period_days" => 30 },
+                                                { "rule_id" => nil, "group" => "lancet", "quantity" => 90, "period_days" => 30 } ])
+      event = SupplyEnrollmentEvent.create!(supply_enrollment: enrollment, kind: "opened", at: now - 1.hour, user: pharmacy_admin!)
+      lines = [ bag, lancet ].map { |item| { "supply_catalog_item_id" => item.id, "lot_id" => supply_lot!(farmacia, item: item).id, "quantity" => "20" } }
+      result = Pharmacy::DispenseSupplies.call(location: farmacia, enrollment: enrollment, collector: nil, override: nil, by: pharmacist, role: "pharmacist",
+                                               items: lines, catalog: { bag.id => bag, lancet.id => lancet }, billing: false, now: now)
+      raise result.inspect if result.failure?
+
+      dispensation = result.payload.fetch(:dispensation)
+      Billing::FromSupply.call(dispensation)
+      [ event, dispensation ]
+    end
+
+    it "o profissional vê supply_enrollment e a retirada de insumos com o rótulo da lanceta, sem CID nem perfil" do
+      event, dispensation = withdraw!
+      attendance = consulting_attendance!(unit, citizen: citizen.reload, doctor: doctor)
+      sign_in_as(doctor)
+      get "/attendance/timeline", params: { attendance_id: attendance.id, kinds: %w[supply_enrollment dispensation] }
+      expect(response).to have_http_status(:ok)
+      by_kind = body["entries"].index_by { |entry| entry["kind"] }
+      expect(by_kind.fetch("supply_enrollment")).to eq("id" => "supply_enrollment:#{event.id}", "kind" => "supply_enrollment", "occurred_at" => event.at.iso8601,
+                                                       "unit" => nil, "professional" => { "name" => pharmacy_admin!.professional&.professional_name, "cbo_code" => nil },
+                                                       "title" => "Inscrição em programa de insumos", "summary" => "Estomia", "status" => "recorded", "detail_ref" => nil)
+      expect(by_kind.fetch("dispensation")).to include("id" => "dispensation:#{dispensation.id}", "title" => "Retirada de insumos", "status" => "dispensed",
+                                                       "detail_ref" => nil, "unit" => { "id" => point.id, "name" => point.name })
+      expect(by_kind.fetch("dispensation")["summary"]).to include(lancet.description, bag.description)
+      expect(response.body).not_to include("E119", "MARCADOR-PERFIL")
+      get "/attendance/timeline", params: { attendance_id: attendance.id }
+      expect(body["entries"].map { |entry| entry["kind"] }).to include("supply_enrollment", "dispensation", "procedure")
+    end
+
+    it "o cidadão (/citizen/history) não vê nenhum dos dois nem a linha BPA da bolsa, nem pedidos por kinds[]" do
+      withdraw!
+      expect(PerformedProcedure.where(source: "supply", patient_id: patient.id)).to exist
+      sign_in_citizen(citizen.phone)
+      [ {}, { kinds: %w[supply_enrollment dispensation procedure] } ].each do |extra|
+        get "/citizen/history", params: { citizen_id: citizen.id }.merge(extra)
+        expect(response).to have_http_status(:ok)
+        expect(body["entries"].map { |entry| entry["kind"] }).not_to include("supply_enrollment", "dispensation", "procedure")
+        expect(response.body).not_to include("EQUIPAMENTO COLETOR", "insumos", bag.description, lancet.description, "E119")
+      end
+    end
+  end
 end

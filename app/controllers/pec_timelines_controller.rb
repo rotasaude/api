@@ -13,7 +13,7 @@
 # fora: o PEC já recebe as fichas 8 e 6 pelo LEDI.
 class PecTimelinesController < ApplicationController
   PAGE_LIMIT = 50
-  KINDS = (Timeline::KINDS - %w[transport home_visit collective_activity]).freeze
+  KINDS = (Timeline::KINDS - %w[transport home_visit collective_activity supply_enrollment]).freeze
   # Defesa em profundidade: só uma origem simples entra na CSP.
   ORIGIN_FORMAT = %r{\Ahttps?://[a-z0-9.-]+(:\d+)?\z}
 

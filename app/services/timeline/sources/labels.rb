@@ -20,6 +20,13 @@ module Timeline
       DOCUMENT_STATUS = { "issued" => "Emitido", "cancelled" => "Cancelado" }.freeze
       # 27a: só o profissional vê a dispensação (não há texto do cidadão).
       DISPENSATION_TITLE = "Dispensação de medicamentos".freeze
+      # 27 insumos (D18): a retirada pela inscrição e o andamento da inscrição,
+      # só para o profissional. `config/supplies/programs.yml` não leva rótulo
+      # do programa, então o mapa mora aqui (espelha Supplies::Catalog::PROGRAMS).
+      SUPPLY_DISPENSATION_TITLE = "Retirada de insumos".freeze
+      SUPPLY_ENROLLMENT_TITLES = { "opened" => "Inscrição em programa de insumos", "renewed" => "Renovação em programa de insumos",
+                                   "closed" => "Encerramento em programa de insumos" }.freeze
+      SUPPLY_PROGRAMS = { "diabetes" => "Diabetes", "ostomy" => "Estomia" }.freeze
       # Módulo 32a (ADR 0050; contrato §10 e §14 Q13, Q25): a cor vigente e o
       # desfecho, só para o profissional (e a página do PEC externo, Q27).
       URGENCY_COLORS = { "red" => "Vermelho", "orange" => "Laranja", "yellow" => "Amarelo", "green" => "Verde",

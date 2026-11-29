@@ -12,9 +12,14 @@
 # listas moram em Timeline::Query (W-1). Os dois ficam fora da página do PEC
 # externo (o PEC já recebe as fichas 8 e 6 pelo LEDI).
 #
+# Módulo 27 insumos (D18): `supply_enrollment` (a inscrição no programa de
+# insumos) é só do profissional (Query::PROFESSIONAL_ONLY_KINDS) e fica fora da
+# página do PEC externo (PecTimelinesController::KINDS). A retirada de insumos
+# segue no kind `dispensation`.
+#
 # Módulo 31: os kinds do CAPS (`psychosocial`, `psychosocial_link`) NÃO entram
 # aqui — ver Timeline::Query::{CAPS_ONLY_KINDS,LINK_KINDS} (contrato §10, P18).
 module Timeline
   KINDS = %w[triage attendance screening appointment consultation clinical_document controlled_notification campaign exam procedure dispensation vaccination transport urgency
-             home_visit collective_activity].freeze
+             home_visit collective_activity supply_enrollment].freeze
 end
