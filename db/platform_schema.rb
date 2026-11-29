@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_25_600001) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_27_600001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -692,6 +692,53 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_25_600001) do
     t.index ["key"], name: "index_solid_queue_semaphores_on_key", unique: true
   end
 
+  create_table "supply_catalog_items", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.integer "catmat_code", null: false
+    t.integer "class_code", null: false
+    t.datetime "created_at", null: false
+    t.text "description", null: false
+    t.uuid "first_release_id", null: false
+    t.string "group", null: false
+    t.boolean "hidden", default: false, null: false
+    t.uuid "last_release_id", null: false
+    t.integer "pdm_code"
+    t.text "pdm_name", null: false
+    t.text "search_text", null: false
+    t.string "sigtap_code", limit: 10
+    t.datetime "source_updated_at"
+    t.string "status", default: "active", null: false
+    t.string "supply_unit", limit: 20, null: false
+    t.boolean "unit_review", default: false, null: false
+    t.datetime "updated_at", null: false
+    t.index ["catmat_code"], name: "idx_supply_catalog_items_catmat_code", unique: true
+    t.index ["group"], name: "idx_supply_catalog_items_group"
+    t.index ["status", "hidden"], name: "idx_supply_catalog_items_searchable"
+    t.check_constraint "catmat_code > 0", name: "ck_supply_catalog_items_catmat_code"
+    t.check_constraint "class_code = ANY (ARRAY[6515, 6550])", name: "ck_supply_catalog_items_class_code"
+    t.check_constraint "\"group\"::text = ANY (ARRAY['glucose_strip'::text, 'lancet'::text, 'insulin_syringe'::text, 'pen_needle'::text, 'ostomy_bag'::text, 'ostomy_accessory'::text, 'other'::text])", name: "ck_supply_catalog_items_group"
+    t.check_constraint "sigtap_code IS NULL OR sigtap_code::text ~ '^[0-9]{10}$'::text", name: "ck_supply_catalog_items_sigtap_code"
+    t.check_constraint "status::text = ANY (ARRAY['active'::text, 'removed'::text])", name: "ck_supply_catalog_items_status"
+  end
+
+  create_table "supply_catalog_releases", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.datetime "activated_at"
+    t.integer "added_count", default: 0, null: false
+    t.integer "changed_count", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.integer "hidden_count", default: 0, null: false
+    t.datetime "imported_at", null: false
+    t.string "imported_by", limit: 80, null: false
+    t.integer "items_count", default: 0, null: false
+    t.integer "removed_count", default: 0, null: false
+    t.string "source", default: "catmat_6515_6550", null: false
+    t.string "status", default: "importing", null: false
+    t.datetime "updated_at", null: false
+    t.index ["status"], name: "idx_supply_catalog_releases_one_active", unique: true, where: "((status)::text = 'active'::text)"
+    t.index ["status"], name: "idx_supply_catalog_releases_one_importing", unique: true, where: "((status)::text = 'importing'::text)"
+    t.check_constraint "(status::text = 'active'::text) <= (activated_at IS NOT NULL)", name: "ck_supply_catalog_releases_activation"
+    t.check_constraint "status::text = ANY (ARRAY['importing'::text, 'active'::text, 'superseded'::text, 'failed'::text])", name: "ck_supply_catalog_releases_status"
+  end
+
   create_table "terminology_releases", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.datetime "activated_at"
     t.datetime "created_at", null: false
@@ -751,4 +798,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_25_600001) do
   add_foreign_key "solid_queue_ready_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_recurring_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_scheduled_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
+  add_foreign_key "supply_catalog_items", "supply_catalog_releases", column: "first_release_id"
+  add_foreign_key "supply_catalog_items", "supply_catalog_releases", column: "last_release_id"
 end

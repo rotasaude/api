@@ -1,0 +1,27 @@
+# SIGTAP da bolsa de estomia (módulo 27; Q14; levantamento da Task 0). Só o que
+# o CATMAT sustenta: a PDM 19897 (SISTEMA P/ ESTOMIA). Avaliadas em ordem, a
+# primeira que casa vale (a mais específica antes). Casa quando o código da PDM
+# é igual e TODOS os termos estão na descrição sem acento e em maiúsculas.
+# `review: true`: a correspondência ainda precisa de conferência humana, então
+# NÃO vale em produção (a Task 13 confere contra a SIGTAP da competência e o
+# BPA-I, na entrega). 0701060034 e 0701060042 ficam de fora: seriam palpite.
+# Item só de BASE ADESIVA (sem BOLSA) não recebe código: `require_all` vale
+# antes das regras.
+require_all: [ "BOLSA" ]
+rules:
+  - sigtap_code: "0701050047"
+    pdm: 19897
+    terms: [ "INTESTINAL", "2 PECAS" ]
+    review: true
+  - sigtap_code: "0701050012"
+    pdm: 19897
+    terms: [ "INTESTINAL", "FECHADA" ]
+    review: true
+  - sigtap_code: "0701050020"
+    pdm: 19897
+    terms: [ "INTESTINAL", "DRENAVEL" ]
+    review: true
+  - sigtap_code: "0701060026"
+    pdm: 19897
+    terms: [ "URINARIA", "DRENAVEL" ]
+    review: true

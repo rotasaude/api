@@ -1,0 +1,32 @@
+# Grupo de programa do material (módulo 27; plano, Valor 3). Regras em ordem;
+# a primeira que casa vale; o resto é `other`. O texto avaliado é
+# "<nome do PDM> <descrição>" sem acento e em maiúsculas. Cada termo é uma
+# alternativa de regex casada como palavra inteira; a regra casa quando TODA
+# lista de `all` casa (cada item de `all` é uma lista de alternativas, e basta
+# uma delas). Ajustado ao CATMAT real: a PDM de bolsa chama-se "SISTEMA P/
+# ESTOMIA" (o BOLSA está na descrição).
+rules:
+  - group: glucose_strip
+    all:
+      - [ "TIRA REAGENTE" ]
+      - [ "GLICOSE", "GLICEMIA" ]
+  - group: lancet
+    all:
+      - [ "LANCETAS?" ]
+  - group: insulin_syringe
+    all:
+      - [ "SERINGAS?" ]
+      - [ "INSULINA" ]
+  - group: pen_needle
+    all:
+      - [ "AGULHAS?" ]
+      - [ "CANETAS?" ]
+  - group: ostomy_bag
+    all:
+      - [ "BOLSAS?" ]
+      - [ "COLOSTOMIA", "ILEOSTOMIA", "UROSTOMIA", "OSTOMIA", "ESTOMIA" ]
+  - group: ostomy_accessory
+    all:
+      - [ "PLACAS?", "ADJUVANTES?", "PASTAS?", "PO", "ANEIS", "ANEL", "PROTETOR(?:ES)?", "BASES? ADESIVAS?" ]
+      - [ "OSTOMIA", "ESTOMIA" ]
+      - [ "INTESTINAL", "URINARIA" ]

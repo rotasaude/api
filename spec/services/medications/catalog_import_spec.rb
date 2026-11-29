@@ -26,6 +26,13 @@ RSpec.describe Medications::CatalogImport do
       .to eq("release_id" => release.id, "added" => 17, "changed" => 0, "removed" => 0)
   end
 
+  it "Client.new sem argumento segue na classe 6505 (Row traz class_code)" do
+    expect(Medications::Catmat::Client.new.class_code).to eq(6505)
+    stub_catmat!
+    expect(Medications::Catmat::Client.new(sleeper: ->(_) {}).fetch_all.map(&:class_code).uniq).to eq([ 6505 ])
+    expect(WebMock).to have_requested(:get, MedicationHelpers::CATMAT_URL).with(query: hash_including("codigoClasse" => "6505")).at_least_once
+  end
+
   it "a importação do CATMAT não toca vmp_code" do
     import!
     catalog_item(268_856).update_columns(vmp_code: "@brasil10000001")
@@ -96,7 +103,7 @@ RSpec.describe Medications::CatalogImport do
 
   it "item malformado depois da leitura: failed, nada muda no catálogo" do
     active = import!.payload[:release]
-    bad = Medications::Catmat::Row.new(catmat_code: 1, pdm_code: nil, pdm_name: "X", description: nil, updated_at: nil)
+    bad = Medications::Catmat::Row.new(catmat_code: 1, class_code: 6505, pdm_code: nil, pdm_name: "X", description: nil, updated_at: nil)
     client = Struct.new(:rows) { def fetch_all = rows }.new(Medications::Catmat::FixtureClient.new(Rails.root.join("db/seeds/medications/catmat-dev.json")).fetch_all + [ bad ])
     expect(described_class.call(by: "rspec", client: client).reason).to eq(:import_failed)
     expect(MedicationCatalogRelease.current).to eq(active)

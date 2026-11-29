@@ -18,7 +18,7 @@ RSpec.describe "PlatformEvent payload guard (Ruling R18)" do
                                 city.feature_changed city.record_settings_changed city.identity_updated
                                 city.pec_config_changed rnds.credential_set rnds_regulation.credential_set
                                 terminology.release_activated cnes.snapshot_imported anvisa_lists.imported
-                                medication_catalog.imported lab.template_changed care_line.template_changed notifiable_disease_list.published
+                                medication_catalog.imported supply_catalog.imported lab.template_changed care_line.template_changed notifiable_disease_list.published
                                 maintenance.lab_template.changed maintenance.care_line_template.changed
                                 maintenance.notifiable_disease_list.published
                                 maintenance.field_map.build_requested maintenance.field_map.base_refresh_requested
@@ -37,6 +37,7 @@ RSpec.describe "PlatformEvent payload guard (Ruling R18)" do
                                 maintenance.protocol.retired maintenance.protocol.reverted
                                 maintenance.city.feature_changed maintenance.city.pec_config_changed
                                 maintenance.medication_catalog.imported maintenance.anvisa_lists.imported
+                                maintenance.supply_catalog.imported
                                 obm_catalog.imported maintenance.obm_catalog.imported
                                 maintenance.bnafar.environment_changed
                                 bnafar.credential_set].freeze

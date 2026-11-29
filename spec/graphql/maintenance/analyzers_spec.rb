@@ -121,6 +121,16 @@ RSpec.describe "Maintenance analyzers" do
     expect(result["data"]).to be_nil
   end
 
+  # Módulo 27: a carga de insumos e a leitura do catálogo são de sessão humana.
+  it "refuses a read_write token on importSupplyCatalog and supplyCatalog before the resolver runs" do
+    expect(Supplies::CatalogImport).not_to receive(:call)
+    [ "mutation { importSupplyCatalog { ok } }", "{ supplyCatalog { currentRelease { id } } }" ].each do |query|
+      result = execute(query, credential: token_credential(access: "read_write"))
+      expect(result["errors"].map { |e| e["message"] }).to include(a_string_matching(/token de serviço não alcança: (importSupplyCatalog|supplyCatalog)/))
+      expect(result["data"]).to be_nil
+    end
+  end
+
   # Item 4: token + campo de raiz restrito de Query → recusado. `auditEvents`
   # ainda não existe (a Task 6 o acrescenta) — a classificação dele já está em
   # RESTRICTED (guarda de cobertura abaixo cobre isso); a recusa em execução

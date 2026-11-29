@@ -49,6 +49,9 @@ module Maintenance
       # ADR 0033 (contrato §8): catálogo de medicamentos da plataforma.
       field :medication_catalog, Types::MedicationCatalogType, null: false,
             description: "Release ativa do CATMAT e itens em revisão"
+      # Módulo 27 (Q16): catálogo de materiais da plataforma.
+      field :supply_catalog, Types::SupplyCatalogType, null: true,
+            description: "Release ativa do catálogo de materiais, contagem por grupo e itens em revisão"
       # ADR 0053 (contrato do 24c §10): mapas de campo — plataforma, sem abrir cidade.
       field :field_maps, [ Types::FieldMapType ], null: false,
             description: "Mapa de campo de cada cidade que já teve geração pedida (cidade sem linha não aparece)"
@@ -111,6 +114,7 @@ module Maintenance
       def sncr_status = Sncr::Checks.status
 
       def medication_catalog = {}
+      def supply_catalog = {}
       def field_maps = FieldMap.joins(:city).includes(:city).order("cities.slug")
       def field_map_base = FieldMapBase.current
 

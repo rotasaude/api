@@ -1,0 +1,13 @@
+{
+  "6515": [
+    {"codigoItem":450001,"codigoPdm":7002,"nomePdm":"FRALDA DESCARTÁVEL","descricaoItem":"FRALDA DESCARTÁVEL, TIPO: GERIÁTRICA, TAMANHO: G","statusItem":true,"dataHoraAtualizacao":"2024-03-05T10:00:00.000000"},
+    {"codigoItem":450002,"codigoPdm":19897,"nomePdm":"SISTEMA P/ ESTOMIA","descricaoItem":"SISTEMA P/ ESTOMIA, APLICAÇÃO: INTESTINAL, TIPO: BOLSA E BASE ADESIVA COMPATÍVEL 2 PEÇAS, MODELO: DRENÁVEL","statusItem":true,"dataHoraAtualizacao":"2024-03-05T10:00:00.000000"},
+    {"codigoItem":450003,"codigoPdm":19898,"nomePdm":"ADJUVANTE P/ ESTOMIA","descricaoItem":"ADJUVANTE P/ ESTOMIA, APLICAÇÃO: RESPIRATÓRIA, TIPO: FILTRO","statusItem":true,"dataHoraAtualizacao":"2024-03-05T10:00:00.000000"},
+    {"codigoItem":450004,"codigoPdm":8001,"nomePdm":"SERINGA","descricaoItem":"SERINGA, TIPO: INSULINA, CAPACIDADE: 1 ML, AGULHA: 6 MM","statusItem":true,"dataHoraAtualizacao":"2024-03-05T10:00:00.000000"},
+    {"codigoItem":450005,"codigoPdm":8002,"nomePdm":"AGULHA P/ CANETA INSULINA","descricaoItem":"AGULHA P/ CANETA INSULINA, CALIBRE: 32G, COMPRIMENTO: 4 MM","statusItem":true,"dataHoraAtualizacao":"2024-03-05T10:00:00.000000"}
+  ],
+  "6550": [
+    {"codigoItem":460001,"codigoPdm":402,"nomePdm":"TIRA REAGENTE","descricaoItem":"TIRA REAGENTE, TIPO: GLICOSE, APLICAÇÃO: MEDIÇÃO GLICEMIA CAPILAR","statusItem":true,"dataHoraAtualizacao":"2024-03-05T10:00:00.000000"},
+    {"codigoItem":460002,"codigoPdm":7001,"nomePdm":"LANCETA","descricaoItem":"LANCETA, TIPO: DESCARTÁVEL, CALIBRE: 28G","statusItem":true,"dataHoraAtualizacao":"2024-03-05T10:00:00.000000"}
+  ]
+}

@@ -15,7 +15,7 @@ require "rails_helper"
 RSpec.describe "Maintenance GraphQL schema" do
   # tipo => campos, em camelCase, exatamente como o schema publica.
   EXPECTED_TYPES = {
-    "Query" => %w[me maintainers maintenanceTokens auditEvents cities city signatureProviders signerStatus medicationCatalog sncrStatus cityPecConfig cityBnafarStatus labExamTemplates careLineTemplates notifiableDiseases fieldMaps fieldMapBase],
+    "Query" => %w[me maintainers maintenanceTokens auditEvents cities city signatureProviders signerStatus medicationCatalog supplyCatalog sncrStatus cityPecConfig cityBnafarStatus labExamTemplates careLineTemplates notifiableDiseases fieldMaps fieldMapBase],
     "SignatureProvider" => %w[key configured lastCheckAt lastCheckOk],
     "MedicationCatalog" => %w[currentRelease reviewItems obmUnmatched],
     "MedicationCatalogRelease" => %w[id importedAt itemsCount hiddenCount],
@@ -23,6 +23,11 @@ RSpec.describe "Maintenance GraphQL schema" do
     "ObmPresentation" => %w[amppCode vmpCode catmatCode anvisaRegistration manufacturerCnpj description active importedAt],
     "ImportObmCatalogPayload" => %w[ok errors added changed deactivated vmpLinked unmatched rejectedLines],
     "ObmImportRejectedLine" => %w[line column code],
+    "SupplyCatalog" => %w[currentRelease groupCounts reviewItems],
+    "SupplyCatalogRelease" => %w[id importedAt itemsCount hiddenCount],
+    "SupplyGroupCount" => %w[group count],
+    "SupplyCatalogItem" => %w[catmatCode classCode pdmName description supplyUnit unitReview group sigtapCode],
+    "ImportSupplyCatalogPayload" => %w[ok errors releaseId added changed removed],
     "ImportMedicationCatalogPayload" => %w[ok errors releaseId added changed removed],
     "ImportAnvisaListsPayload" => %w[ok errors antimicrobials controlled],
     # Módulo 24c (ADR 0053): mapa de campo por município — só estado, datas e tamanho.
@@ -36,7 +41,7 @@ RSpec.describe "Maintenance GraphQL schema" do
     "Mutation" => %w[inviteMaintainer deactivateMaintainer createMaintenanceToken revokeMaintenanceToken
                      saveProtocolDraft submitProtocolForReview publishProtocol
                      activateProtocol retireProtocol revertProtocolActivation setCityFeature
-                     importMedicationCatalog importAnvisaLists importObmCatalog setBnafarEnvironment setCityPecOrigin rotateCityPecHmacKey
+                     importMedicationCatalog importAnvisaLists importObmCatalog importSupplyCatalog setBnafarEnvironment setCityPecOrigin rotateCityPecHmacKey
                      upsertLabExamTemplate upsertLabAnalyteTemplate upsertCareLineTemplate publishNotifiableDiseaseList
                      buildFieldMap refreshFieldMapBase],
     "LabExamTemplate" => %w[id sigtapCode name sector material container suggestedMethod preparation active analytes],
@@ -593,7 +598,7 @@ RSpec.describe "Maintenance GraphQL schema" do
       def field_selections
         { "me" => "{ id }", "maintainers" => "{ id }", "maintenanceTokens" => "{ id }", "auditEvents" => "{ name }",
           "cities" => "{ slug }", "signatureProviders" => "{ key }", "signerStatus" => "{ reachable }", "sncrStatus" => "{ configured }",
-          "medicationCatalog" => "{ currentRelease { id } }", "labExamTemplates" => "{ id }", "careLineTemplates" => "{ key }", "notifiableDiseases" => "{ version }",
+          "medicationCatalog" => "{ currentRelease { id } }", "supplyCatalog" => "{ currentRelease { id } }", "labExamTemplates" => "{ id }", "careLineTemplates" => "{ key }", "notifiableDiseases" => "{ version }",
           "fieldMaps" => "{ citySlug }", "fieldMapBase" => "{ version }",
           "cityPecConfig" => "(citySlug: \"sem-cidade\") { hmacKeyConfigured }",
           "cityBnafarStatus" => "(citySlug: \"sem-cidade\") { environment }" }
