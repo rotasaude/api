@@ -5,7 +5,8 @@
 # ativação e a auditoria entram numa transação só. Item estável por código:
 # `changed` = descrição, unidade ou grupo diferente (ou volta de `removed`);
 # `removed` = sumiu da fonte (nunca apagado). Fonte que encolhe para menos da
-# metade do ativo é recusada (`suspicious_drop`). Só toca SupplyCatalogRelease:
+# metade do ativo, em QUALQUER classe (a guarda é por class_code: uma classe
+# vazia não se esconde atrás da outra), é recusada (`suspicious_drop`). Só toca SupplyCatalogRelease:
 # a release do catálogo de medicamentos segue como está.
 module Supplies
   module CatalogImport
@@ -29,8 +30,7 @@ module Supplies
       clients = class_codes.map { |code| client_for.call(code) }
       rows = clients.flat_map(&:fetch_all).uniq(&:catmat_code)
       units = clients.first.fetch_units
-      active = SupplyCatalogItem.where(status: "active").count
-      raise SuspiciousDrop, "lidos #{rows.size} de #{active} ativos" if active.positive? && rows.size < active * MIN_SHARE
+      drop_guard!(rows)
 
       counts = PlatformRecord.transaction(requires_new: true) { apply!(release, rows, units, now) }
       Result.ok(release: release.reload, **counts)
@@ -73,6 +73,15 @@ module Supplies
       { added: added, changed: changed, removed: removed }
     end
 
+    # Por classe: a classe com ativos que volta com menos da metade deles.
+    def drop_guard!(rows)
+      read = rows.map(&:class_code).tally
+      SupplyCatalogItem.where(status: "active").group(:class_code).count.each do |class_code, active|
+        found = read.fetch(class_code, 0)
+        raise SuspiciousDrop, "classe #{class_code}: lidos #{found} de #{active} ativos" if found < active * MIN_SHARE
+      end
+    end
+
     def search_text(pdm_name, description) = I18n.transliterate([ pdm_name, description ].join(" ")).upcase.squish
 
     # Nunca mascara o erro original; a mensagem não leva corpo de resposta.
@@ -80,6 +89,6 @@ module Supplies
       Medications::ReleaseLifecycle.mark_failed(release)
       Result.fail(reason, message: message.to_s.truncate(300))
     end
-    private_class_method :apply!, :failed
+    private_class_method :apply!, :drop_guard!, :failed
   end
 end
