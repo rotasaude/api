@@ -127,7 +127,7 @@ module Pharmacy
       def as_json(*) = {}
     end
 
-    OSTOMY_BAG = "ostomy_bag".freeze
+    OSTOMY_BAG = Supplies::Catalog::OSTOMY_BAG
 
     class Refused < StandardError
       attr_reader :result

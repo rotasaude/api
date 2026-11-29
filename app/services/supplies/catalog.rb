@@ -6,6 +6,9 @@ module Supplies
     SOURCE = "catmat_6515_6550".freeze
     GROUPS = %w[glucose_strip lancet insulin_syringe pen_needle ostomy_bag ostomy_accessory other].freeze
     PROGRAMS = %w[diabetes ostomy].freeze
+    # A bolsa de estomia: o grupo que fatura (Billing::FromSupply), confere o
+    # ponto de estomia (Pharmacy::DispenseSupplies) e não volta (RecordReturn).
+    OSTOMY_BAG = "ostomy_bag".freeze
     PROGRAM_GROUPS = { "diabetes" => %w[glucose_strip lancet insulin_syringe pen_needle], "ostomy" => %w[ostomy_bag ostomy_accessory] }.freeze
     INSULIN_TYPES = %w[nph regular analog none].freeze
     STOMA_TYPES = %w[colostomy ileostomy urostomy other].freeze

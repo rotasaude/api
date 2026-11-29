@@ -41,7 +41,7 @@ module Pharmacy
       raise ArgumentError, "return outside the dispensation location" unless dispensation_item.dispensation.stock_location_id == location.id
 
       # Bolsa de estomia não volta ao estoque (módulo 27): recusa sozinha, antes das outras.
-      return failure([ problem("dispensation_item_id", :ostomy_return_not_allowed) ]) if dispensation_item.supply_group == "ostomy_bag"
+      return failure([ problem("dispensation_item_id", :ostomy_return_not_allowed) ]) if dispensation_item.supply_group == Supplies::Catalog::OSTOMY_BAG
 
       problems = []
       amount = Quantity.parse(quantity)
