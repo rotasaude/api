@@ -8,12 +8,13 @@ module DeviceLoans
   module Json
     module_function
 
-    PRELOAD = %i[device_model health_unit].freeze
+    PRELOAD = %i[device_model health_unit closed_health_unit].freeze
 
+    # `health_unit`: a de origem; `closed_health_unit`: a do ato que encerrou (Q27), ou null.
     def loan(loan)
-      unit = loan.health_unit
       { id: loan.id, version: loan.version, status: loan.status, model: model_ref(loan.device_model), serial_number: loan.serial_number,
-        patient_id: loan.patient_id, health_unit: { id: unit.id, name: unit.name }, term_accepted_at: loan.term_accepted_at.iso8601,
+        patient_id: loan.patient_id, health_unit: unit_ref(loan.health_unit),
+        closed_health_unit: loan.closed_health_unit && unit_ref(loan.closed_health_unit), term_accepted_at: loan.term_accepted_at.iso8601,
         loaned_at: loan.loaned_at.iso8601, returned_at: loan.returned_at&.iso8601, replaced_by_loan_id: loan.replaced_by_loan_id }
     end
 
@@ -33,12 +34,13 @@ module DeviceLoans
     def catalog_for(models) = Pharmacy::Json.catalog_for(models.map(&:compatible_supply_catalog_item_id))
 
     def model_ref(model) = { id: model.id, name: model.name, kind: model.kind }
+    def unit_ref(unit) = { id: unit.id, name: unit.name }
 
     def compatible_item(model, catalog)
       item = catalog[model.compatible_supply_catalog_item_id]
       item.is_a?(SupplyCatalogItem) ? Pharmacy::Json.supply_item(item, dispensing_unit: item.supply_unit) : nil
     end
 
-    private_class_method :model_ref, :compatible_item
+    private_class_method :model_ref, :unit_ref, :compatible_item
   end
 end

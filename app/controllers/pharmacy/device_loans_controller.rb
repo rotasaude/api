@@ -3,7 +3,9 @@
 # feature_disabled com a chave), além do `pharmacy`. Corpo só JSON (chave na
 # query → 422). As escritas são de quem dispensa (`pharmacist` ou
 # `pharmacy_assistant`) no local `unit` ativo do corpo; senão 403
-# missing_role. Empréstimo inexistente → 404.
+# missing_role. O local do ato pode ser de outra unidade que não a do
+# empréstimo (Q27): o empréstimo guarda a de origem (`health_unit`) e o fim a
+# do ato (`closed_health_unit`). Empréstimo inexistente → 404.
 #
 # POST /pharmacy/device_loans — `{ location_id, patient_id, device_model_id,
 # serial_number, term_accepted }`: o empréstimo na unidade do local
@@ -57,8 +59,9 @@ module Pharmacy
     end
 
     def give_back
-      finish(:ok) do |loan, _location|
-        DeviceLoans::GiveBack.call(loan: loan, expected_version: body_param("expected_version"), by: Current.user, now: Time.current)
+      finish(:ok) do |loan, location|
+        DeviceLoans::GiveBack.call(loan: loan, location: location, expected_version: body_param("expected_version"), by: Current.user,
+                                   now: Time.current)
       end
     end
 
@@ -70,8 +73,8 @@ module Pharmacy
     end
 
     def loss
-      finish(:ok) do |loan, _location|
-        DeviceLoans::ReportLoss.call(loan: loan, police_report_number: body_param("police_report_number"),
+      finish(:ok) do |loan, location|
+        DeviceLoans::ReportLoss.call(loan: loan, location: location, police_report_number: body_param("police_report_number"),
                                      expected_version: body_param("expected_version"), by: Current.user, now: Time.current)
       end
     end

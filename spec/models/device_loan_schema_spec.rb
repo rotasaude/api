@@ -23,7 +23,7 @@ RSpec.describe "Esquema do comodato de aparelhos (módulo 27)", type: :model do
   end
 
   def loan!(serial: "GL-0001") = device_loan!(patient: patient, health_unit: unit, model: model, serial: serial)
-  def finish!(loan, **changes) = loan.update!({ returned_at: Time.current, version: loan.version + 1 }.merge(changes))
+  def finish!(loan, **changes) = loan.update!({ returned_at: Time.current, closed_health_unit_id: unit.id, version: loan.version + 1 }.merge(changes))
 
   describe "empréstimo" do
     it "serial ativo repetido → único; o mesmo serial depois de devolvido passa" do
@@ -36,16 +36,17 @@ RSpec.describe "Esquema do comodato de aparelhos (módulo 27)", type: :model do
 
     it "`lost` sem boletim → CHECK; boletim fora da perda → CHECK" do
       row = loan!
-      refused(/ck_device_loans_lost/) { row.update_columns(status: "lost", returned_at: Time.current, version: 2) }
-      refused(/ck_device_loans_lost/) { row.update_columns(status: "returned", returned_at: Time.current, police_report_number: "BO-1", version: 2) }
+      ended = { returned_at: Time.current, closed_health_unit_id: unit.id, version: 2 }
+      refused(/ck_device_loans_lost/) { row.update_columns(status: "lost", **ended) }
+      refused(/ck_device_loans_lost/) { row.update_columns(status: "returned", police_report_number: "BO-1", **ended) }
       finish!(row.reload, status: "lost", police_report_number: "BO-2026/123")
       expect(row.reload.police_report_number).to eq("BO-2026/123")
     end
 
     it "N11: `replaced` sem o novo → CHECK; fim sem `returned_at` → CHECK; ativo com `returned_at` → CHECK" do
       row = loan!
-      refused(/ck_device_loans_replaced/) { row.update_columns(status: "replaced", returned_at: Time.current, version: 2) }
-      refused(/ck_device_loans_returned/) { row.update_columns(status: "returned", version: 2) }
+      refused(/ck_device_loans_replaced/) { row.update_columns(status: "replaced", returned_at: Time.current, closed_health_unit_id: unit.id, version: 2) }
+      refused(/ck_device_loans_returned/) { row.update_columns(status: "returned", closed_health_unit_id: unit.id, version: 2) }
       refused(/ck_device_loans_returned/) do
         DeviceLoan.create!(device_model: model, serial_number: "GL-9", patient: patient, health_unit: unit, term_accepted_at: Time.current,
                            loaned_at: Time.current, returned_at: Time.current, created_by_user: pharmacy_admin!)
@@ -53,6 +54,19 @@ RSpec.describe "Esquema do comodato de aparelhos (módulo 27)", type: :model do
       fresh = loan!(serial: "GL-0002")
       finish!(row.reload, status: "replaced", replaced_by_loan_id: fresh.id)
       expect(row.reload).to have_attributes(status: "replaced", replaced_by_loan_id: fresh.id)
+    end
+
+    it "Q27: a unidade do ato que encerra só no fim: ativo com ela → CHECK; encerrado sem ela → CHECK; depois do fim não muda" do
+      row = loan!
+      other = create_unit("UBS Devolução")
+      refused(/ck_device_loans_closed/) do
+        DeviceLoan.create!(device_model: model, serial_number: "GL-8", patient: patient, health_unit: unit, term_accepted_at: Time.current,
+                           loaned_at: Time.current, closed_health_unit_id: other.id, created_by_user: pharmacy_admin!)
+      end
+      refused(/ck_device_loans_closed/) { row.update_columns(status: "returned", returned_at: Time.current, version: 2) }
+      finish!(row.reload, status: "returned", closed_health_unit_id: other.id)
+      expect(row.reload).to have_attributes(health_unit_id: unit.id, closed_health_unit_id: other.id)
+      refused(/from active to returned, replaced or lost/) { row.update_columns(closed_health_unit_id: unit.id, version: 3) }
     end
 
     it "voltar de `returned` a `active` → trigger; o fim sem subir a versão → trigger; trocar serial, paciente ou unidade → trigger" do

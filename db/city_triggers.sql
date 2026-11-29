@@ -5730,15 +5730,17 @@ $do$;
 -- empréstimo de glicosímetro e leitor nunca some, e só sai de `active`, uma
 -- vez, para `returned`, `replaced` ou `lost`, subindo `version` em exatamente
 -- 1. No fim mudam só a situação, `returned_at` (o fim do empréstimo, nos três),
--- o empréstimo novo da troca e o boletim da perda; aparelho, serial, paciente,
--- unidade, termo, data e autor nunca mudam. A re-cifra (rota.reencrypting)
--- regrava só o boletim, também no empréstimo encerrado. O modelo do aparelho
--- nunca some, e todo UPDATE dele sobe `version` em 1 (concorrência otimista do
--- DeviceModels::Save), salvo o `updated_at` sozinho. TRUNCATE recusado nas duas.
+-- a unidade do ato que encerra (`closed_health_unit_id`, Q27: pode ser outra
+-- que não a de origem), o empréstimo novo da troca e o boletim da perda;
+-- aparelho, serial, paciente, unidade de origem, termo, data e autor nunca
+-- mudam. A re-cifra (rota.reencrypting) regrava só o boletim, também no
+-- empréstimo encerrado. O modelo do aparelho nunca some, e todo UPDATE dele
+-- sobe `version` em 1 (concorrência otimista do DeviceModels::Save), salvo o
+-- `updated_at` sozinho. TRUNCATE recusado nas duas.
 CREATE OR REPLACE FUNCTION rota_device_loan_guard() RETURNS trigger AS $fn$
 DECLARE
   sealed text[] := ARRAY['police_report_number'];
-  ending text[] := ARRAY['status', 'returned_at', 'replaced_by_loan_id', 'police_report_number', 'version', 'updated_at'];
+  ending text[] := ARRAY['status', 'returned_at', 'closed_health_unit_id', 'replaced_by_loan_id', 'police_report_number', 'version', 'updated_at'];
 BEGIN
   IF TG_OP = 'DELETE' THEN
     RAISE EXCEPTION 'device_loans: DELETE refused';
