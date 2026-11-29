@@ -121,4 +121,17 @@ RSpec.describe "Farmácia — regras de cota dos insumos", type: :request do
     expect([ response.status, json_body ]).to eq([ 409, { "error" => "supply_quota_rules_changed" } ])
     expect(SupplyQuotaRule.active.sole.quantity).to eq(70)
   end
+
+  it "GET e a resposta do PUT leem a versão antes das regras (a corrida vira 409, nunca sobrescrita)" do
+    stepped_up!(admin)
+    order = []
+    allow(SupplyQuotaRuleSet).to receive(:version_of).and_wrap_original { |original, *args| order << :version; original.call(*args) }
+    allow(SupplyQuotaRule).to receive(:active).and_wrap_original { |original, *args| order << :rules; original.call(*args) }
+
+    get path, params: { program: "diabetes" }
+    expect(order).to eq(%i[version rules])
+    order.clear
+    put_rules([ strip ])
+    expect(order.first(2)).to eq(%i[version rules])
+  end
 end
