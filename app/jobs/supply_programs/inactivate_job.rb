@@ -21,7 +21,8 @@ module SupplyPrograms
     def perform
       return unless Gate.usable?(Current.city) # interruptor: lido antes das inscrições
 
-      cutoff = Time.current - Supplies::Catalog::INACTIVE_AFTER_DAYS.days
+      now = Time.current
+      cutoff = now - Supplies::Catalog::INACTIVE_AFTER_DAYS.days
       cursor = nil
       loop do
         scope = SupplyEnrollment.where(status: "active").where("#{LAST_ACTIVITY} < ?", cutoff)
@@ -29,18 +30,17 @@ module SupplyPrograms
         ids = scope.order(:id).limit(BATCH_SIZE).pluck(:id)
         break if ids.empty?
 
-        inactivate!(ids)
+        inactivate!(ids, cutoff: cutoff, now: now)
         cursor = ids.last
       end
     end
 
     private
 
-    # Devolve quantas inscrições inativou. As que outra transação segura ficam
-    # para a rodada seguinte.
-    def inactivate!(ids)
-      cutoff = Time.current - Supplies::Catalog::INACTIVE_AFTER_DAYS.days
-      now = Time.current
+    # Inativa as do lote que, sob a trava, seguem ativas e abaixo do corte da
+    # rodada; devolve quantas. As que outra transação segura ficam para a
+    # rodada seguinte.
+    def inactivate!(ids, cutoff:, now:)
       SupplyEnrollment.transaction do
         rows = SupplyEnrollment.where(id: ids, status: "active").where("#{LAST_ACTIVITY} < ?", cutoff)
                                .order(:id).lock("FOR UPDATE SKIP LOCKED").to_a
