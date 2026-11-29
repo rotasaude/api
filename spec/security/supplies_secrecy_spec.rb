@@ -124,7 +124,8 @@ RSpec.describe "Sigilo dos insumos", type: :request do
   # exceção e o código TOTP nunca no log nem nos eventos; a resposta traz só
   # o nome de quem retira.
   it "retirada: coletor, motivo da exceção e o código TOTP fora do log e dos eventos; a resposta só com o nome" do
-    farmacia = unit_location!(unit)
+    # Task 13 (D12): a bolsa só sai no ponto de estomia (nunca a UBS).
+    farmacia = unit_location!(HealthUnit.create!(name: "Ambulatório de Estomia", kind: "other", ostomy_service: true))
     pharmacist = step_up_enrolled!(pharmacy_staff!(farmacia, "pharmacist"))
     assistant = pharmacy_staff!(farmacia, "pharmacy_assistant")
     bag = supply_item!(group: "ostomy_bag")

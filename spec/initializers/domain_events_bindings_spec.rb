@@ -445,11 +445,13 @@ RSpec.describe "pharmacy bindings (ADR 0045)" do
     names.each { |name| expect(DomainEvents.registry[name]).to be_empty }
   end
 
-  # Dispensação e devolução; só ids (dispensation_id, user_id), sem consumidor.
-  it "declares dispensation.recorded and dispensation.returned with no consumer" do
-    names = %w[dispensation.recorded dispensation.returned]
-    expect(DomainEvents.registry.keys).to include(*names)
-    names.each { |name| expect(DomainEvents.registry[name]).to be_empty }
+  # Dispensação e devolução; só ids (dispensation_id, user_id). A dispensação
+  # vai ao BPA da bolsa de estomia (Billing::SupplyProductionJob, módulo 27
+  # insumos, Task 13); a devolução segue sem consumidor.
+  it "binds dispensation.recorded to Billing::SupplyProductionJob and declares dispensation.returned with no consumer" do
+    expect(DomainEvents.registry.keys).to include("dispensation.recorded", "dispensation.returned")
+    expect(DomainEvents.registry["dispensation.recorded"].map(&:job)).to eq([ "Billing::SupplyProductionJob" ])
+    expect(DomainEvents.registry["dispensation.returned"]).to be_empty
   end
 
   # Módulo 30 (ADR 0048): frota, motoristas e destinos; só ids, sem consumidor.

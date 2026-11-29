@@ -7,10 +7,14 @@
 # fora) cobre os materiais do corpo. `items`: `[ { supply_catalog_item_id,
 # lot_id, quantity } ]`, chaves String. `collector`: `{ name, document }` ou nil.
 # `override`: `{ reason, pharmacist_user_id?, code? }` ou nil. `billing` (o
-# `procedure_billing`, lido fora) é das conferências da bolsa (Task 13).
+# `procedure_billing`, lido fora) liga as conferências de faturamento da bolsa
+# de estomia (Task 13; D11).
 #
 # Ordem das recusas:
 #   1. `items` 1..MAX_ITEMS → invalid_request `items`, sozinha;
+#   1a. (Task 13; D12) com linha de material `ostomy_bag`, a unidade do local
+#      sem `ostomy_service` → not_ostomy_service `location_id`, sozinha e
+#      sempre (com ou sem faturamento); relida sob a trava do local;
 #   2. a inscrição (lida fora; relida sob a trava): `enrollment_not_active`
 #      (não `active`) e `enrollment_expired` (`valid_until` < hoje), path
 #      `enrollment_id`, sozinhas;
@@ -37,8 +41,30 @@
 #      aparado) e `collector.document` (COLLECTOR_DOCUMENT), invalid_request.
 #      Exceção: `override.reason` 10..500 (aparado), invalid_request.
 #
+#   5. (Task 13; D11) só com `billing` e linha `ostomy_bag`, depois de todas
+#      as anteriores passarem e SOB as travas, todas de uma vez: paciente sem
+#      CNS (patient_without_cns `enrollment_id`) e, por linha de bolsa, o
+#      código SIGTAP do material sem o BPA-I na release da competência
+#      (supply_without_sigtap `items[i].supply_catalog_item_id`) e o teto
+#      (sigtap_max_quantity `items[i].quantity`, na linha que estoura e nas
+#      seguintes do código).
+#
 # Quando há recusa antes da trava, saldo e cota são apurados sem trava só para
 # virem juntos; o veredito da escrita é o relido SOB as travas.
+#
+# Faturamento da bolsa (rulings B2, Q14/Q25 da Task 13). A competência é o mês
+# local (fuso da cidade) de `now`; a release é a de Terminology::Sigtap.
+# release_for (a do mês ou a última ativa anterior; nenhuma → todo código é
+# supply_without_sigtap). O código vale com o procedimento na release e o
+# instrumento "02" (Billing::FromSupply.bpa_i_code?, a mesma conferência da
+# produção). O teto é o `max_quantity` dessa release (nulo = sem teto): soma
+# os dispensation_items `ostomy_bag` do paciente, em qualquer local, com
+# material do mesmo código, cuja dispensação caiu no mês local, mais as
+# linhas da entrega. Conta os ITENS e não os procedimentos (que nascem depois
+# do commit, no Billing::SupplyProductionJob) e roda sob a trava da
+# inscrição (uma ativa por paciente e programa), então duas entregas não
+# furam o teto juntas. A bolsa não volta (Task 12): nada a abater. SIGTAP e
+# catálogo (plataforma) são lidos FORA da transação da cidade (Ceiling).
 #
 # Ordem de travas (Q24; fix round 1 da Task 11): PACIENTE → INSCRIÇÃO → LOTES
 # → LOCAL, a mesma direção da Finalize (Task 9) e do RecordExternal (Task 10),
@@ -90,6 +116,19 @@ module Pharmacy
       def as_json(*) = {}
     end
 
+    # As leituras da plataforma para o faturamento da bolsa, feitas fora da
+    # transação: o código que vale por linha de bolsa (nil = sem BPA-I), o
+    # teto por código e os materiais de bolsa de cada código. Sem conteúdo
+    # em inspect.
+    Ceiling = Data.define(:codes, :limits, :item_codes) do
+      def inspect = "#<Pharmacy::DispenseSupplies::Ceiling>"
+      def to_s = inspect
+      def pretty_print(pp) = pp.text(inspect)
+      def as_json(*) = {}
+    end
+
+    OSTOMY_BAG = "ostomy_bag".freeze
+
     class Refused < StandardError
       attr_reader :result
 
@@ -108,6 +147,8 @@ module Pharmacy
 
       today = now.in_time_zone.to_date
       return failure([ problem("items", :invalid_request) ]) unless items.is_a?(Array) && items.size.between?(1, Supplies::Catalog::MAX_ITEMS)
+      bags = ostomy_bag?(items, catalog)
+      return failure([ not_ostomy_service ]) if bags && !ostomy_service?(location)
 
       state = enrollment_problem(enrollment, today)
       return failure([ state ]) if state
@@ -128,8 +169,74 @@ module Pharmacy
       end
 
       exception = authorized && Override.new(reason: reason, user: authorized.first, step: authorized.last)
+      ceiling = billing && bags ? ceiling_for(rows, today) : nil
       persist(location: location, enrollment: enrollment, rows: rows, collector: collected, exception: exception, by: by, role: role,
-              now: now, today: today)
+              now: now, today: today, ceiling: ceiling)
+    end
+
+    # ---- bolsa de estomia (Task 13) ----------------------------------------
+
+    def ostomy_bag?(items, catalog)
+      items.any? do |raw|
+        entry = raw.is_a?(Hash) && raw["supply_catalog_item_id"].is_a?(String) ? catalog[raw["supply_catalog_item_id"]] : nil
+        entry.is_a?(SupplyCatalogItem) && entry.group == OSTOMY_BAG
+      end
+    end
+
+    def ostomy_service?(location)
+      location.health_unit_id.present? && HealthUnit.where(id: location.health_unit_id).pick(:ostomy_service) == true
+    end
+
+    # Fora da transação (plataforma): SIGTAP da competência e materiais.
+    def ceiling_for(rows, today)
+      bags = rows.select { |row| row.entry.group == OSTOMY_BAG }
+      cache = Billing::SigtapCache.new
+      release = cache.release(today.strftime("%Y%m"))
+      codes = bags.to_h do |row|
+        code = row.entry.sigtap_code
+        [ row.index, Billing::FromSupply.bpa_i_code?(cache, release, code) ? code : nil ]
+      end
+      valid = codes.values.compact.uniq
+      limits = valid.to_h { |code| [ code, cache.max_quantity(release, code) ] }
+      item_codes = valid.empty? ? {} : SupplyCatalogItem.where(group: OSTOMY_BAG, sigtap_code: valid).pluck(:id, :sigtap_code).to_h
+      Ceiling.new(codes: codes, limits: limits, item_codes: item_codes)
+    end
+
+    # Sob as travas: CNS, código e teto, todos de uma vez (o paciente antes
+    # das linhas).
+    def billing_problems(rows, ceiling, patient, today)
+      found = []
+      found << problem("enrollment_id", :patient_without_cns) if patient.cns.blank?
+      delivered = delivered_in_month(patient.id, ceiling.item_codes, today)
+      used = Hash.new(BigDecimal("0"))
+      rows.each do |row|
+        next unless ceiling.codes.key?(row.index)
+
+        code = ceiling.codes[row.index]
+        if code.nil?
+          found << problem("items[#{row.index}].supply_catalog_item_id", :supply_without_sigtap)
+          next
+        end
+
+        used[code] += row.quantity
+        limit = ceiling.limits[code]
+        found << problem("items[#{row.index}].quantity", :sigtap_max_quantity) if limit && delivered[code] + used[code] > limit
+      end
+      found
+    end
+
+    # { código => quantidade } dos itens de bolsa do paciente no mês local.
+    def delivered_in_month(patient_id, item_codes, today)
+      totals = Hash.new(BigDecimal("0"))
+      return totals if item_codes.empty?
+
+      month = today.beginning_of_month
+      DispensationItem.joins(:dispensation)
+                      .where(supply_group: OSTOMY_BAG, supply_catalog_item_id: item_codes.keys,
+                             dispensations: { patient_id: patient_id, dispensed_at: month.in_time_zone...month.next_month.in_time_zone })
+                      .group(:supply_catalog_item_id).sum(:quantity)
+                      .each { |id, quantity| totals[item_codes.fetch(id)] += quantity }
+      totals
     end
 
     # ---- validação (sem trava) ---------------------------------------------
@@ -269,17 +376,21 @@ module Pharmacy
       e.result
     end
 
-    def write(location:, enrollment:, rows:, collector:, exception:, by:, role:, now:, today:)
-      Patient.lock("FOR KEY SHARE").find(enrollment.patient_id)
+    def write(location:, enrollment:, rows:, collector:, exception:, by:, role:, now:, today:, ceiling: nil)
+      patient = Patient.lock("FOR KEY SHARE").find(enrollment.patient_id)
       locked = SupplyEnrollment.lock.find(enrollment.id)
       lots = Ledger.lock_lots!(rows.map { |row| row.lot.id })
       Ledger.lock_location!(location.id)
+      # Sob o FOR SHARE da unidade: o ponto não é desligado no meio.
+      refuse!(failure([ not_ostomy_service ])) if rows.any? { |row| row.entry.group == OSTOMY_BAG } && !ostomy_service?(location)
       state = enrollment_problem(locked, today)
       refuse!(failure([ state ])) if state
 
       balances = Ledger.balances(location_id: location.id, lot_ids: lots.keys)
       problems, above = state_problems(rows, balances, SupplyPrograms::Balance.all(locked, now: now), exception: !exception.nil?)
       refuse!(failure(problems)) if problems.any?
+      billed = ceiling ? billing_problems(rows, ceiling, patient, today) : []
+      refuse!(failure(billed)) if billed.any?
       # O passo do TOTP do farmacêutico (o auxiliar pediu): uma vez só; sem
       # passo, recusa (falha fechada).
       refuse!(code_invalid) if exception && role != "pharmacist" && !(exception.step && exception.user.consume_totp_step!(exception.step))
@@ -311,6 +422,7 @@ module Pharmacy
     # ---- resultado ---------------------------------------------------------
 
     def code_invalid = Result.fail(:override_code_invalid, details: { path: "override.code" })
+    def not_ostomy_service = problem("location_id", :not_ostomy_service)
 
     def problem(path, error) = { path: path, error: error.to_s }
 
@@ -320,6 +432,7 @@ module Pharmacy
     end
 
     private_class_method :enrollment_problem, :authorize_override, :step_for, :parse_lines, :parse_line, :parse_collector, :parse_reason,
-                         :state_problems, :by_line, :persist, :write, :refuse!, :code_invalid, :problem, :failure
+                         :state_problems, :by_line, :persist, :write, :refuse!, :code_invalid, :problem, :failure, :ostomy_bag?,
+                         :ostomy_service?, :ceiling_for, :billing_problems, :delivered_in_month, :not_ostomy_service
   end
 end

@@ -430,8 +430,10 @@ Rails.application.config.to_prepare do
   DomainEvents.bind "stock_adjustment.rejected", to: []
   # Dispensação pela receita e devolução de parte de um item dispensado; só
   # trilha, só ids (dispensation_id, user_id) — nunca paciente, medicamento,
-  # lote, quantidade, número da notificação nem motivo —, sem consumidor.
-  DomainEvents.bind "dispensation.recorded", to: []
+  # lote, quantidade, número da notificação nem motivo. A dispensação vai ao
+  # BPA da bolsa de estomia (módulo 27 insumos, Task 13; o job só trata a
+  # entrega pela inscrição); a devolução segue sem consumidor.
+  DomainEvents.bind "dispensation.recorded", to: [ Billing::SupplyProductionJob ]
   DomainEvents.bind "dispensation.returned", to: []
   # Andamento do pedido de regulação (CareRegulation::Transition; contrato §11,
   # §13 G6) e prestadores/ofertas (R12): só ids (regulation_request_id e
