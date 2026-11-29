@@ -138,8 +138,21 @@ module SuppliesSecrecy
   # A rota da resposta com os UUIDs no lugar de :id.
   def self.route(path) = path.gsub(UUID_IN_PATH, ":id")
 
+  # Abaixo disto, o marcador só conta como token inteiro (sem letra nem dígito
+  # colado): o CID (E109, 4 caracteres do alfabeto base64 e hexadecimal)
+  # casaria por acaso com um trecho de texto cifrado ou de token. Os demais
+  # marcadores têm 8 ou mais caracteres (64^-8 por posição) ou um caractere
+  # fora do base64 (espaço, `_`, `-`).
+  SHORT_MARKER = 8
+
   # Os segredos que o texto contém (bytes, com caixa).
-  def self.found(text, secrets) = secrets.uniq.select { |secret| text.to_s.b.include?(secret.to_s.b) }
+  def self.found(text, secrets)
+    haystack = text.to_s.b
+    secrets.uniq.select do |secret|
+      needle = secret.to_s.b
+      needle.length < SHORT_MARKER ? haystack.match?(/(?<![A-Za-z0-9])#{Regexp.escape(needle)}(?![A-Za-z0-9])/n) : haystack.include?(needle)
+    end
+  end
 
   # Os códigos TOTP (seis dígitos) que o texto contém como número inteiro: sem
   # o limite, um código casaria com um trecho de UUID por acaso.
@@ -496,9 +509,9 @@ RSpec.describe "Sigilo dos insumos — cenário de ponta a ponta", type: :reques
     log = capture_log do
       # 1. As regras de cota dos dois programas e o modelo do comodato (municipal_admin com step-up).
       stepped_up!(admin)
-      req.(:put, "/pharmacy/admin/supply_quota_rules",
-           { program: "diabetes", expected_version: 0,
-             rules: [ { group: "glucose_strip", kind: "per_prescription", factor_field: "measurements_per_day" } ] })
+      ids[:rules] = req.(:put, "/pharmacy/admin/supply_quota_rules",
+                         { program: "diabetes", expected_version: 0,
+                           rules: [ { group: "glucose_strip", kind: "per_prescription", factor_field: "measurements_per_day" } ] })["rules"].map { |rule| rule["id"] }
       req.(:put, "/pharmacy/admin/supply_quota_rules",
            { program: "ostomy", expected_version: 0, rules: [ { group: "ostomy_bag", kind: "fixed", quantity: 60 } ] })
       req.(:get, "/pharmacy/admin/supply_quota_rules?program=diabetes")
@@ -514,6 +527,8 @@ RSpec.describe "Sigilo dos insumos — cenário de ponta a ponta", type: :reques
       refuse.(:cid_not_in_program, :patch, "/attendance/consultations/#{draft.id}", draft_body.merge("supply_programs" => [ line.merge("cid10" => "N390") ]),
               status: 422, sent: [ s::ENROLL_REASON, "N390" ])
       ids[:draft] = req.(:patch, "/attendance/consultations/#{draft.id}", draft_body.merge("supply_programs" => [ line ]))
+      # rotasaude/api#198 (aceito pelo coordenador): só enquanto rascunho, o bloco fica em claro em draft_items.
+      ids[:draft_items_before] = raw(Consultation, "draft_items", draft.id)
       req.(:post, "/attendance/consultations/#{draft.id}/finalize", { outcome: { outcome: "discharged" } })
       ids[:diabetes] = SupplyEnrollment.find_by!(patient_id: patient.id, program: "diabetes").id
 
@@ -619,6 +634,10 @@ RSpec.describe "Sigilo dos insumos — cenário de ponta a ponta", type: :reques
     ].map do |model, column, id|
       { cell: "#{model.table_name}.#{column}", id: id, raw: raw(model, column, id), plain: in_city { model.find(id).public_send(column) } }
     end
+
+    ids[:pharmacist] = pharmacist.id
+    ids[:consultation] = draft.id
+    ids[:draft_items_after] = raw(Consultation, "draft_items", draft.id)
 
     { ids: ids, log: log, responses: responses, refusals: refusals, setup_events: setup_events, cells: cells, raw_files: raw_files,
       file_data: [ raw(SupplyEnrollmentImport, "file_data", ids[:import]), raw(SupplyEnrollmentImport, "file_data", ids[:discard]) ],
@@ -748,10 +767,42 @@ RSpec.describe "Sigilo dos insumos — cenário de ponta a ponta", type: :reques
       urls.each { |url| expect(secrecy.found(url, everything)).to be_empty, url }
     end
 
+    # Cada lista traz as linhas que o cenário gravou (uma lista vazia não vaza
+    # e esconderia a regressão do serializer): o que se extrai de cada uma e
+    # o que tem de estar lá.
+    def list_rows(route, json)
+      case route
+      when "GET /pharmacy/admin/supply_quota_rules" then json.fetch("rules").map { |row| row["id"] }
+      when "GET /pharmacy/locations/:id/pharmacists" then json.fetch("items").map { |row| row["user_id"] }
+      when "GET /pharmacy/supply_enrollment_imports/:id" then [ json.fetch("id"), *json.fetch("rows").map { |row| "line:#{row['line']}" } ]
+      when "GET /attendance/timeline" then json.fetch("entries").map { |row| row["id"] }
+      when "GET /pharmacy/dispensations" then json.fetch("dispensations").map { |row| row["id"] }
+      else json.fetch("items").map { |row| row["id"] }
+      end
+    end
+
+    def list_expected(route)
+      opened = SupplyEnrollmentEvent.where(supply_enrollment_id: [ ids[:diabetes], ids[:ostomy] ], kind: "opened").pluck(:id)
+      dispensations = [ ids[:strips]["id"], ids[:bags]["id"] ]
+      { "GET /pharmacy/admin/supply_quota_rules" => ids[:rules],
+        "GET /pharmacy/supply_enrollments" => [ ids[:diabetes], ids[:ostomy] ],
+        "GET /pharmacy/locations/:id/pharmacists" => [ ids[:pharmacist] ],
+        "GET /pharmacy/device_loans" => [ ids[:loan] ],
+        "GET /pharmacy/dispensations" => dispensations,
+        "GET /pharmacy/supply_enrollment_imports/:id" => [ ids[:import], "line:2", "line:3", "line:4" ],
+        "GET /attendance/patients/:id/supply_enrollments" => [ ids[:diabetes], ids[:ostomy] ],
+        "GET /attendance/timeline" => dispensations.map { |id| "dispensation:#{id}" } + opened.map { |id| "supply_enrollment:#{id}" } }.fetch(route)
+    end
+
     it "toda lista sem CID, perfil, laudo, documento de quem retira, boletim, CPF nem CNS; o nome de quem retira só no histórico" do
       lists = responses.select { |r| secrecy::LIST_ROUTES.include?(r[:route]) }
       expect(lists.map { |r| r[:route] }.uniq).to match_array(secrecy::LIST_ROUTES)
       lists.each do |r|
+        # Controle: a lista não veio vazia e traz as linhas do cenário.
+        expected = list_expected(r[:route])
+        expect(expected).not_to be_empty
+        expect(expected).to all(be_present)
+        expect(list_rows(r[:route], JSON.parse(r[:raw]))).to include(*expected), r[:url]
         secrets = secrecy::CLINICAL + [ secrecy::WITHDRAWER_DOCUMENT, secrecy::POLICE_MARKER, secrecy::DISPENSE_REASON ] + people + csv_content
         secrets += secrecy::WITHDRAWER_WORDS unless r[:route] == "GET /pharmacy/dispensations"
         expect(secrecy.found(r[:raw], secrets)).to be_empty, r[:url]
@@ -812,14 +863,29 @@ RSpec.describe "Sigilo dos insumos — cenário de ponta a ponta", type: :reques
       expect(SupplyEnrollmentImport.where(id: [ ids[:import], ids[:discard] ]).pluck(:status)).to contain_exactly("applied", "discarded")
     end
 
+    # rotasaude/api#198 (aceito pelo coordenador): o rascunho guarda o bloco
+    # `supply_programs` em claro em `consultations.draft_items` SÓ antes da
+    # finalização. Depois dela, o bloco sumiu (a varredura abaixo não abre
+    # exceção para draft_items).
+    it "draft_items: o bloco com o CID só enquanto rascunho (api#198); depois da finalização, sem o bloco" do
+      before = JSON.parse(ids[:draft_items_before])
+      expect(before.fetch("supply_programs").sole).to include("cid10" => secrecy::CID) # controle: a exceção existe no rascunho
+      expect(Consultation.find(ids[:consultation]).status).to eq("finalized")
+      expect(JSON.parse(ids[:draft_items_after])).to eq({})
+      expect(secrecy.found(ids[:draft_items_after], everything)).to be_empty
+    end
+
     # Além das colunas cifradas: nenhuma coluna de texto do banco da cidade
     # (eventos e linhas da importação incluídos) guarda o texto marcado em
-    # claro. Fora, por desenho: `consultations.draft_items` (rotasaude/api#198,
-    # o rascunho; a finalização o zera) e `performed_procedures.cid10` (a linha
-    # BPA-I da bolsa leva o CID da inscrição, Task 13; o faturamento do módulo
-    # 22 não cifra o CID).
-    it "nenhuma coluna de texto do banco da cidade guarda o texto marcado em claro, salvo o CID da linha BPA-I e o rascunho (api#198)" do
-      allowed = { "performed_procedures.cid10" => [ secrecy::CID ], "consultations.draft_items" => secrecy::CLINICAL }
+    # claro. As colunas cifradas ficam fora desta varredura (as de
+    # CityEncryption::CITY_KEYED_TARGETS e toda coluna com o envelope
+    # `{"p":…}`): já estão provadas pelo envelope e pela leitura decifrada, e o
+    # texto cifrado só daria acaso. Fora, por desenho, só `performed_procedures.cid10`
+    # (a linha BPA-I da bolsa leva o CID da inscrição, Task 13; o faturamento
+    # do módulo 22 não cifra o CID).
+    it "nenhuma coluna de texto em claro do banco da cidade guarda o texto marcado, salvo o CID da linha BPA-I" do
+      allowed = { "performed_procedures.cid10" => [ secrecy::CID ] }
+      encrypted = CityEncryption::CITY_KEYED_TARGETS.map { |model, attribute| "#{model.table_name}.#{attribute}" }
       conn = SupplyEnrollment.connection
       columns = conn.select_rows(<<~SQL)
         SELECT c.table_name, c.column_name FROM information_schema.columns c
@@ -827,13 +893,27 @@ RSpec.describe "Sigilo dos insumos — cenário de ponta a ponta", type: :reques
         WHERE c.table_schema = 'public' AND c.data_type IN ('text', 'character varying', 'jsonb', 'json', 'ARRAY')
       SQL
       expect(columns.map { |table, column| "#{table}.#{column}" }).to include("domain_events.payload", "supply_enrollments.cid10", "stock_movements.reason")
+      skipped = []
       hits = columns.flat_map do |table, column|
+        name = "#{table}.#{column}"
         cell = "#{conn.quote_column_name(column)}::text"
-        checks = secrecy::TEXTS.map { |marker| "CASE WHEN bool_or(strpos(#{cell}, #{conn.quote(marker)}) > 0) THEN #{conn.quote(marker)} END" }
+        envelope = conn.select_value("SELECT bool_or(#{cell} LIKE '{\"p\":%') FROM #{conn.quote_table_name(table)}")
+        next (skipped << name; []) if encrypted.include?(name) || envelope
+
+        checks = secrecy::TEXTS.map do |marker|
+          test = if marker.length < SuppliesSecrecy::SHORT_MARKER
+                   "#{cell} ~ #{conn.quote("(^|[^A-Za-z0-9])#{Regexp.escape(marker)}([^A-Za-z0-9]|$)")}"
+                 else
+                   "strpos(#{cell}, #{conn.quote(marker)}) > 0"
+                 end
+          "CASE WHEN bool_or(#{test}) THEN #{conn.quote(marker)} END"
+        end
         found = conn.select_value("SELECT array_remove(ARRAY[#{checks.join(', ')}]::text[], NULL) FROM #{conn.quote_table_name(table)}")
-        PG::TextDecoder::Array.new.decode(found).map { |marker| [ "#{table}.#{column}", marker ] }
+        PG::TextDecoder::Array.new.decode(found).map { |marker| [ name, marker ] }
       end
-      # Controle: a varredura acha o CID da linha BPA-I.
+      # Controle: as cifradas do módulo ficaram fora; as em claro, dentro; a varredura acha o CID da linha BPA-I.
+      expect(skipped).to include(*scenario[:cells].map { |c| c[:cell] }, "supply_enrollment_imports.file_data")
+      expect(skipped).not_to include("domain_events.payload", "consultations.draft_items", "performed_procedures.cid10")
       expect(hits).to include([ "performed_procedures.cid10", secrecy::CID ])
       expect(hits.reject { |cell, marker| allowed.fetch(cell, []).include?(marker) }).to be_empty
     end
