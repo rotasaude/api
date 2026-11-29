@@ -12,8 +12,12 @@ module Maintenance
 
       def current_release = SupplyCatalogRelease.current
 
+      # Q33: todo grupo conhecido (Supplies::Catalog::GROUPS, na ordem dela: os
+      # do groups.yml e o `other`), também o vazio — a regra do YAML que não
+      # casou nada aparece com 0 em vez de sumir. Um GROUP BY só.
       def group_counts
-        SupplyCatalogItem.where(status: "active").group(:group).order(:group).count.map { |group, count| { group: group, count: count } }
+        counts = SupplyCatalogItem.where(status: "active").group(:group).count
+        Supplies::Catalog::GROUPS.map { |group| { group: group, count: counts.fetch(group, 0) } }
       end
 
       def review_items(first:)
