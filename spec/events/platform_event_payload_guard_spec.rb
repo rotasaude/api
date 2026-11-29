@@ -37,7 +37,7 @@ RSpec.describe "PlatformEvent payload guard (Ruling R18)" do
                                 maintenance.protocol.retired maintenance.protocol.reverted
                                 maintenance.city.feature_changed maintenance.city.pec_config_changed
                                 maintenance.medication_catalog.imported maintenance.anvisa_lists.imported
-                                maintenance.supply_catalog.imported
+                                maintenance.supply_catalog.imported supply_dispensation.override_rejected
                                 obm_catalog.imported maintenance.obm_catalog.imported
                                 maintenance.bnafar.environment_changed
                                 bnafar.credential_set].freeze

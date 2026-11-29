@@ -143,6 +143,71 @@ RSpec.describe "Farmácia — retirada de insumos pela inscrição", type: :requ
       expect(written).to eq([ 1, 1, 1 ])
     end
 
+    # Q24: a chave dos baldes leva a cidade; o id de farmacêutico que não é
+    # uuid não cai num balde único da plataforma (vai no balde do usuário,
+    # na cidade).
+    it "Q24: os baldes do teto levam a cidade; farmacêutico não-uuid não divide balde entre usuários" do
+      store = ActiveSupport::Cache::MemoryStore.new
+      allow(Rails).to receive(:cache).and_return(store)
+      keys = []
+      allow(store).to receive(:increment).and_wrap_original do |original, key, *rest, **options|
+        keys << key
+        original.call(key, *rest, **options)
+      end
+      helper = pharmacy_staff!(farmacia, "pharmacy_assistant")
+      wrong = { reason: reason, pharmacist_user_id: "não-é-uuid", code: "000000" }
+      sign_in_as(assistant)
+      10.times do
+        withdraw([ line("60") ], override: wrong)
+        expect(response).to have_http_status(:unprocessable_entity)
+      end
+      # Antes, todo id não-uuid caía no mesmo balde "invalid" da plataforma: o 11º era 429 para qualquer um.
+      sign_in_as(helper)
+      withdraw([ line("60") ], override: wrong)
+      expect([ response.status, json_body["error"] ]).to eq([ 422, "override_code_invalid" ])
+      withdraw([ line("60") ], override: wrong.merge(pharmacist_user_id: pharmacist.id))
+      expect(response).to have_http_status(:unprocessable_entity)
+      sign_in_as(assistant)
+      withdraw([ line("60") ], override: wrong)
+      expect(response).to have_http_status(:too_many_requests)
+
+      expect(keys).to all(include(city.id))
+      by_pharmacist = keys.grep(/_pharmacist:/).uniq
+      expect(by_pharmacist.size).to eq(3) # o não-uuid de cada usuário e o farmacêutico
+      expect(by_pharmacist.grep(/#{pharmacist.id}/).size).to eq(1)
+      expect(keys.grep(/_user:/).uniq.size).to eq(2)
+    end
+
+    # Q24: cada código errado fica registrado (quem tentou e o alvo), fora da
+    # transação desfeita, só com ids — nunca o código.
+    it "Q24: cada override_code_invalid grava supply_dispensation.override_rejected só com ids, mesmo com a gravação desfeita" do
+      step_up_enrolled!(assistant)
+      sign_in_as(assistant)
+      rejected = -> { PlatformEvent.where(name: "supply_dispensation.override_rejected").map(&:payload) }
+      expected = { "city_id" => city.id, "user_id" => assistant.id, "pharmacist_user_id" => pharmacist.id, "enrollment_id" => enrollment.id,
+                   "location_id" => farmacia.id }
+
+      withdraw([ line("60") ], override: { reason: reason, code: "000000" })
+      expect(response).to have_http_status(:forbidden)
+      expect(rejected.call).to be_empty
+
+      withdraw([ line("60") ], override: { reason: reason, pharmacist_user_id: pharmacist.id, code: "000000" })
+      expect(json_body["error"]).to eq("override_code_invalid")
+      expect(rejected.call).to eq([ expected ])
+
+      code = code_of(pharmacist)
+      withdraw([ line("60") ], override: { reason: reason, pharmacist_user_id: pharmacist.id, code: code })
+      expect(response).to have_http_status(:created)
+      # O passo repetido: a recusa vem sob as travas, e a transação desfeita não leva o registro junto.
+      withdraw([ line("5") ], override: { reason: reason, pharmacist_user_id: pharmacist.id, code: code })
+      expect(json_body["error"]).to eq("override_code_invalid")
+      withdraw([ line("60") ], override: { reason: reason, pharmacist_user_id: "não-é-uuid", code: code })
+      expect(json_body["error"]).to eq("override_code_invalid")
+      expect(rejected.call).to contain_exactly(expected, expected, expected.merge("pharmacist_user_id" => nil))
+      expect(written).to eq([ 1, 1, 1 ])
+      expect(PlatformEvent.where(name: "supply_dispensation.override_rejected").pluck(:payload).to_json).not_to include(code, "000000", reason)
+    end
+
     it "retirada por terceiro grava nome e documento cifrados e responde só o nome" do
       sign_in_as(pharmacist)
       withdraw(collector: { name: "Joana Lima", document: "RG12345" })
