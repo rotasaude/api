@@ -213,6 +213,17 @@ RSpec.describe "Farmácia — importação dos pacientes dos programas", type: :
     expect(SupplyEnrollmentImportRow.where(supply_enrollment_import_id: id).order(:line).pluck(:status)).to eq(%w[applied valid error])
   end
 
+  it "linha com CID-10 inválido grava invalid_cid10 e entra no relatório (sem 500)" do
+    stepped_up!(admin)
+    bad = [ header_line, [ "diabetes", patient.cpf, "", "Q999", "nph", "2", "3", "", (today >> 6).iso8601, "2384299" ].join(";") ].join("\r\n") + "\r\n"
+
+    upload(bad)
+
+    expect(response).to have_http_status(:created)
+    expect(json_body["rows"]).to eq([ { "line" => 2, "status" => "error", "error_codes" => [ "invalid_cid10" ] } ])
+    expect(json_body["report"]["errors_by_code"]).to eq("invalid_cid10" => 1)
+  end
+
   it "as linhas paginam por before/limit e filtram por status; id desconhecido → 404" do
     sign_in_as(admin)
     upload
