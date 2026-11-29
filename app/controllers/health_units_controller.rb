@@ -2,20 +2,22 @@
 # §4, §6): leitura para citizen_verifier, health_professional e
 # municipal_admin; escrita só para municipal_admin. ADR 0049 (contrato P9,
 # P26, P27): o CAPS com modalidade e classificação, e o telefone da unidade,
-# pelas mesmas rotas e sem step-up novo.
+# pelas mesmas rotas e sem step-up novo. Módulo 27 insumos (contrato §6;
+# D12): o ponto de estomia (`ostomy_service`) e o profissional responsável.
 class HealthUnitsController < ApplicationController
   include Authentication
   include AttendanceAccess
 
   # Endereço da unidade (ADR 0023; spec 2026-09-28-module-11-territory §4.1).
   ADDRESS_FIELDS = %w[address_street address_number address_complement address_zip neighborhood_id].freeze
+  UUID = /\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/
 
   before_action :require_unit_reader, only: %i[index]
   before_action :require_admin, only: %i[all create update deactivate activate drain]
   before_action :set_unit, only: %i[update deactivate activate drain]
 
   def index
-    render json: { units: HealthUnit.active_units.includes(:ceo_profile).map { |u| unit_json(u) } }
+    render json: { units: HealthUnit.active_units.includes(:ceo_profile, :ostomy_responsible_professional).map { |u| unit_json(u) } }
   end
 
   # Para o admin: cada unidade com quantos pedidos vivos e horários marcados
@@ -23,7 +25,7 @@ class HealthUnitsController < ApplicationController
   def all
     requests = AppointmentRequest.live_requests.group(:target_unit_id).count
     appointments = Appointment.live.group(:health_unit_id).count
-    render json: { units: HealthUnit.includes(:ceo_profile).order(:name).map do |u|
+    render json: { units: HealthUnit.includes(:ceo_profile, :ostomy_responsible_professional).order(:name).map do |u|
       unit_json(u, include_active: true).merge(live_requests_count: requests[u.id] || 0,
                                                live_appointments_count: appointments[u.id] || 0)
     end }
@@ -45,7 +47,7 @@ class HealthUnitsController < ApplicationController
     unit = HealthUnit.new(name: params[:name], kind: params[:kind])
     error = assign_address(unit) || assign_cnes(unit) || assign_screening_scope(unit) ||
             assign_collects_samples(unit) || assign_notifying(unit) || assign_caps(unit) || assign_phone(unit) ||
-            assign_waiting_room(unit)
+            assign_waiting_room(unit) || assign_ostomy(unit)
     return render(json: { error: error }, status: :unprocessable_entity) if error
     return render_invalid(unit) unless unit.save
 
@@ -105,7 +107,7 @@ class HealthUnitsController < ApplicationController
     end
     error = assign_address(@unit) || assign_cnes(@unit) || assign_screening_scope(@unit) ||
             assign_collects_samples(@unit) || assign_notifying(@unit) || assign_caps(@unit) || assign_phone(@unit) ||
-            assign_waiting_room(@unit)
+            assign_waiting_room(@unit) || assign_ostomy(@unit)
     return render(json: { error: error }, status: :unprocessable_entity) if error
 
     conflict = caps_change_conflict(@unit) || upa_change_conflict(@unit) || vector_control_change_conflict(@unit)
@@ -313,6 +315,35 @@ class HealthUnitsController < ApplicationController
     nil
   end
 
+  # Módulo 27 insumos (contrato §6; D12; A20): o ponto de estomia. Roda depois
+  # do kind e do CNES atribuídos, então vale também quando o ponto troca o
+  # kind para `ubs` ou perde o CNES sem a chave `ostomy_service` no corpo.
+  # `ostomy_service` só muda quando a chave vem (booleano). Desligado, o
+  # responsável sai. Ligado: nunca na UBS, sempre com CNES; o responsável
+  # (só quando a chave vem; null tira) é um Professional com vínculo ativo
+  # na unidade (Billing::Staff.linked?) — na criação ainda não há vínculo.
+  def assign_ostomy(unit)
+    if params.key?("ostomy_service")
+      return "invalid_ostomy_service" unless [ true, false ].include?(params["ostomy_service"])
+
+      unit.ostomy_service = params["ostomy_service"]
+    end
+    unless unit.ostomy_service
+      unit.ostomy_responsible_professional = nil
+      return nil
+    end
+    return "ostomy_service_not_allowed_in_ubs" if unit.kind == "ubs"
+    return "ostomy_service_requires_cnes" if unit.cnes.blank?
+    return nil unless params.key?("ostomy_responsible_professional_id")
+
+    id = params["ostomy_responsible_professional_id"]
+    professional = id.is_a?(String) && id.match?(UUID) ? Professional.find_by(id: id) : nil
+    return "ostomy_responsible_not_linked" unless id.nil? || (professional && unit.id && Billing::Staff.linked?(professional.user, unit.id))
+
+    unit.ostomy_responsible_professional = professional
+    nil
+  end
+
   def address_error(field)
     { "address_zip" => "invalid_zip", "neighborhood_id" => "invalid_neighborhood" }.fetch(field, "invalid_unit")
   end
@@ -343,6 +374,10 @@ class HealthUnitsController < ApplicationController
              service_classification: unit.service_classification, phone: unit.phone,
              ticket_prefix: unit.ticket_prefix, show_wait_times: unit.show_wait_times }
            .merge(unit.slice(*ADDRESS_FIELDS).symbolize_keys)
+    json[:ostomy_service] = unit.ostomy_service
+    # Só o nome do responsável: nada de CPF, CNS ou registro.
+    responsible = unit.ostomy_responsible_professional
+    json[:ostomy_responsible] = responsible && { id: responsible.id, name: responsible.professional_name }
     json[:active] = unit.active if include_active
     json[:ceo_profile] = ceo_profile_json(unit.ceo_profile) if unit.kind == "ceo"
     json

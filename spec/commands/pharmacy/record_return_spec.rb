@@ -50,7 +50,11 @@ RSpec.describe Pharmacy::RecordReturn, type: :model do
     expect(controlled_row?(row)).to be(false)
   end
 
+  # Task 13 (D12): a bolsa só sai no ponto de estomia (nunca a UBS).
+  def ostomy_point! = farmacia.health_unit.update!(kind: "other", ostomy_service: true)
+
   it "bolsa de estomia → `ostomy_return_not_allowed` path `dispensation_item_id`, nada gravado" do
+    ostomy_point!
     row = withdraw(ostomy, bag, bag_lot, "10")
     result = give_back(row, "5")
     expect(refusal(result)).to eq([ :ostomy_return_not_allowed, "dispensation_item_id", [ { path: "dispensation_item_id", error: "ostomy_return_not_allowed" } ] ])
@@ -60,6 +64,7 @@ RSpec.describe Pharmacy::RecordReturn, type: :model do
   end
 
   it "a bolsa é recusada antes das outras recusas (quantidade e motivo inválidos)" do
+    ostomy_point!
     row = withdraw(ostomy, bag, bag_lot, "10")
     expect(give_back(row, "999", why: "curto").reason).to eq(:ostomy_return_not_allowed)
   end

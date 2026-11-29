@@ -362,3 +362,178 @@ RSpec.describe Pharmacy::DispenseSupplies, type: :model do
     end
   end
 end
+
+# Task 13 (contrato §6; D11, D12; rulings B2, Q14/Q25, Q11): a bolsa de
+# estomia só sai no ponto de estomia (`not_ostomy_service`, sempre). Com o
+# `procedure_billing` (o `billing:` lido fora), a linha `ostomy_bag` exige o
+# CNS do paciente, o código SIGTAP do material reconhecido como BPA-I na
+# release da competência (a do mês local ou a última ativa anterior) e o teto
+# (`max_quantity`) do mês local: os itens de bolsa do paciente com o mesmo
+# código, em qualquer ponto, mais as linhas da entrega. O teto conta os
+# itens dispensados, não os procedimentos (o job do BPA roda depois do
+# commit): nenhum job roda entre as entregas destes exemplos.
+RSpec.describe Pharmacy::DispenseSupplies, type: :model do
+  include ActiveSupport::Testing::TimeHelpers
+
+  def bag_code = "0701050020"
+
+  def now = Time.zone.local(2026, 11, 20, 10)
+  around { |example| travel_to(now) { example.run } }
+
+  let!(:city) { supplies_city! }
+  let(:point) { HealthUnit.create!(name: "Ambulatório de Estomia #{SecureRandom.hex(2)}", kind: "other", cnes: billing_cnes, ostomy_service: true) }
+  let!(:farmacia) { unit_location!(point) }
+  let(:pharmacist) { pharmacy_staff!(farmacia, "pharmacist") }
+  let(:patient) { pharmacy_consultation!.patient.tap { |found| found.update!(cns: Professionals::Cns.generate(found.id)) } }
+  let(:bag) { supply_item!(group: "ostomy_bag", sigtap_code: bag_code) }
+  let(:quotas) do
+    [ { "rule_id" => nil, "group" => "ostomy_bag", "quantity" => 90, "period_days" => 30 },
+      { "rule_id" => nil, "group" => "ostomy_accessory", "quantity" => 10, "period_days" => 30 } ]
+  end
+  let(:enrollment) { supply_enrollment!(patient: patient, program: "ostomy", quotas: quotas) }
+  let!(:bag_lot) { supply_lot!(farmacia, item: bag, quantity: "200") }
+
+  # Release SIGTAP ativa da competência com o código da bolsa (a release ativa
+  # é imutável: tudo entra antes de ativar).
+  def bag_sigtap!(competence, max_quantity: 30, instruments: %w[02], codes: [ bag_code ])
+    release = TerminologyRelease.create!(kind: "sigtap", version: competence, source_sha256: "f" * 64, imported_by: "rspec",
+                                         imported_at: Time.current, status: "importing")
+    codes.each do |code|
+      SigtapProcedure.create!(release: release, code: code, name: "EQUIPAMENTO COLETOR PARA ESTOMIA", max_quantity: max_quantity)
+      instruments.each do |reg|
+        SigtapProcedureInstrument.create!(release: release, procedure_code: code, instrument_code: reg, instrument_name: "BPA #{reg}")
+      end
+    end
+    release.update!(status: "active", activated_at: Time.current)
+    release
+  end
+
+  def line(item, lot, quantity) = { "supply_catalog_item_id" => item.id, "lot_id" => lot.id, "quantity" => quantity }
+
+  def deliver(lines, location: farmacia, by: pharmacist, billing: true, at: now)
+    catalog = SupplyCatalogItem.where(id: lines.map { |row| row["supply_catalog_item_id"] }).index_by(&:id)
+    described_class.call(location: location, enrollment: enrollment, items: lines, collector: nil, override: nil, by: by, role: "pharmacist",
+                         catalog: catalog, billing: billing, now: at)
+  end
+
+  def refusal(result) = [ result.reason, result.details[:path], result.details[:problems] ]
+  def only(path, error) = [ error, path, [ { path: path, error: error.to_s } ] ]
+  def written = [ Dispensation.count, DispensationItem.count, StockMovement.where(kind: "dispensing").count, DomainEvent.where(name: "dispensation.recorded").count ]
+
+  # Um segundo ponto de estomia, com farmacêutico e lote da bolsa.
+  def second_point
+    unit = HealthUnit.create!(name: "Policlínica Estomia #{SecureRandom.hex(2)}", kind: "other", cnes: billing_cnes, ostomy_service: true)
+    location = unit_location!(unit)
+    [ location, pharmacy_staff!(location, "pharmacist"), supply_lot!(location, item: bag, quantity: "200") ]
+  end
+
+  it "bolsa numa UBS → `not_ostomy_service` path `location_id`, mesmo sem faturamento e antes das outras recusas" do
+    ubs = unit_location!
+    ubs_pharmacist = pharmacy_staff!(ubs, "pharmacist")
+    ubs_lot = supply_lot!(ubs, item: bag)
+    expect(refusal(deliver([ line(bag, ubs_lot, "10") ], location: ubs, by: ubs_pharmacist, billing: false)))
+      .to eq(only("location_id", :not_ostomy_service))
+    expect(refusal(deliver([ line(bag, ubs_lot, "1.5") ], location: ubs, by: ubs_pharmacist, billing: false)))
+      .to eq(only("location_id", :not_ostomy_service))
+    # O acessório não é bolsa: a UBS entrega.
+    accessory = supply_item!(group: "ostomy_accessory")
+    accessory_lot = supply_lot!(ubs, item: accessory)
+    expect(deliver([ line(accessory, accessory_lot, "2") ], location: ubs, by: ubs_pharmacist, billing: false)).to be_ok
+    expect(written).to eq([ 1, 1, 1, 1 ])
+  end
+
+  it "ambulatório sem `ostomy_service` → `not_ostomy_service`" do
+    point.update!(ostomy_service: false)
+    expect(refusal(deliver([ line(bag, bag_lot, "10") ], billing: false))).to eq(only("location_id", :not_ostomy_service))
+    expect(written).to eq([ 0, 0, 0, 0 ])
+  end
+
+  it "com faturamento, paciente sem CNS → `patient_without_cns`; bolsa sem SIGTAP → `supply_without_sigtap`; nada gravado" do
+    bag_sigtap!("202611")
+    patient.update!(cns: nil)
+    expect(refusal(deliver([ line(bag, bag_lot, "10") ]))).to eq(only("enrollment_id", :patient_without_cns))
+
+    patient.update!(cns: Professionals::Cns.generate(patient.id))
+    uncoded = supply_item!(group: "ostomy_bag")
+    uncoded_lot = supply_lot!(farmacia, item: uncoded)
+    expect(refusal(deliver([ line(bag, bag_lot, "10"), line(uncoded, uncoded_lot, "10") ])))
+      .to eq(only("items[1].supply_catalog_item_id", :supply_without_sigtap))
+
+    # As de faturamento vêm juntas: o paciente primeiro, depois as linhas.
+    patient.update!(cns: nil)
+    expect(refusal(deliver([ line(uncoded, uncoded_lot, "10") ])))
+      .to eq([ :patient_without_cns, "enrollment_id", [ { path: "enrollment_id", error: "patient_without_cns" },
+                                                        { path: "items[0].supply_catalog_item_id", error: "supply_without_sigtap" } ] ])
+    # Recusa da Task 11 vem antes das de faturamento.
+    expect(refusal(deliver([ line(uncoded, uncoded_lot, "91") ]))).to eq(only("items[0].quantity", :quota_exceeded))
+    expect(written).to eq([ 0, 0, 0, 0 ])
+  end
+
+  it "código fora da SIGTAP da competência ou sem o instrumento BPA-I (02) → `supply_without_sigtap`" do
+    bag_sigtap!("202611", instruments: %w[01], codes: [ bag_code ])
+    expect(refusal(deliver([ line(bag, bag_lot, "10") ]))).to eq(only("items[0].supply_catalog_item_id", :supply_without_sigtap))
+    other = supply_item!(group: "ostomy_bag", sigtap_code: "0701060026")
+    other_lot = supply_lot!(farmacia, item: other)
+    expect(refusal(deliver([ line(other, other_lot, "10") ]))).to eq(only("items[0].supply_catalog_item_id", :supply_without_sigtap))
+    expect(written).to eq([ 0, 0, 0, 0 ])
+  end
+
+  # Q25 (b): sem nenhuma release ativa até o mês.
+  it "sem nenhuma release SIGTAP → `supply_without_sigtap`" do
+    bag_sigtap!("202612")
+    expect(refusal(deliver([ line(bag, bag_lot, "10") ]))).to eq(only("items[0].supply_catalog_item_id", :supply_without_sigtap))
+    expect(written).to eq([ 0, 0, 0, 0 ])
+  end
+
+  # Q25 (a): sem a release do mês, vale a última ativa anterior (código e teto).
+  it "só com a release do mês anterior, a entrega passa e usa o teto dela" do
+    bag_sigtap!("202610", max_quantity: 25)
+    expect(refusal(deliver([ line(bag, bag_lot, "26") ]))).to eq(only("items[0].quantity", :sigtap_max_quantity))
+    expect(deliver([ line(bag, bag_lot, "25") ])).to be_ok
+  end
+
+  it "Review Focus 5 — teto 30: 20 num ponto e 15 em outro no mesmo mês → a segunda `sigtap_max_quantity`; no mês seguinte passa" do
+    bag_sigtap!("202611")
+    other, other_pharmacist, other_lot = second_point
+    expect(deliver([ line(bag, bag_lot, "20") ])).to be_ok
+    expect(PerformedProcedure.count).to eq(0) # o job não rodou: o teto conta os itens
+    expect(refusal(deliver([ line(bag, other_lot, "15") ], location: other, by: other_pharmacist, at: now + 2.days)))
+      .to eq(only("items[0].quantity", :sigtap_max_quantity))
+    expect(deliver([ line(bag, other_lot, "10") ], location: other, by: other_pharmacist, at: now + 2.days)).to be_ok
+    expect(written).to eq([ 2, 2, 2, 2 ])
+
+    # Dezembro: sem release do mês, vale a de novembro; o mês recomeça.
+    travel_to(Time.zone.local(2026, 12, 2, 9))
+    expect(deliver([ line(bag, other_lot, "15") ], location: other, by: other_pharmacist, at: Time.current)).to be_ok
+  end
+
+  it "duas linhas da mesma bolsa que juntas passam do teto → a que estoura; outro código tem o seu teto" do
+    bag_sigtap!("202611", codes: [ bag_code, "0701060026" ])
+    urinary = supply_item!(group: "ostomy_bag", sigtap_code: "0701060026")
+    urinary_lot = supply_lot!(farmacia, item: urinary)
+    expect(refusal(deliver([ line(bag, bag_lot, "20"), line(urinary, urinary_lot, "30"), line(bag, bag_lot, "11") ])))
+      .to eq(only("items[2].quantity", :sigtap_max_quantity))
+    expect(deliver([ line(bag, bag_lot, "20"), line(urinary, urinary_lot, "30"), line(bag, bag_lot, "10") ])).to be_ok
+  end
+
+  # Relógio: a entrega às 23h30 do último dia, no fuso da cidade (já é o dia
+  # seguinte em UTC), conta no mês local.
+  it "a entrega às 23h30 local do dia 30 conta em novembro, não em dezembro" do
+    bag_sigtap!("202611")
+    late = Time.zone.local(2026, 11, 30, 23, 30)
+    expect(late.utc.month).to eq(12)
+    travel_to(late)
+    expect(deliver([ line(bag, bag_lot, "20") ], at: late)).to be_ok
+    expect(refusal(deliver([ line(bag, bag_lot, "15") ], at: late + 10.minutes))).to eq(only("items[0].quantity", :sigtap_max_quantity))
+    travel_to(Time.zone.local(2026, 12, 1, 10))
+    expect(deliver([ line(bag, bag_lot, "15") ], at: Time.current)).to be_ok
+  end
+
+  it "sem faturamento: entrega sem CNS, sem SIGTAP e acima do teto passa" do
+    patient.update!(cns: nil)
+    uncoded = supply_item!(group: "ostomy_bag")
+    uncoded_lot = supply_lot!(farmacia, item: uncoded)
+    expect(deliver([ line(bag, bag_lot, "40"), line(uncoded, uncoded_lot, "10") ], billing: false)).to be_ok
+    expect(written).to eq([ 1, 2, 2, 1 ])
+  end
+end

@@ -239,6 +239,7 @@ RSpec.describe "Farmácia — devolução", type: :request do
     end
 
     it "bolsa de estomia → 422 ostomy_return_not_allowed, nada gravado" do
+      unit.update!(kind: "other", ostomy_service: true) # Task 13 (D12): a bolsa só sai no ponto de estomia
       row = withdrawn(ostomy, bag, "10")
       sign_in_as(pharmacist)
       give_back("5", item_id: row.id)
