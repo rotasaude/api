@@ -13,7 +13,13 @@ RSpec.describe "Farmácia — retirada de insumos pela inscrição", type: :requ
   def now = Time.zone.local(2026, 11, 25, 10)
   around { |example| travel_to(now) { example.run } }
 
-  let!(:city) { supplies_city! }
+  # Q31 (I5): a retirada pela inscrição é o programa: pede `supply_programs` também.
+  let!(:city) do
+    supplies_city!.tap do |found|
+      Platform::Features.set!(city: found, key: SupplyPrograms::Gate::KEY, enabled: true, maintainer: ledi_maintainer!)
+      CityCatalog.reset_cache!
+    end
+  end
   let!(:central) { central_location! }
   let(:unit) { create_unit("UBS Jardim das Flores") }
   let!(:farmacia) { unit_location!(unit) }
@@ -240,6 +246,38 @@ RSpec.describe "Farmácia — retirada de insumos pela inscrição", type: :requ
       withdraw
       expect([ response.status, json_body ]).to eq([ 403, { "error" => "feature_disabled", "feature" => "pharmacy_supplies" } ])
       expect(written).to eq([ 0, 0, 0 ])
+    end
+  end
+
+  # Q31 (I5, opção a): com `pharmacy_supplies` ligado e `supply_programs`
+  # desligado, a retirada é recusada como a lista das inscrições: 403
+  # feature_disabled com a chave; nada gravado, nenhum job de faturamento.
+  describe "POST /pharmacy/supply_dispensations com supply_programs desligado" do
+    include ActiveJob::TestHelper
+
+    it "403 feature_disabled supply_programs; nada gravado, sem evento nem job de faturamento, o código não conta no teto" do
+      store = ActiveSupport::Cache::MemoryStore.new
+      allow(Rails).to receive(:cache).and_return(store)
+      allow(store).to receive(:increment).and_call_original
+      Platform::Features.set!(city: city, key: "procedure_billing", enabled: true, maintainer: ledi_maintainer!)
+      Platform::Features.set!(city: city, key: SupplyPrograms::Gate::KEY, enabled: false, maintainer: ledi_maintainer!)
+      CityCatalog.reset_cache!
+      expect(Supplies::Gate.usable?(city)).to be(true)
+      sign_in_as(pharmacist)
+      clear_enqueued_jobs
+
+      withdraw
+      expect([ response.status, json_body ]).to eq([ 403, { "error" => "feature_disabled", "feature" => "supply_programs" } ])
+      sign_in_as(assistant)
+      withdraw([ line("60") ], override: { reason: reason, pharmacist_user_id: pharmacist.id, code: "000000" })
+      expect([ response.status, json_body ]).to eq([ 403, { "error" => "feature_disabled", "feature" => "supply_programs" } ])
+
+      expect(written).to eq([ 0, 0, 0 ])
+      expect(DomainEvent.where(name: "dispensation.recorded")).to be_empty
+      expect(enqueued_jobs.map { |job| job["job_class"] }).not_to include("Billing::SupplyProductionJob")
+      expect(enrollment.reload.last_withdrawal_at).to be_nil
+      expect(store).not_to have_received(:increment)
+      expect(PlatformEvent.where(name: "supply_dispensation.override_rejected")).to be_empty
     end
   end
 
