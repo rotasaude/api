@@ -573,6 +573,9 @@ Rails.application.routes.draw do
     # Inscrições nos programas de insumos (módulo 27, Task 10): laudo externo pelo farmacêutico; lista nominal com saldos.
     get    "supply_enrollments",         to: "supply_enrollments#index"
     post   "supply_enrollments",         to: "supply_enrollments#create"
+    # Retirada pela inscrição e os farmacêuticos do local que liberam a exceção de cota (módulo 27, Task 11; D10, Q10).
+    post   "supply_dispensations",       to: "supply_dispensations#create"
+    get    "locations/:id/pharmacists",  to: "location_pharmacists#index"
     # Meus locais, mínimos por local e busca de item no catálogo.
     get    "locations",                 to: "locations#index"
     get    "locations/:id/minimums",    to: "minimums#show"
