@@ -2,7 +2,8 @@ require "rails_helper"
 
 # Módulo 27 insumos, Task 16 (Q30): a importação dos pacientes dos programas
 # não aplicada nem descartada em 7 dias vira `discarded`, sem o arquivo e sem
-# as linhas; a aplicada nunca é tocada. Com o `supply_programs` ligado ou não
+# as linhas (salvo as da aplicação interrompida, que ficam com as inscrições:
+# Q31); a aplicada nunca é tocada. Com o `supply_programs` ligado ou não
 # (a retenção da §9 não depende do interruptor).
 RSpec.describe SupplyEnrollmentImports::ExpireJob, type: :job do
   include ActiveSupport::Testing::TimeHelpers
@@ -49,7 +50,10 @@ RSpec.describe SupplyEnrollmentImports::ExpireJob, type: :job do
     expect(rows(import).count).to eq(1)
   end
 
-  it "a aplicada nunca é tocada; a aplicação interrompida (linha aplicada) não expira" do
+  # Q31 (I4, opção b): a aplicação interrompida expira como a não aplicada,
+  # mas as linhas ficam (o trigger só deixa apagar as da importação sem linha
+  # aplicada) e a inscrição aberta também.
+  it "a aplicada nunca é tocada; a aplicação interrompida (linha aplicada) expira sem o arquivo, com as linhas e a inscrição" do
     applied = upload!(at: now - 10.days)
     expect(SupplyEnrollmentImports::Apply.call(import: applied, expected_version: 2, by: admin, now: Time.current)).to be_ok
     partial = upload!(at: now - 10.days)
@@ -60,9 +64,9 @@ RSpec.describe SupplyEnrollmentImports::ExpireJob, type: :job do
 
     expect(applied.reload).to have_attributes(status: "applied", version: 3)
     expect(rows(applied).pluck(:status)).to eq([ "applied" ])
-    expect(partial.reload).to have_attributes(status: "validated", version: 2)
-    expect(partial.file_data).to be_present
-    expect(rows(partial).count).to eq(1)
+    expect(partial.reload).to have_attributes(status: "discarded", version: 3, file_data: nil)
+    expect(rows(partial).pluck(:status, :supply_enrollment_id)).to eq([ [ "applied", enrollment.id ] ])
+    expect(enrollment.reload).to have_attributes(status: "active")
   end
 
   # §9: a retenção do CSV não depende do interruptor; desligar não guarda dado por mais tempo.
