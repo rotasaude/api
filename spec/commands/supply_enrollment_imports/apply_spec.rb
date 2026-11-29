@@ -160,4 +160,58 @@ RSpec.describe SupplyEnrollmentImports::Apply, type: :model do
     expect(apply!(import, version: 3).reason).to eq(:supply_enrollment_import_changed)
     expect(SupplyEnrollment.count).to eq(1)
   end
+
+  # Q31 (I4, opção b): a aplicação cortada no meio (timeout da requisição)
+  # deixa a importação `validated` com linhas `applied`. O descarte é aceito, e
+  # a expiração de 7 dias faz o mesmo: a importação vira `discarded` (version +
+  # 1, sem o arquivo); as inscrições e as linhas aplicadas ficam; as linhas
+  # pendentes não são mais aplicadas.
+  describe "Q31: descarte e expiração depois da aplicação interrompida" do
+    let(:first) { registry_patient! }
+    let(:second) { registry_patient! }
+
+    def interrupted!
+      import = upload!([ line(cpf: first.cpf), line(cpf: second.cpf) ])
+      calls = 0
+      allow(described_class).to receive(:apply_line).and_wrap_original do |original, *args|
+        calls += 1
+        raise "requisição cortada" if calls == 2
+
+        original.call(*args)
+      end
+      expect { apply!(import) }.to raise_error(RuntimeError, "requisição cortada")
+      expect(import.reload).to have_attributes(status: "validated", version: 2)
+      expect(rows(import).pluck(:status)).to eq(%w[applied valid])
+      import
+    end
+
+    def kept!(import, enrollment)
+      expect(import.reload).to have_attributes(status: "discarded", version: 3, file_data: nil)
+      expect(rows(import).pluck(:line, :status, :supply_enrollment_id)).to eq([ [ 2, "applied", enrollment.id ], [ 3, "valid", nil ] ])
+      expect(SupplyEnrollment.sole).to have_attributes(id: enrollment.id, patient_id: first.id, status: "active", origin: "import")
+      # A pendente não entra depois.
+      expect(apply!(import, version: 3).reason).to eq(:supply_enrollment_import_changed)
+      expect(apply!(import, version: 2).reason).to eq(:supply_enrollment_import_changed)
+      expect(SupplyEnrollment.where(patient_id: second.id)).to be_empty
+      expect(rows(import).pluck(:status)).to eq(%w[applied valid])
+    end
+
+    it "o descarte é aceito: discarded sem o arquivo; a inscrição e a linha aplicadas ficam; sem evento" do
+      import = interrupted!
+      enrollment = SupplyEnrollment.sole
+      result = nil
+      expect { result = SupplyEnrollmentImports::Discard.call(import: import, expected_version: 2, by: admin) }.not_to change(DomainEvent, :count)
+      expect(result).to be_ok
+      expect(SupplyEnrollmentImports::Discard.call(import: import, expected_version: 2, by: admin).reason).to eq(:supply_enrollment_import_changed)
+      kept!(import, enrollment)
+    end
+
+    it "a expiração de 7 dias faz o mesmo (as linhas ficam: há linha aplicada)" do
+      import = interrupted!
+      enrollment = SupplyEnrollment.sole
+      travel_to(now + 7.days + 1.minute)
+      expect { SupplyEnrollmentImports::ExpireJob.perform_now }.not_to change(DomainEvent, :count)
+      kept!(import, enrollment)
+    end
+  end
 end

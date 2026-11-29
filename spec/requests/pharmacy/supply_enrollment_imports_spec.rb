@@ -179,6 +179,39 @@ RSpec.describe "Farmácia — importação dos pacientes dos programas", type: :
     expect(SupplyEnrollment.count).to eq(0)
   end
 
+  # Q31 (I4, opção b): depois da aplicação interrompida (linha `applied`), o
+  # descarte é aceito: discarded, version + 1, sem o arquivo; a inscrição e a
+  # linha aplicadas ficam; a pendente não entra mais. A versão velha segue 409.
+  it "descarte depois da aplicação interrompida → 200 discarded; a aplicada e a inscrição ficam; o apply depois → 409" do
+    stepped_up!(admin)
+    upload
+    id = json_body["id"]
+    enrollment = supply_enrollment!(patient: patient, program: "diabetes", quotas: [])
+    SupplyEnrollmentImportRow.where(supply_enrollment_import_id: id, line: 2).update_all(status: "applied", supply_enrollment_id: enrollment.id)
+
+    act(id, "discard", 1)
+    expect([ response.status, json_body ]).to eq([ 409, { "error" => "supply_enrollment_import_changed" } ])
+    act(id, "discard", 2)
+    expect(response).to have_http_status(:ok)
+    body = json_body
+    expect(body.except("id", "created_at")).to eq(
+      "status" => "discarded", "version" => 3, "rows_total" => 3, "rows_valid" => 2, "applied_at" => nil, "uploaded_by" => { "name" => "—" },
+      "report" => { "rows_valid" => 2, "rows_applied" => 0, "rows_error" => 1, "errors_by_code" => { "person_not_found" => 1, "unit_unknown" => 1 } },
+      "rows" => [ { "line" => 2, "status" => "applied", "error_codes" => [] },
+                  { "line" => 3, "status" => "valid", "error_codes" => [] },
+                  { "line" => 4, "status" => "error", "error_codes" => %w[person_not_found unit_unknown] } ],
+      "next_before" => nil
+    )
+    expect(response.body).not_to include(patient.cpf, patient.cns, citizen.cpf, "E11.9", "N185")
+    expect(SupplyEnrollmentImport.find(id).file_data).to be_nil
+    expect(enrollment.reload.status).to eq("active")
+
+    act(id, "apply", 3)
+    expect([ response.status, json_body ]).to eq([ 409, { "error" => "supply_enrollment_import_changed" } ])
+    expect(SupplyEnrollment.sole).to eq(enrollment)
+    expect(SupplyEnrollmentImportRow.where(supply_enrollment_import_id: id).order(:line).pluck(:status)).to eq(%w[applied valid error])
+  end
+
   it "as linhas paginam por before/limit e filtram por status; id desconhecido → 404" do
     sign_in_as(admin)
     upload

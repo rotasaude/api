@@ -2,9 +2,10 @@
 # Q30): a importação conferida (`validated`; a `uploaded` não fica gravada,
 # o Upload a confere na mesma transação) que não foi aplicada nem descartada
 # em EXPIRES_AFTER vira `discarded` (version + 1), sem o arquivo cifrado e sem
-# as linhas (o trigger só deixa apagar as linhas da importação descartada sem
-# linha aplicada). A aplicação interrompida no meio (alguma linha `applied`)
-# não expira: fica para retomar. Diário, cidade por cidade, com o
+# as linhas. Q31 (I4, opção b): a aplicação interrompida no meio (alguma
+# linha `applied`) expira do mesmo jeito, mas as linhas ficam (o trigger só
+# deixa apagar as da importação descartada sem linha aplicada), com as
+# inscrições abertas; as pendentes não são mais aplicadas. Diário, cidade por cidade, com o
 # `supply_programs` ligado ou não: a retenção da §9 não depende do
 # interruptor (desligar nunca guarda dado por mais tempo). Sem evento (o
 # Discard também não publica).
@@ -31,10 +32,9 @@ module SupplyEnrollmentImports
         next unless import
 
         rows = SupplyEnrollmentImportRow.where(supply_enrollment_import_id: import.id)
-        next if rows.exists?(status: "applied")
-
+        partly_applied = rows.exists?(status: "applied")
         import.update!(status: "discarded", file_data: nil, version: import.version + 1)
-        rows.delete_all
+        rows.delete_all unless partly_applied
       end
     end
   end
