@@ -247,7 +247,13 @@ module CityEncryption
     [ ZoonosesDemand, :inspection_note ], [ BiteObservation, :outcome_note ],
     [ LeishDogOutcome, :note ], [ Euthanasia, :reason_note ],
     # Módulo 26c: o Bundle RIRA enviado à RNDS (apagado em 30 dias, Q17).
-    [ RegulationRndsDelivery, :payload ]
+    [ RegulationRndsDelivery, :payload ],
+    # Módulo 27 insumos (contrato §9): o CID, o perfil, o motivo da exceção e
+    # o laudo externo da inscrição; quem retira; o motivo da exceção de cota
+    # do item dispensado.
+    [ SupplyEnrollment, :cid10 ], [ SupplyEnrollment, :profile ], [ SupplyEnrollment, :override_reason ],
+    [ SupplyEnrollment, :external_report ],
+    [ Dispensation, :collector_name ], [ Dispensation, :collector_document ], [ DispensationItem, :quota_override_reason ]
   ].freeze
 
   module_function

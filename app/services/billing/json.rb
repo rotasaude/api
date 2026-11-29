@@ -41,6 +41,7 @@ module Billing
       when "tfd" then { type: "tfd_allowance", id: p.tfd_allowance_id }
       when "psychosocial" then { type: "psychosocial_action", id: p.psychosocial_action_id }
       when "urgency" then { type: "urgency_encounter", id: p.urgency_encounter_id }
+      when "supply" then { type: "dispensation_item", id: p.dispensation_item_id }
       end
     end
 

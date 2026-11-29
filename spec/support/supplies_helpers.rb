@@ -47,6 +47,44 @@ module SuppliesHelpers
 
     StockLot.find_by!(supply_catalog_item_id: item.id, lot_number: lot_number)
   end
+
+  # Task 7: perfis padrão de cada programa (contrato §3).
+  SUPPLY_PROFILES = {
+    "diabetes" => { "insulin_type" => "nph", "applications_per_day" => 2, "measurements_per_day" => 3 },
+    "ostomy" => { "stoma_type" => "colostomy" }
+  }.freeze
+  SUPPLY_CIDS = { "diabetes" => "E11", "ostomy" => "Z933" }.freeze
+
+  # Conjunto ativo de regras de cota do programa, direto na linha (sem o
+  # SaveRules da Task 8): marca as ativas como trocadas e grava `rules` (lista
+  # de atributos: group, kind, quantity, factor_field, period_days, cap,
+  # profile_match) na versão seguinte, na ordem dada.
+  def quota_rules!(program:, rules:)
+    by = pharmacy_admin!
+    active = SupplyQuotaRule.where(program: program, replaced_at: nil)
+    version = active.maximum(:version).to_i + 1
+    active.find_each { |rule| rule.update!(replaced_at: Time.current, replaced_by_user: by) }
+    rules.each_with_index.map do |attrs, index|
+      SupplyQuotaRule.create!({ program: program, position: index + 1, version: version, created_by_user: by, period_days: 30 }
+                                .merge(attrs.transform_keys(&:to_sym)))
+    end
+  end
+
+  # Inscrição crua (sem Materialize/RecordExternal): `origin: import` por
+  # padrão, CID e perfil do programa, válida por 6 meses, ativa agora.
+  def supply_enrollment!(patient:, program:, quotas:, **over)
+    SupplyEnrollment.create!({ patient: patient, program: program, quotas: quotas, cid10: SUPPLY_CIDS.fetch(program),
+                               profile: SUPPLY_PROFILES.fetch(program), valid_until: Time.zone.today >> 6, status: "active",
+                               origin: "import", activated_at: Time.current, opened_by_user: pharmacy_admin! }.merge(over))
+  end
+
+  # Ponto de estomia (nunca UBS) com o profissional responsável (Professional,
+  # ou o usuário com vínculo profissional).
+  def ostomy_unit!(responsible:)
+    professional = responsible.is_a?(User) ? responsible.professional : responsible
+    HealthUnit.create!(name: "Ponto de Estomia #{SecureRandom.hex(2)}", kind: "other", ostomy_service: true,
+                       ostomy_responsible_professional: professional)
+  end
 end
 
 RSpec.configure { |c| c.include SuppliesHelpers }

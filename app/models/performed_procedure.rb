@@ -10,7 +10,9 @@ class PerformedProcedure < ApplicationRecord
   # ação de equipe não tem paciente (ck_performed_procedures_patient). ADR
   # 0050: `urgency` — a classificação de risco e o atendimento médico da UPA,
   # uma linha por código do encontro (urgency_encounter_id, sigtap_code únicos).
-  SOURCES = %w[attendance consultation lab_report manual tfd psychosocial urgency].freeze
+  # Módulo 27 insumos (contrato §6): `supply` — a bolsa de estomia entregue no
+  # ponto de estomia, uma linha por item dispensado (dispensation_item_id único).
+  SOURCES = %w[attendance consultation lab_report manual tfd psychosocial urgency supply].freeze
   INSTRUMENTS = %w[bpa_i bpa_c not_bpa].freeze
   CHARACTERS = %w[elective urgent].freeze
   STATUSES = %w[recorded cancelled].freeze
@@ -32,6 +34,7 @@ class PerformedProcedure < ApplicationRecord
   belongs_to :tfd_leg, optional: true
   belongs_to :psychosocial_action, optional: true
   belongs_to :urgency_encounter, optional: true
+  belongs_to :dispensation_item, optional: true
   belongs_to :billing_period, optional: true
   belongs_to :billing_export, optional: true
 

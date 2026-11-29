@@ -158,7 +158,14 @@ Rails.application.config.filter_parameters += [
   /\Adestination_code\z/,
   # Módulo 26c: o identificador do solicitante da RNDS (a credencial
   # rnds_regulation); o CNS do responsável já cai em `:cns`.
-  /\Arequester_id\z/
+  /\Arequester_id\z/,
+  # Módulo 27 insumos (contrato §9): o perfil e o laudo externo da inscrição,
+  # quem retira (collector_name, collector_document, collector), a exceção de
+  # cota (override, override_by, quota_override_reason, quota_overrides) e o
+  # boletim de ocorrência da perda do aparelho (`cid10`, `file_base64` e
+  # `override_reason` já estavam acima). Perfil e laudo só como chave inteira.
+  :collector, :override,
+  /\A(profile|external_report|police_report_number)\z/
 ]
 
 # O gov.br volta pra cidade com ?grant=... na URL de redirect (Plano 3B); sem

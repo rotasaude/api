@@ -182,7 +182,7 @@ RSpec.describe "Esquema da farmácia (ADR 0045)" do
     expect { CityEncryption.allowing_reencryption { rows.each(&:encrypt) } }.not_to raise_error
     expect(rows.map(&:reload).map { |r| r.class.encrypted_attributes.map { |a| r.public_send(a) } })
       .to eq([ [ "Contagem do inventário de outubro", "Recontar a prateleira" ], [ "Uma caixa avariada" ], [ "SP-1" ],
-               [ "1 comprimido ao dia" ], [ "SP-1" ], [ "Frasco quebrado na prateleira" ] ])
+               [ "1 comprimido ao dia" ], [ "SP-1", nil, nil ], [ "Frasco quebrado na prateleira" ] ])
     refused(/decided once|only status/) { CityEncryption.allowing_reencryption { adjustment.update_columns(reason: "outro", quantity: -4) } }
     refused(/only quantity_received/) { CityEncryption.allowing_reencryption { transfer_item.update_columns(difference_reason: "x", quantity_sent: 8) } }
     expect(CityEncryption::CITY_KEYED_TARGETS).to include(

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_27_900001) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_27_900002) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "citext"
@@ -1438,25 +1438,34 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900001) do
   end
 
   create_table "dispensation_items", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
-    t.uuid "catalog_item_id", null: false
+    t.uuid "catalog_item_id"
     t.boolean "completes_item", default: false, null: false
     t.datetime "created_at", null: false
     t.uuid "dispensation_id", null: false
     t.uuid "external_prescription_item_id"
     t.boolean "mapped_from_free_text", default: false, null: false
+    t.uuid "override_by_user_id"
     t.uuid "prescription_item_id"
     t.decimal "quantity", precision: 12, scale: 2, null: false
+    t.text "quota_override_reason"
     t.uuid "stock_lot_id", null: false
+    t.uuid "supply_catalog_item_id"
+    t.string "supply_group"
     t.index ["dispensation_id"], name: "idx_dispensation_items_dispensation"
     t.index ["external_prescription_item_id"], name: "idx_dispensation_items_external_item"
     t.index ["prescription_item_id"], name: "idx_dispensation_items_prescription_item"
+    t.check_constraint "(quota_override_reason IS NULL) = (override_by_user_id IS NULL) AND (quota_override_reason IS NULL OR supply_catalog_item_id IS NOT NULL)", name: "ck_dispensation_items_override"
+    t.check_constraint "(supply_catalog_item_id IS NULL) = (supply_group IS NULL) AND (supply_group IS NULL OR supply_group::text = ANY (ARRAY['glucose_strip'::text, 'lancet'::text, 'insulin_syringe'::text, 'pen_needle'::text, 'ostomy_bag'::text, 'ostomy_accessory'::text, 'other'::text]))", name: "ck_dispensation_items_supply_group"
     t.check_constraint "NOT mapped_from_free_text OR prescription_item_id IS NOT NULL", name: "ck_dispensation_items_free_text"
-    t.check_constraint "num_nonnulls(prescription_item_id, external_prescription_item_id) = 1", name: "ck_dispensation_items_source"
+    t.check_constraint "num_nonnulls(catalog_item_id, supply_catalog_item_id) = 1", name: "ck_dispensation_items_item"
+    t.check_constraint "supply_catalog_item_id IS NULL AND num_nonnulls(prescription_item_id, external_prescription_item_id) = 1 OR supply_catalog_item_id IS NOT NULL AND prescription_item_id IS NULL AND external_prescription_item_id IS NULL", name: "ck_dispensation_items_source"
     t.check_constraint "quantity > 0::numeric AND quantity <= 99999.99", name: "ck_dispensation_items_quantity"
   end
 
   create_table "dispensations", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.uuid "clinical_document_id"
+    t.text "collector_document"
+    t.text "collector_name"
     t.datetime "created_at", null: false
     t.datetime "dispensed_at", null: false
     t.string "dispensed_by_role", null: false
@@ -1466,12 +1475,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900001) do
     t.uuid "patient_id", null: false
     t.boolean "retained", default: false, null: false
     t.uuid "stock_location_id", null: false
+    t.uuid "supply_enrollment_id"
     t.index ["clinical_document_id"], name: "idx_dispensations_clinical_document"
     t.index ["external_prescription_id"], name: "idx_dispensations_external_prescription"
     t.index ["patient_id", "dispensed_at"], name: "idx_dispensations_patient"
+    t.index ["supply_enrollment_id"], name: "idx_dispensations_supply_enrollment"
+    t.check_constraint "(collector_name IS NULL) = (collector_document IS NULL) AND (collector_name IS NULL OR supply_enrollment_id IS NOT NULL)", name: "ck_dispensations_collector"
     t.check_constraint "dispensed_by_role::text = ANY (ARRAY['pharmacist'::text, 'pharmacy_assistant'::text])", name: "ck_dispensations_role"
     t.check_constraint "notification_number IS NULL OR retained", name: "ck_dispensations_retention"
-    t.check_constraint "num_nonnulls(clinical_document_id, external_prescription_id) = 1", name: "ck_dispensations_prescription"
+    t.check_constraint "num_nonnulls(clinical_document_id, external_prescription_id, supply_enrollment_id) = 1", name: "ck_dispensations_prescription"
   end
 
   create_table "document_verification_lookups", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -1881,6 +1893,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900001) do
     t.string "name", null: false
     t.uuid "neighborhood_id"
     t.boolean "notifying", default: false, null: false
+    t.uuid "ostomy_responsible_professional_id"
+    t.boolean "ostomy_service", default: false, null: false
     t.string "phone", limit: 11
     t.string "screening_scope", default: "walk_in", null: false
     t.string "service_classification", limit: 3
@@ -1894,6 +1908,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900001) do
     t.check_constraint "address_zip IS NULL OR address_zip::text ~ '^[0-9]{8}$'::text", name: "ck_health_units_address_zip"
     t.check_constraint "cnes IS NULL OR cnes::text ~ '^[0-9]{7}$'::text", name: "ck_health_units_cnes"
     t.check_constraint "kind::text = ANY (ARRAY['ubs'::text, 'upa'::text, 'hospital'::text, 'other'::text, 'ceo'::text, 'health_management'::text, 'caps'::text, 'environmental_surveillance'::text])", name: "ck_health_units_kind"
+    t.check_constraint "(NOT ostomy_service OR kind::text <> 'ubs'::text) AND (ostomy_responsible_professional_id IS NULL OR ostomy_service)", name: "ck_health_units_ostomy"
     t.check_constraint "phone IS NULL OR phone::text ~ '^[0-9]{10,11}$'::text", name: "ck_health_units_phone"
     t.check_constraint "screening_scope::text = ANY (ARRAY['walk_in'::text, 'all'::text])", name: "ck_health_units_screening_scope"
     t.check_constraint "ticket_prefix::text ~ '^[A-Z]{1,3}$'::text", name: "ck_health_units_ticket_prefix"
@@ -3527,6 +3542,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900001) do
     t.string "cid10", limit: 4
     t.uuid "consultation_id"
     t.datetime "created_at", null: false
+    t.uuid "dispensation_item_id"
     t.uuid "exam_provider_id"
     t.uuid "health_unit_id"
     t.string "instrument", null: false
@@ -3551,6 +3567,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900001) do
     t.index ["billing_export_id"], name: "index_performed_procedures_on_billing_export_id"
     t.index ["billing_period_id", "status"], name: "idx_performed_procedures_period"
     t.index ["consultation_id"], name: "index_performed_procedures_on_consultation_id"
+    t.index ["dispensation_item_id"], name: "idx_performed_procedures_dispensation_item", unique: true, where: "(dispensation_item_id IS NOT NULL)"
     t.index ["lab_report_item_id"], name: "idx_performed_procedures_lab_item", unique: true, where: "(lab_report_item_id IS NOT NULL)"
     t.index ["patient_id", "created_at"], name: "idx_performed_procedures_patient"
     t.index ["professional_user_id"], name: "index_performed_procedures_on_professional_user_id"
@@ -3559,14 +3576,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900001) do
     t.index ["tfd_leg_id"], name: "idx_performed_procedures_tfd_leg", where: "(tfd_leg_id IS NOT NULL)"
     t.index ["urgency_encounter_id", "sigtap_code"], name: "idx_performed_procedures_urgency", unique: true, where: "(urgency_encounter_id IS NOT NULL)"
     t.check_constraint "(billing_period_id IS NULL) = (billing_competence IS NULL) AND (billing_competence IS NULL OR billing_competence::text ~ '^[0-9]{4}(0[1-9]|1[0-2])$'::text) AND (sigtap_competence IS NULL OR sigtap_competence::text ~ '^[0-9]{4}(0[1-9]|1[0-2])$'::text) AND (billing_export_id IS NULL OR billing_period_id IS NOT NULL)", name: "ck_performed_procedures_competences"
-    t.check_constraint "(source::text <> 'attendance'::text OR attendance_id IS NOT NULL) AND (source::text <> 'consultation'::text OR consultation_id IS NOT NULL) AND (source::text <> 'lab_report'::text OR lab_report_item_id IS NOT NULL AND exam_provider_id IS NOT NULL) AND (source::text <> 'tfd'::text OR tfd_allowance_id IS NOT NULL) AND (source::text = 'psychosocial'::text) = (psychosocial_action_id IS NOT NULL) AND (source::text = 'urgency'::text) = (urgency_encounter_id IS NOT NULL)", name: "ck_performed_procedures_source_ref"
+    t.check_constraint "(source::text <> 'attendance'::text OR attendance_id IS NOT NULL) AND (source::text <> 'consultation'::text OR consultation_id IS NOT NULL) AND (source::text <> 'lab_report'::text OR lab_report_item_id IS NOT NULL AND exam_provider_id IS NOT NULL) AND (source::text <> 'tfd'::text OR tfd_allowance_id IS NOT NULL) AND (source::text = 'psychosocial'::text) = (psychosocial_action_id IS NOT NULL) AND (source::text = 'urgency'::text) = (urgency_encounter_id IS NOT NULL) AND (source::text = 'supply'::text) = (dispensation_item_id IS NOT NULL)", name: "ck_performed_procedures_source_ref"
     t.check_constraint "patient_id IS NOT NULL OR psychosocial_action_id IS NOT NULL", name: "ck_performed_procedures_patient"
     t.check_constraint "(status::text = 'cancelled'::text) = (cancelled_at IS NOT NULL AND cancel_reason IS NOT NULL AND cancelled_by_user_id IS NOT NULL)", name: "ck_performed_procedures_cancelled"
     t.check_constraint "NOT billable OR cardinality(blocking_reasons) = 0 AND instrument::text <> 'not_bpa'::text", name: "ck_performed_procedures_billable"
     t.check_constraint "num_nonnulls(health_unit_id, exam_provider_id) = 1", name: "ck_performed_procedures_establishment"
     t.check_constraint "quantity >= 1 AND quantity <= 999", name: "ck_performed_procedures_quantity"
     t.check_constraint "sigtap_code::text ~ '^[0-9]{10}$'::text AND (cid10 IS NULL OR cid10::text ~ '^[A-Z][0-9]{2}[0-9X]?$'::text) AND (cbo_code IS NULL OR cbo_code::text ~ '^[0-9]{6}$'::text)", name: "ck_performed_procedures_codes"
-    t.check_constraint "source::text = ANY (ARRAY['attendance'::text, 'consultation'::text, 'lab_report'::text, 'manual'::text, 'tfd'::text, 'psychosocial'::text, 'urgency'::text]) AND (instrument::text = ANY (ARRAY['bpa_i'::text, 'bpa_c'::text, 'not_bpa'::text])) AND (character::text = ANY (ARRAY['elective'::text, 'urgent'::text])) AND (status::text = ANY (ARRAY['recorded'::text, 'cancelled'::text]))", name: "ck_performed_procedures_domains"
+    t.check_constraint "source::text = ANY (ARRAY['attendance'::text, 'consultation'::text, 'lab_report'::text, 'manual'::text, 'tfd'::text, 'psychosocial'::text, 'urgency'::text, 'supply'::text]) AND (instrument::text = ANY (ARRAY['bpa_i'::text, 'bpa_c'::text, 'not_bpa'::text])) AND (character::text = ANY (ARRAY['elective'::text, 'urgent'::text])) AND (status::text = ANY (ARRAY['recorded'::text, 'cancelled'::text]))", name: "ck_performed_procedures_domains"
   end
 
   create_table "periodontal_charts", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -4925,6 +4942,69 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900001) do
     t.check_constraint "status::text = ANY (ARRAY['sent'::text, 'received'::text, 'received_with_difference'::text])", name: "ck_stock_transfers_status"
   end
 
+  create_table "supply_enrollment_events", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.timestamptz "at", null: false
+    t.uuid "consultation_id"
+    t.datetime "created_at", null: false
+    t.string "kind", null: false
+    t.string "origin"
+    t.uuid "supply_enrollment_id", null: false
+    t.uuid "user_id"
+    t.index ["supply_enrollment_id", "at"], name: "idx_supply_enrollment_events_enrollment"
+    t.check_constraint "kind::text = ANY (ARRAY['opened'::text, 'renewed'::text, 'closed'::text, 'inactivated'::text]) AND (origin IS NULL OR origin::text = ANY (ARRAY['consultation'::text, 'external_report'::text, 'import'::text])) AND (origin::text IS NOT DISTINCT FROM 'consultation'::text) = (consultation_id IS NOT NULL)", name: "ck_supply_enrollment_events_domains"
+  end
+
+  create_table "supply_enrollments", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.timestamptz "activated_at", null: false
+    t.text "cid10", null: false
+    t.uuid "closed_in_consultation_id"
+    t.datetime "created_at", null: false
+    t.text "external_report"
+    t.timestamptz "last_withdrawal_at"
+    t.uuid "opened_by_user_id", null: false
+    t.uuid "opened_in_consultation_id"
+    t.string "origin", null: false
+    t.text "override_reason"
+    t.uuid "patient_id", null: false
+    t.uuid "preferred_unit_id"
+    t.text "profile", null: false
+    t.string "program", null: false
+    t.jsonb "quotas", default: [], null: false
+    t.uuid "renewed_in_consultation_id"
+    t.string "status", default: "active", null: false
+    t.datetime "updated_at", null: false
+    t.date "valid_until", null: false
+    t.integer "version", default: 1, null: false
+    t.index ["patient_id", "created_at"], name: "idx_supply_enrollments_patient"
+    t.index ["patient_id", "program"], name: "idx_supply_enrollments_one_active", unique: true, where: "((status)::text = 'active'::text)"
+    t.check_constraint "(origin::text = 'consultation'::text) = (opened_in_consultation_id IS NOT NULL) AND (origin::text <> 'external_report'::text OR external_report IS NOT NULL)", name: "ck_supply_enrollments_origin"
+    t.check_constraint "closed_in_consultation_id IS NULL OR status::text = 'closed'::text", name: "ck_supply_enrollments_closed"
+    t.check_constraint "jsonb_typeof(quotas) = 'array'::text AND version >= 1", name: "ck_supply_enrollments_quotas"
+    t.check_constraint "program::text = ANY (ARRAY['diabetes'::text, 'ostomy'::text]) AND (status::text = ANY (ARRAY['active'::text, 'inactive'::text, 'closed'::text])) AND (origin::text = ANY (ARRAY['consultation'::text, 'external_report'::text, 'import'::text]))", name: "ck_supply_enrollments_domains"
+  end
+
+  create_table "supply_quota_rules", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.integer "cap"
+    t.datetime "created_at", null: false
+    t.uuid "created_by_user_id", null: false
+    t.string "factor_field"
+    t.string "group", null: false
+    t.string "kind", null: false
+    t.integer "period_days", default: 30, null: false
+    t.integer "position", null: false
+    t.jsonb "profile_match", default: {}, null: false
+    t.string "program", null: false
+    t.integer "quantity"
+    t.datetime "replaced_at"
+    t.uuid "replaced_by_user_id"
+    t.integer "version", null: false
+    t.index ["program", "position"], name: "idx_supply_quota_rules_active", where: "(replaced_at IS NULL)"
+    t.check_constraint "(quantity IS NULL OR quantity >= 1 AND quantity <= 9999) AND (cap IS NULL OR cap >= 1 AND cap <= 9999) AND period_days >= 1 AND period_days <= 365 AND \"position\" >= 1 AND \"position\" <= 100 AND version >= 1 AND jsonb_typeof(profile_match) = 'object'::text", name: "ck_supply_quota_rules_ranges"
+    t.check_constraint "(replaced_at IS NULL) = (replaced_by_user_id IS NULL)", name: "ck_supply_quota_rules_replaced"
+    t.check_constraint "kind::text = ANY (ARRAY['fixed'::text, 'per_prescription'::text]) AND (factor_field IS NULL OR factor_field::text = ANY (ARRAY['measurements_per_day'::text, 'applications_per_day'::text])) AND (kind::text = 'fixed'::text) = (quantity IS NOT NULL AND factor_field IS NULL AND cap IS NULL) AND (kind::text = 'per_prescription'::text) = (factor_field IS NOT NULL AND quantity IS NULL)", name: "ck_supply_quota_rules_kind"
+    t.check_constraint "program::text = ANY (ARRAY['diabetes'::text, 'ostomy'::text]) AND (program::text = 'diabetes'::text AND \"group\"::text = ANY (ARRAY['glucose_strip'::text, 'lancet'::text, 'insulin_syringe'::text, 'pen_needle'::text]) OR program::text = 'ostomy'::text AND \"group\"::text = ANY (ARRAY['ostomy_bag'::text, 'ostomy_accessory'::text]))", name: "ck_supply_quota_rules_program"
+  end
+
   create_table "tfd_accountability", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.datetime "closed_at", null: false
     t.uuid "closed_by_user_id", null: false
@@ -6116,10 +6196,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900001) do
   add_foreign_key "dispensation_items", "external_prescription_items"
   add_foreign_key "dispensation_items", "prescription_items"
   add_foreign_key "dispensation_items", "stock_lots"
+  add_foreign_key "dispensation_items", "users", column: "override_by_user_id"
   add_foreign_key "dispensations", "clinical_documents"
   add_foreign_key "dispensations", "external_prescriptions"
   add_foreign_key "dispensations", "patients"
   add_foreign_key "dispensations", "stock_locations"
+  add_foreign_key "dispensations", "supply_enrollments"
   add_foreign_key "dispensations", "users", column: "dispensed_by_user_id"
   add_foreign_key "document_verification_lookups", "clinical_documents"
   add_foreign_key "document_verification_lookups", "lab_reports"
@@ -6177,6 +6259,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900001) do
   add_foreign_key "health_unit_drains", "health_units", column: "target_unit_id"
   add_foreign_key "health_unit_drains", "users", column: "drained_by_user_id"
   add_foreign_key "health_units", "neighborhoods"
+  add_foreign_key "health_units", "professionals", column: "ostomy_responsible_professional_id"
   add_foreign_key "home_visit_days", "health_teams", column: "team_id"
   add_foreign_key "home_visit_days", "professionals"
   add_foreign_key "home_visit_days", "users"
@@ -6416,6 +6499,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900001) do
   add_foreign_key "performed_procedures", "billing_exports"
   add_foreign_key "performed_procedures", "billing_periods"
   add_foreign_key "performed_procedures", "consultations"
+  add_foreign_key "performed_procedures", "dispensation_items"
   add_foreign_key "performed_procedures", "exam_providers"
   add_foreign_key "performed_procedures", "health_units"
   add_foreign_key "performed_procedures", "lab_report_items"
@@ -6612,6 +6696,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900001) do
   add_foreign_key "stock_transfers", "stock_locations", column: "to_location_id"
   add_foreign_key "stock_transfers", "users", column: "received_by_user_id"
   add_foreign_key "stock_transfers", "users", column: "sent_by_user_id"
+  add_foreign_key "supply_enrollment_events", "consultations"
+  add_foreign_key "supply_enrollment_events", "supply_enrollments"
+  add_foreign_key "supply_enrollment_events", "users"
+  add_foreign_key "supply_enrollments", "consultations", column: "closed_in_consultation_id"
+  add_foreign_key "supply_enrollments", "consultations", column: "opened_in_consultation_id"
+  add_foreign_key "supply_enrollments", "consultations", column: "renewed_in_consultation_id"
+  add_foreign_key "supply_enrollments", "health_units", column: "preferred_unit_id"
+  add_foreign_key "supply_enrollments", "patients"
+  add_foreign_key "supply_enrollments", "users", column: "opened_by_user_id"
+  add_foreign_key "supply_quota_rules", "users", column: "created_by_user_id"
+  add_foreign_key "supply_quota_rules", "users", column: "replaced_by_user_id"
   add_foreign_key "tfd_accountability", "exam_files"
   add_foreign_key "tfd_accountability", "tfd_cases"
   add_foreign_key "tfd_accountability", "users", column: "closed_by_user_id"
