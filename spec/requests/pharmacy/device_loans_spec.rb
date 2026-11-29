@@ -30,6 +30,7 @@ RSpec.describe "Farmácia — comodato de aparelhos", type: :request do
     { "id" => loan.id, "version" => loan.version, "status" => loan.status, "model" => { "id" => loan.device_model_id, "name" => loan.device_model.name,
                                                                                        "kind" => loan.device_model.kind },
       "serial_number" => loan.serial_number, "patient_id" => loan.patient_id, "health_unit" => { "id" => loan.health_unit_id, "name" => loan.health_unit.name },
+      "closed_health_unit" => loan.closed_health_unit && { "id" => loan.closed_health_unit_id, "name" => loan.closed_health_unit.name },
       "term_accepted_at" => loan.term_accepted_at.iso8601, "loaned_at" => loan.loaned_at.iso8601, "returned_at" => loan.returned_at&.iso8601,
       "replaced_by_loan_id" => loan.replaced_by_loan_id }
   end
@@ -63,7 +64,7 @@ RSpec.describe "Farmácia — comodato de aparelhos", type: :request do
       expect([ response.status, json_body["error"], json_body["path"] ]).to eq([ 422, "device_model_inactive", "device_model_id" ])
       expect(DeviceLoan.count).to eq(1)
 
-      first.update!(status: "returned", returned_at: now, version: 2)
+      first.update!(status: "returned", returned_at: now, closed_health_unit: unit, version: 2)
       lend
       expect(response).to have_http_status(:created)
     end
@@ -106,7 +107,7 @@ RSpec.describe "Farmácia — comodato de aparelhos", type: :request do
       json_post "/pharmacy/device_loans/#{loan.id}/return", location_id: farmacia.id, expected_version: 1
       expect(response).to have_http_status(:ok)
       expect(json_body).to eq(loan_json(loan))
-      expect(loan.reload).to have_attributes(status: "returned", returned_at: now, version: 2)
+      expect(loan.reload).to have_attributes(status: "returned", returned_at: now, closed_health_unit_id: unit.id, version: 2)
       expect(events("device_loan.changed").sole.payload).to eq("device_loan_id" => loan.id, "status" => "returned", "user_id" => assistant.id)
     end
 
@@ -129,7 +130,9 @@ RSpec.describe "Farmácia — comodato de aparelhos", type: :request do
       expect(json_body).to eq(loan_json(fresh))
       expect(fresh).to have_attributes(status: "active", patient_id: patient.id, health_unit_id: other_unit.id, device_model_id: replacement.id,
                                        term_accepted_at: now, loaned_at: now, version: 1)
-      expect(loan.reload).to have_attributes(status: "replaced", replaced_by_loan_id: fresh.id, returned_at: now, version: 2)
+      expect(loan.reload).to have_attributes(status: "replaced", replaced_by_loan_id: fresh.id, returned_at: now, health_unit_id: unit.id,
+                                             closed_health_unit_id: other_unit.id, version: 2)
+      expect(json_body["closed_health_unit"]).to be_nil
       expect(events("device_loan.changed").order(:occurred_at, :id).map(&:payload))
         .to match_array([ { "device_loan_id" => fresh.id, "status" => "active", "user_id" => replacer.id },
                           { "device_loan_id" => loan.id, "status" => "replaced", "user_id" => replacer.id } ])
@@ -143,7 +146,8 @@ RSpec.describe "Farmácia — comodato de aparelhos", type: :request do
       expect(response).to have_http_status(:ok)
       expect(json_body).to eq(loan_json(loan))
       expect(response.body).not_to include("2026/7781", "police_report")
-      expect(loan.reload).to have_attributes(status: "lost", police_report_number: "BO-2026/7781", returned_at: now, version: 2)
+      expect(loan.reload).to have_attributes(status: "lost", police_report_number: "BO-2026/7781", returned_at: now, closed_health_unit_id: unit.id,
+                                             version: 2)
       stored = ApplicationRecord.connection.select_value("SELECT police_report_number FROM device_loans WHERE id = #{ApplicationRecord.connection.quote(loan.id)}")
       expect(stored).not_to include("7781")
       expect(events("device_loan.changed").sole.payload).to eq("device_loan_id" => loan.id, "status" => "lost", "user_id" => pharmacist.id)
@@ -153,6 +157,45 @@ RSpec.describe "Farmácia — comodato de aparelhos", type: :request do
       get "/pharmacy/device_loans?patient_id=#{patient.id}"
       expect(json_body["items"]).to eq([ loan_json(loan) ])
       expect(response.body).not_to include("7781", "police_report")
+    end
+
+    # Q27 (docs aed8a7b): o ato pode ser em outra farmácia da cidade, desde que
+    # quem atende tenha o papel nela. A origem fica; o fim guarda a unidade do ato.
+    describe "em outro local (Q27)" do
+      let(:unit_b) { create_unit("UBS Bairro Alto") }
+      let(:farmacia_b) { unit_location!(unit_b) }
+
+      it "quem dispensa na farmácia da unidade B devolve o emprestado na A → 200; `health_unit` A, `closed_health_unit` B" do
+        clerk = pharmacy_staff!(farmacia_b, "pharmacy_assistant")
+        sign_in_as(clerk)
+        json_post "/pharmacy/device_loans/#{loan.id}/return", location_id: farmacia_b.id, expected_version: 1
+        expect(response).to have_http_status(:ok)
+        expect(json_body).to eq(loan_json(loan))
+        expect(json_body.slice("health_unit", "closed_health_unit"))
+          .to eq("health_unit" => { "id" => unit.id, "name" => unit.name }, "closed_health_unit" => { "id" => unit_b.id, "name" => unit_b.name })
+        expect(loan.reload).to have_attributes(status: "returned", health_unit_id: unit.id, closed_health_unit_id: unit_b.id)
+        get "/pharmacy/device_loans?health_unit_id=#{unit_b.id}"
+        expect(json_body["items"]).to eq([])
+      end
+
+      it "a perda registrada na farmácia da unidade B → 200; `health_unit` A, `closed_health_unit` B" do
+        sign_in_as(pharmacy_staff!(farmacia_b, "pharmacist"))
+        json_post "/pharmacy/device_loans/#{loan.id}/loss", location_id: farmacia_b.id, expected_version: 1, police_report_number: "BO-55"
+        expect(response).to have_http_status(:ok)
+        expect(json_body.slice("health_unit", "closed_health_unit"))
+          .to eq("health_unit" => { "id" => unit.id, "name" => unit.name }, "closed_health_unit" => { "id" => unit_b.id, "name" => unit_b.name })
+        expect(loan.reload).to have_attributes(status: "lost", health_unit_id: unit.id, closed_health_unit_id: unit_b.id)
+      end
+
+      it "quem dispensa na A sem papel no local do ato → 403, nada gravado" do
+        sign_in_as(pharmacist)
+        json_post "/pharmacy/device_loans/#{loan.id}/return", location_id: farmacia_b.id, expected_version: 1
+        expect([ response.status, json_body ]).to eq([ 403, { "error" => "missing_role" } ])
+        json_post "/pharmacy/device_loans/#{loan.id}/loss", location_id: farmacia_b.id, expected_version: 1, police_report_number: "BO-55"
+        expect(response).to have_http_status(:forbidden)
+        expect(loan.reload).to have_attributes(status: "active", version: 1, closed_health_unit_id: nil, returned_at: nil)
+        expect(events("device_loan.changed").count).to eq(0)
+      end
     end
 
     it "versão velha → 409; sem versão → 422; empréstimo já encerrado → 409; inexistente → 404" do
@@ -178,7 +221,7 @@ RSpec.describe "Farmácia — comodato de aparelhos", type: :request do
     it "lista por unidade pagina com `next_before`; sem o nome do paciente; filtro por situação" do
       loans = (1..3).map { |n| device_loan!(patient: patient, health_unit: unit, model: model, serial: "GV-#{n}", at: now - n.days) }
       device_loan!(patient: patient, health_unit: create_unit("UBS Longe"), model: model, serial: "GV-X")
-      loans.last.update!(status: "returned", returned_at: now, version: 2)
+      loans.last.update!(status: "returned", returned_at: now, closed_health_unit: unit, version: 2)
       sign_in_as(assistant)
       get "/pharmacy/device_loans?health_unit_id=#{unit.id}&limit=2"
       expect(response).to have_http_status(:ok)
@@ -233,7 +276,8 @@ RSpec.describe "Farmácia — comodato de aparelhos", type: :request do
     loan = device_loan!(patient: patient, health_unit: unit, model: model, serial: "GV-1001")
     bare = device_loan!(patient: patient, health_unit: unit, model: device_model!(name: "Leitor Sem Tira", kind: "cgm_reader"), serial: "LS-1",
                         at: now - 1.hour)
-    device_loan!(patient: patient, health_unit: unit, model: model, serial: "GV-OLD", at: now - 9.days).update!(status: "returned", returned_at: now, version: 2)
+    old = device_loan!(patient: patient, health_unit: unit, model: model, serial: "GV-OLD", at: now - 9.days)
+    old.update!(status: "returned", returned_at: now, closed_health_unit: unit, version: 2)
     sign_in_as(assistant)
     get "/pharmacy/supply_enrollments?patient_id=#{patient.id}"
     expect(response).to have_http_status(:ok)

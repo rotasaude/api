@@ -199,7 +199,7 @@ RSpec.describe ReencryptionJob do
   it "re-cifra o boletim do aparelho perdido sem esbarrar no trigger do comodato" do
     supplies_city!
     loan = device_loan!(patient: registry_patient!, health_unit: create_unit("UBS Comodato Re-cifra"))
-    loan.update!(status: "lost", police_report_number: "BO-2026/0042", returned_at: Time.current, version: 2)
+    loan.update!(status: "lost", police_report_number: "BO-2026/0042", returned_at: Time.current, closed_health_unit: loan.health_unit, version: 2)
     active = device_loan!(patient: registry_patient!, health_unit: loan.health_unit)
     raw = ->(id) { ApplicationRecord.connection.select_value("SELECT police_report_number FROM device_loans WHERE id = #{ApplicationRecord.connection.quote(id)}") }
     before = raw.call(loan.id)

@@ -1381,6 +1381,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900004) do
   end
 
   create_table "device_loans", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "closed_health_unit_id"
     t.datetime "created_at", null: false
     t.uuid "created_by_user_id", null: false
     t.uuid "device_model_id", null: false
@@ -1399,6 +1400,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900004) do
     t.index ["patient_id", "loaned_at"], name: "idx_device_loans_patient"
     t.index ["replaced_by_loan_id"], name: "idx_device_loans_replaced_by", unique: true, where: "(replaced_by_loan_id IS NOT NULL)"
     t.index ["serial_number"], name: "idx_device_loans_active_serial", unique: true, where: "((status)::text = 'active'::text)"
+    t.check_constraint "(status::text = 'active'::text) = (closed_health_unit_id IS NULL)", name: "ck_device_loans_closed"
     t.check_constraint "(status::text = 'active'::text) = (returned_at IS NULL)", name: "ck_device_loans_returned"
     t.check_constraint "(status::text = 'lost'::text) = (police_report_number IS NOT NULL)", name: "ck_device_loans_lost"
     t.check_constraint "(status::text = 'replaced'::text) = (replaced_by_loan_id IS NOT NULL) AND replaced_by_loan_id <> id", name: "ck_device_loans_replaced"
@@ -6234,6 +6236,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900004) do
   add_foreign_key "device_loans", "device_loans", column: "replaced_by_loan_id"
   add_foreign_key "device_loans", "device_models"
   add_foreign_key "device_loans", "health_units"
+  add_foreign_key "device_loans", "health_units", column: "closed_health_unit_id"
   add_foreign_key "device_loans", "patients"
   add_foreign_key "device_loans", "users", column: "created_by_user_id"
   add_foreign_key "disease_notification_events", "disease_notifications", column: "notification_id"

@@ -1,7 +1,8 @@
 # Troca do aparelho (módulo 27; contrato §5): um empréstimo novo, ativo, do
 # mesmo paciente, na unidade do local da troca, com o modelo, o serial e o
 # termo aceito de novo (DeviceLoans::Input); o antigo vira `replaced`, com
-# `replaced_by_loan_id` e `returned_at`. Uma transação só, com o antigo
+# `replaced_by_loan_id`, `returned_at` e a mesma unidade do local da troca
+# (`closed_health_unit_id`, Q27). Uma transação só, com o antigo
 # travado e a versão conferida (409 `device_loan_changed`). O serial de um
 # ativo, inclusive o do antigo, → 409 `serial_in_use`, e nada muda.
 module DeviceLoans
@@ -24,7 +25,7 @@ module DeviceLoans
         # apontando o novo, que já existe.
         fresh = Lend.open!(model: values[:model], serial: values[:serial], patient_id: old.patient_id, health_unit_id: location.health_unit_id,
                            by: by, now: now)
-        Finish.end!(old, status: "replaced", by: by, now: now, replaced_by_loan: fresh)
+        Finish.end!(old, status: "replaced", location: location, by: by, now: now, replaced_by_loan: fresh)
         Result.ok(loan: fresh)
       end
     rescue ActiveRecord::RecordNotUnique => e

@@ -10,7 +10,9 @@
 #     perda o gravam, e só o ativo não o tem. A perda leva o boletim de
 #     ocorrência (`police_report_number`, cifrado com a chave da cidade); a
 #     troca, o empréstimo novo (`replaced_by_loan_id`, único: um novo substitui
-#     um antigo).
+#     um antigo). O empréstimo guarda a unidade de origem (`health_unit_id`) e
+#     o fim guarda a do ato (`closed_health_unit_id`, Q27): a devolução, a
+#     troca e a perda podem ser em outra farmácia da cidade.
 # Triggers em db/city_triggers.sql: nada some; o empréstimo só sai de
 # `active`, uma vez, subindo a versão; o modelo sobe a versão em todo UPDATE.
 # A re-cifra regrava só o boletim. Irreversível.
@@ -64,6 +66,7 @@ class AddDeviceLoans < ActiveRecord::Migration[8.1]
       t.timestamptz :returned_at
       t.string :status, null: false, default: "active"
       t.references :replaced_by_loan, type: :uuid, foreign_key: { to_table: :device_loans }, index: false
+      t.references :closed_health_unit, type: :uuid, foreign_key: { to_table: :health_units }, index: false
       t.text :police_report_number
       t.integer :version, null: false, default: 1
       t.references :created_by_user, type: :uuid, null: false, foreign_key: { to_table: :users }, index: false
@@ -80,6 +83,8 @@ class AddDeviceLoans < ActiveRecord::Migration[8.1]
                          name: "ck_device_loans_replaced"
     # N11: `returned_at` é o fim do empréstimo (devolução, troca ou perda).
     add_check_constraint :device_loans, "(status::text = 'active'::text) = (returned_at IS NULL)", name: "ck_device_loans_returned"
+    # Q27: a unidade do ato que encerra o empréstimo (só no fim).
+    add_check_constraint :device_loans, "(status::text = 'active'::text) = (closed_health_unit_id IS NULL)", name: "ck_device_loans_closed"
   end
 
   def quoted(list) = list.map { |value| "'#{value}'::text" }.join(", ")
