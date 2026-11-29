@@ -96,8 +96,17 @@ module SigtapSample
     [ "0301080305", "MATRICIAMENTO DE EQUIPES DA ATENCAO BASICA", "2", "I", 0, 9999 ],
     [ "0301080313", "ACOES DE REDUCAO DE DANOS", "2", "I", 0, 9999 ],
     [ "0301080321", "ACOMPANHAMENTO DE SERVICO RESIDENCIAL TERAPEUTICO POR CENTRO DE ATENCAO PSICOSSOCIAL", "2", "I", 0, 9999 ],
-    [ "0301080399", "MATRICIAMENTO DE EQUIPES DOS PONTOS DE ATENCAO DA URGENCIA E EMERGENCIA E DOS SERVICOS HOSPITALARES DE REFERENCIA", "2", "I", 0, 9999 ]
+    [ "0301080399", "MATRICIAMENTO DE EQUIPES DOS PONTOS DE ATENCAO DA URGENCIA E EMERGENCIA E DOS SERVICOS HOSPITALARES DE REFERENCIA", "2", "I", 0, 9999 ],
+    # Módulo 27 (insumos): as quatro bolsas de estomia do ostomy_sigtap.yml (SuppliesCrew). Os NOMES e o teto
+    # (QT_MAXIMA) são FICTÍCIOS de dev: o gate da Q14 confere os valores reais da competência no go-live.
+    [ "0701050047", "BOLSA DE COLOSTOMIA/ILEOSTOMIA 2 PECAS DRENAVEL (NOME E TETO FICTICIOS DE DEV)", "2", "I", 0, 9999 ],
+    [ "0701050012", "BOLSA DE COLOSTOMIA FECHADA (NOME E TETO FICTICIOS DE DEV)", "2", "I", 0, 9999 ],
+    [ "0701050020", "BOLSA DE COLOSTOMIA/ILEOSTOMIA DRENAVEL (NOME E TETO FICTICIOS DE DEV)", "2", "I", 0, 9999 ],
+    [ "0701060026", "BOLSA DE UROSTOMIA DRENAVEL (NOME E TETO FICTICIOS DE DEV)", "2", "I", 0, 9999 ]
   ].freeze
+
+  # Módulo 27: as bolsas de estomia do recorte (BPA-I "02"; teto fictício de 30 por competência).
+  OSTOMY_CODES = %w[0701050047 0701050012 0701050020 0701060026].freeze
 
   # Módulo 31 (ADR 0049): os procedimentos do CAPS do recorte (PsychosocialCrew); a conferência com o
   # SIGTAP oficial (códigos, máximos, atributos) é gate de go-live.
@@ -106,7 +115,7 @@ module SigtapSample
 
   # QT_MAXIMA_EXECUCAO e QT_DIAS_PERMANENCIA: ausente = 9999 e 0 no arquivo (o leitor lê ambos como sem limite).
   MAX_QUANTITIES = { "0301080208" => 31, "0301080216" => 31, "0301080224" => 31, "0301080240" => 31,
-                     "0301080020" => 1, "0301080232" => 1 }.freeze
+                     "0301080020" => 1, "0301080232" => 1 }.merge(OSTOMY_CODES.to_h { |code| [ code, 30 ] }).freeze
   STAY_DAYS = { "0301080020" => 14 }.freeze
 
   # Atributos complementares (CO_DETALHE; tb_detalhe): 036 = exige número de autorização (só para o teste).
@@ -163,7 +172,7 @@ module SigtapSample
     "0301010072" => %w[01 02 07], "0209010037" => %w[02 04 06 07], "0401010074" => %w[01 02]
   }.merge(AMOUNTS.keys.to_h { |code| [ code, %w[01] ] })
    .merge(ORAL_HEALTH_CODES.to_h { |code| [ code, %w[01 02] ] })
-   .merge(PSYCHOSOCIAL_INSTRUMENTS).freeze
+   .merge(PSYCHOSOCIAL_INSTRUMENTS).merge(OSTOMY_CODES.to_h { |code| [ code, %w[02] ] }).freeze
 
   REGISTRIES = { "01" => "BPA (CONSOLIDADO)", "02" => "BPA (INDIVIDUALIZADO)", "04" => "AIH (PROC. ESPECIAL)",
                  "06" => "APAC (PROC. PRINCIPAL)", "07" => "APAC (PROC. SECUNDARIO)",
