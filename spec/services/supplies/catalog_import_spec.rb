@@ -74,6 +74,35 @@ RSpec.describe Supplies::CatalogImport, type: :model do
     expect(SupplyCatalogRelease.where(status: "importing")).to be_empty
   end
 
+  # Task 2 m1: a guarda é por classe. Uma classe que volta vazia da fonte não
+  # tira do catálogo todos os itens dela, mesmo com a outra mantendo o total
+  # acima da metade (5 de 7).
+  it "uma classe some inteira (a outra segura o total): suspicious_drop, nada muda" do
+    active = import!.payload[:release]
+    WebMock.reset!
+    stub_catmat!(supply_catmat_rows(6515), class_code: 6515, per_page: 4)
+    stub_catmat!([], class_code: 6550, per_page: 4)
+    stub_catmat_units!
+    result = described_class.call(by: "rspec", client_for: ->(code) { Medications::Catmat::Client.new(class_code: code, sleeper: ->(_) {}) })
+    expect(result.reason).to eq(:suspicious_drop)
+    expect(SupplyCatalogRelease.current).to eq(active)
+    expect(SupplyCatalogItem.where(status: "removed")).to be_empty
+  end
+
+  # Task 2 m2: supply_unit (e o dispensing_unit do lote) tem 20 caracteres; a
+  # unidade mais longa vira "unidade" com revisão, sem derrubar a carga.
+  it "unidade de fornecimento com mais de 20 caracteres: unidade com unit_review, a carga segue" do
+    stub_catmat!(supply_catmat_rows(6515), class_code: 6515, per_page: 4)
+    stub_catmat!(supply_catmat_rows(6550), class_code: 6550, per_page: 4)
+    long = supply_catmat_units.reject { |row| row["codigoPdm"] == 7002 } +
+           [ { "codigoPdm" => 7002, "siglaUnidadeFornecimento" => "PCT", "nomeUnidadeFornecimento" => "PACOTE COM CEM UNIDADES ESTEREIS",
+               "capacidadeUnidadeFornecimento" => 100, "numeroSequencialUnidadeFornecimento" => 1, "statusUnidadeFornecimentoPdm" => true } ]
+    stub_catmat_units!(long)
+    result = described_class.call(by: "rspec", client_for: ->(code) { Medications::Catmat::Client.new(class_code: code, sleeper: ->(_) {}) })
+    expect(result).to be_ok
+    expect(supply_item(450_001)).to have_attributes(supply_unit: "unidade", unit_review: true)
+  end
+
   it "fonte fora do ar: source_unavailable, release failed" do
     stub_catmat!(supply_catmat_rows(6515), class_code: 6515, pages: { 1 => { status: 503 } })
     stub_catmat!(supply_catmat_rows(6550), class_code: 6550)
