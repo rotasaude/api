@@ -75,6 +75,7 @@ else
   require Rails.root.join("lib/vector_control_crew").to_s
   require Rails.root.join("lib/zoonoses_crew").to_s
   require Rails.root.join("lib/bnafar_crew").to_s
+  require Rails.root.join("lib/supplies_crew").to_s
   require Rails.root.join("lib/regulation_rnds_crew").to_s
   require Rails.root.join("lib/record_mode_crew").to_s
   require Rails.root.join("lib/ledi_crew").to_s
@@ -162,6 +163,14 @@ else
   # medicamentos; nunca toca uma apresentação real nem um VMP já gravado.
   bnafar_platform = BnafarCrew.seed_platform!
   puts "[seeds] bnafar (OBM) . #{bnafar_platform[:presentations]} apresentações novas; VMP ligado em #{bnafar_platform[:linked]} itens"
+
+  # Insumos (módulo 27): sete materiais FICTÍCIOS com CATMAT 99xxxxx (a bolsa com o
+  # sigtap_code do SigtapMap), os quatro códigos de estomia na SIGTAP de dev (BPA-I,
+  # teto de 30; nomes e teto fictícios) e Z932/Z933 na CID-10 de dev. Depois dos
+  # terminologias clínicas e do faturamento; catálogo, SIGTAP e CID-10 reais ativos
+  # nunca são tocados.
+  supplies_platform = SuppliesCrew.seed_platform!
+  puts "[seeds] insumos (catálogo) . #{supplies_platform.inspect}"
 
   # Saúde bucal (módulo 28, ADR 0046): a SIGTAP odontológica no recorte de dev (mês e
   # anterior) e o D82 na CIAP-2 de dev. Uma release real ativa nunca é tocada.
@@ -494,6 +503,15 @@ else
         # qualquer Basic); nunca segredo de staging nem de produção.
         bnafar = BnafarCrew.seed_current_city(slug: slug)
         BnafarCrew.summary_lines(bnafar).each { |line| puts line }
+
+        # ── Insumos e programas de diabetes e estomia (módulo 27) ────────────
+        # Depois do PharmacyCrew (central, UBS e equipe), do ProfessionalCrew (a
+        # enfermeira) e do BillingCrew (o CNES da UBS). Em Curitiba: interruptores,
+        # ponto de estomia, lotes, inscrições, comodato e a planilha de importação
+        # (tmp/); as regras de cota entram nas duas cidades (modelo São Paulo em
+        # Curitiba, Campinas em Maringá). Dado fictício; só e-mail e papel na saída.
+        supplies = SuppliesCrew.seed_current_city(slug: slug, admin: muni_admin)
+        SuppliesCrew.summary_lines(supplies).each { |line| puts line }
 
         # ── Envio da regulação à RNDS (módulo 26c) ───────────────────────────
         # Depois do RegulationCrew (os pedidos da 26a) e dos CNES das unidades
