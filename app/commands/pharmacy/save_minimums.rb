@@ -1,5 +1,6 @@
 # Substitui a lista de estoque mínimo de um local (ADR 0045; contrato §3).
-# `rows`: lista de até `MAX_MINIMUM_ROWS` (500) `{ "catalog_item_id", "minimum" }`
+# `rows`: lista de até `MAX_MINIMUM_ROWS` (500) `{ "catalog_item_id" | "supply_catalog_item_id", "minimum" }`
+# (uma chave só por linha; módulo 27: material do catálogo da plataforma, ativo)
 # (mais que isso → `invalid_request` `path: "minimums"`); o item precisa estar ATIVO
 # no catálogo da plataforma e não pode se repetir; `minimum` é a quantidade como
 # no papel (String com ponto, até 2 casas; "0" vale e desliga o alerta).
@@ -38,51 +39,71 @@ module Pharmacy
       end
     end
 
-    # -> [{ item_id => BigDecimal }, problems]
+    # -> [{ [kind, item_id] => BigDecimal }, problems]; kind = :medication |
+    # :supply (a linha leva uma chave só: as duas → `invalid_request`).
     def validate(rows)
-      candidates = rows.filter_map { |row| row["catalog_item_id"] if row.is_a?(Hash) && row["catalog_item_id"].is_a?(String) }.uniq
-      active = MedicationCatalogItem.where(id: candidates, status: "active").pluck(:id).to_set
+      active = {
+        catalog_item_id: active_ids(MedicationCatalogItem, rows, "catalog_item_id"),
+        supply_catalog_item_id: active_ids(SupplyCatalogItem, rows, "supply_catalog_item_id")
+      }
       wanted = {}
       problems = []
       rows.each_with_index do |row, index|
         next problems << problem("minimums[#{index}]", :invalid_request) unless row.is_a?(Hash)
+        next problems << problem("minimums[#{index}]", :invalid_request) if row.key?("supply_catalog_item_id") && row.key?("catalog_item_id")
 
-        item_id = row["catalog_item_id"]
-        if !item_id.is_a?(String) || !active.include?(item_id)
-          problems << problem("minimums[#{index}].catalog_item_id", :invalid_item)
-        elsif wanted.key?(item_id)
-          problems << problem("minimums[#{index}].catalog_item_id", :invalid_request)
+        field = row.key?("supply_catalog_item_id") ? "supply_catalog_item_id" : "catalog_item_id"
+        item_id = row[field]
+        key = [ field == "supply_catalog_item_id" ? :supply : :medication, item_id ]
+        valid = item_id.is_a?(String) && active.fetch(field.to_sym).include?(item_id)
+        if !valid
+          problems << problem("minimums[#{index}].#{field}", :invalid_item)
+        elsif wanted.key?(key)
+          problems << problem("minimums[#{index}].#{field}", :invalid_request)
         end
         minimum = Quantity.parse(row["minimum"], allow_zero: true)
         problems << problem("minimums[#{index}].minimum", :invalid_quantity) if minimum.nil?
-        wanted[item_id] = minimum if item_id.is_a?(String) && active.include?(item_id) && minimum && !wanted.key?(item_id)
+        wanted[key] = minimum if valid && minimum && !wanted.key?(key)
       end
       [ wanted, problems ]
     end
 
-    # Grava a lista pedida e leva a 0 o que sobrou. -> true quando a lista
-    # efetiva (os maiores que zero) mudou.
+    def active_ids(model, rows, field)
+      candidates = rows.filter_map { |row| row[field] if row.is_a?(Hash) && row[field].is_a?(String) }.uniq
+      model.where(id: candidates, status: "active").pluck(:id).to_set
+    end
+
+    # Grava a lista pedida e leva a 0 o que sobrou (as duas chaves). -> true
+    # quando a lista efetiva (os maiores que zero) mudou.
     def replace(location, wanted, by)
-      current = StockMinimum.where(stock_location_id: location.id).pluck(:catalog_item_id, :minimum).to_h
-      before = current.select { |_id, value| value.positive? }
-      after = wanted.select { |_id, value| value.positive? }
+      current = StockMinimum.where(stock_location_id: location.id).where("catalog_item_id IS NOT NULL OR supply_catalog_item_id IS NOT NULL")
+                            .pluck(:catalog_item_id, :supply_catalog_item_id, :minimum)
+                            .to_h { |medication, supply, value| [ supply ? [ :supply, supply ] : [ :medication, medication ], value ] }
+      before = current.select { |_key, value| value.positive? }
+      after = wanted.select { |_key, value| value.positive? }
       return false if before == after
 
       now = Time.current
-      rows = wanted.filter_map do |item_id, minimum|
-        next if current[item_id] == minimum || (current[item_id].nil? && minimum.zero?)
+      changed = wanted.filter_map do |key, minimum|
+        next if current[key] == minimum || (current[key].nil? && minimum.zero?)
 
-        { stock_location_id: location.id, catalog_item_id: item_id, minimum: minimum, updated_by_user_id: by.id }
+        [ key, minimum ]
       end
-      StockMinimum.upsert_all(rows, unique_by: :idx_stock_minimums_item) if rows.any?
-      dropped = before.keys - wanted.keys
-      StockMinimum.where(stock_location_id: location.id, catalog_item_id: dropped)
-                  .update_all(minimum: 0, updated_by_user_id: by.id, updated_at: now) if dropped.any?
+      changed.group_by { |(kind, _id), _minimum| kind }.each do |kind, pairs|
+        column = kind == :supply ? :supply_catalog_item_id : :catalog_item_id
+        rows = pairs.map { |(_kind, id), minimum| { stock_location_id: location.id, column => id, minimum: minimum, updated_by_user_id: by.id } }
+        StockMinimum.upsert_all(rows, unique_by: kind == :supply ? :idx_stock_minimums_supply : :idx_stock_minimums_item)
+      end
+      (before.keys - wanted.keys).group_by(&:first).each do |kind, keys|
+        column = kind == :supply ? :supply_catalog_item_id : :catalog_item_id
+        StockMinimum.where(stock_location_id: location.id, column => keys.map(&:last))
+                    .update_all(minimum: 0, updated_by_user_id: by.id, updated_at: now)
+      end
       true
     end
 
     def problem(path, error) = { path: path, error: error.to_s }
 
-    private_class_method :validate, :replace, :problem
+    private_class_method :validate, :active_ids, :replace, :problem
   end
 end
