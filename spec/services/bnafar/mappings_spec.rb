@@ -123,6 +123,15 @@ RSpec.describe "Mapeamentos do BNAFAR", type: :model do
       expect(Bnafar::Units.to_bnafar(drug, BigDecimal("12.50"))).to be_nil
     end
 
+    # Módulo 27 insumos (Task 6): o material vai na unidade de fornecimento do
+    # CATMAT, sem fração.
+    it "fator do insumo 1; 12.00 -> 12 e 12.50 -> nil" do
+      supply = lot.new("supply", nil)
+      expect(Bnafar::Units.factor(supply)).to eq(1)
+      expect(Bnafar::Units.to_bnafar(supply, BigDecimal("12.00"))).to eq(12)
+      expect(Bnafar::Units.to_bnafar(supply, BigDecimal("12.50"))).to be_nil
+    end
+
     it "vetorial 500.00 -> 500" do
       expect(Bnafar::Units.to_bnafar(lot.new("vector_control", nil), BigDecimal("500.00"))).to eq(500)
     end

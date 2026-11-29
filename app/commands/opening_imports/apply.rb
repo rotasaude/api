@@ -21,7 +21,10 @@
 #
 # `usable_domains` (lido FORA da transação pelo chamador): o local cujo
 # domínio ficou inutilizável depois da conferência tem as linhas marcadas
-# `domain_disabled` e não recebe estoque.
+# `domain_disabled` e não recebe estoque. `supplies` (o `pharmacy_supplies`
+# utilizável, módulo 27, também lido fora): desligado depois da conferência,
+# as linhas de insumo viram `domain_disabled` e o resto do local segue; ligado,
+# vai ao RecordEntry como `supplies:`.
 #
 # No fim: `applied`, `file_data` NULL, `applied_at` = a primeira entrada da
 # importação (ou o `now`, sem entrada): na aplicação retomada depois de uma
@@ -40,7 +43,7 @@ module OpeningImports
     module_function
 
     # -> Result.ok(import:) | fail(:expected_version_required | :opening_import_changed)
-    def call(import:, expected_version:, by:, usable_domains:, now: Time.current)
+    def call(import:, expected_version:, by:, usable_domains:, supplies: false, now: Time.current)
       return Changes.version_required unless expected_version.is_a?(Integer)
 
       current = OpeningImport.select(:id, :status, :version).find(import.id)
@@ -49,7 +52,7 @@ module OpeningImports
       catalog = catalog_for(current)
       location_ids = pending(current).distinct.order(:stock_location_id).pluck(:stock_location_id)
       usable = usable_domains.to_set
-      location_ids.each { |location_id| apply_location(current, expected_version, location_id, by, catalog, now, usable) }
+      location_ids.each { |location_id| apply_location(current, expected_version, location_id, by, catalog, now, usable, supplies) }
       finish(current, expected_version, by, now)
     rescue Changed
       Changes.changed
@@ -57,13 +60,16 @@ module OpeningImports
 
     def pending(import) = OpeningImportRow.where(opening_import_id: import.id, status: "valid", stock_entry_id: nil)
 
-    # Itens do catálogo da plataforma, lidos FORA das transações da cidade.
+    # Itens dos catálogos da plataforma (medicamento e material), lidos FORA
+    # das transações da cidade.
     def catalog_for(import)
       ids = pending(import).where.not(catalog_item_id: nil).distinct.pluck(:catalog_item_id)
-      ids.empty? ? {} : MedicationCatalogItem.where(id: ids).index_by(&:id)
+      supply_ids = pending(import).where.not(supply_catalog_item_id: nil).distinct.pluck(:supply_catalog_item_id)
+      catalog = ids.empty? ? {} : MedicationCatalogItem.where(id: ids).index_by(&:id)
+      supply_ids.empty? ? catalog : catalog.merge(SupplyCatalogItem.where(id: supply_ids).index_by(&:id))
     end
 
-    def apply_location(import, version, location_id, by, catalog, now, usable)
+    def apply_location(import, version, location_id, by, catalog, now, usable, supplies)
       OpeningImport.transaction do
         lock!(import, version, slim: true)
         location = StockLocation.find(location_id)
@@ -73,7 +79,13 @@ module OpeningImports
           next OpeningImportRow.where(id: rows.map(&:id)).update_all(status: "error", error_codes: [ "domain_disabled" ]) # rubocop:disable Rails/SkipsModelValidations
         end
 
-        chunks(rows).each { |chunk| record(location, chunk, by, catalog, now) }
+        # O `pharmacy_supplies` desligado depois da conferência: o insumo não entra (o resto do local segue).
+        unless supplies
+          off, rows = rows.partition { |row| row.item_kind == Validator::SUPPLY_KIND }
+          OpeningImportRow.where(id: off.map(&:id)).update_all(status: "error", error_codes: [ "domain_disabled" ]) # rubocop:disable Rails/SkipsModelValidations
+        end
+
+        chunks(rows).each { |chunk| record(location, chunk, by, catalog, now, supplies) }
       end
     end
 
@@ -88,8 +100,10 @@ module OpeningImports
 
     # Grupos por item, inteiros, empacotados em ordem até o teto da entrada.
     def chunks(rows)
-      groups = rows.group_by { |row| [ row.item_kind, row.catalog_item_id || row.immunobiological_code || row.vector_product_id ] }
-                   .sort_by { |key, _group| key.map(&:to_s) }.map(&:last)
+      groups = rows.group_by do |row|
+        [ row.item_kind, row.catalog_item_id || row.immunobiological_code || row.vector_product_id || row.supply_catalog_item_id ]
+      end
+      groups = groups.sort_by { |key, _group| key.map(&:to_s) }.map(&:last)
       groups.each_with_object([ [] ]) do |group, packed|
         packed << [] if packed.last.size + group.size > Pharmacy::Catalog::MAX_ENTRY_ITEMS
         packed.last.concat(group)
@@ -97,10 +111,10 @@ module OpeningImports
     end
 
     # Uma entrada; a recusa marca as linhas e a entrada vai de novo sem elas.
-    def record(location, chunk, by, catalog, now)
+    def record(location, chunk, by, catalog, now, supplies)
       until chunk.empty?
         result = Pharmacy::RecordEntry.call(location: location, kind: "opening", document: nil, items: chunk.map { |row| Validator.entry_item(row) },
-                                            by: by, catalog: catalog, now: now, bnafar_required: false)
+                                            by: by, catalog: catalog, now: now, bnafar_required: false, supplies: supplies)
         if result.ok?
           OpeningImportRow.where(id: chunk.map(&:id)).update_all(stock_entry_id: result.payload.fetch(:entry).id) # rubocop:disable Rails/SkipsModelValidations
           return

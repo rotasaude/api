@@ -15,6 +15,15 @@
 #   - item pelo `codigo_produto`: CATMAT ativo no catálogo (medicamento),
 #     código do YAML (vacina) ou `code` do produto ativo (vetorial); senão
 #     `product_unknown`;
+#   - insumo (módulo 27, Task 6, D15): `tipo_produto` `insumo` com o CATMAT de
+#     um material ATIVO do catálogo da plataforma (SupplyCatalogItem); o
+#     domínio é o MEDICATION (os locais da farmácia, o envio pelo
+#     `bnafar_medications`) e a linha resolve `supply_catalog_item_id` com
+#     `item_kind` `supply`. O CATMAT de medicamento como `insumo` (ou o de
+#     material como `medicamento`) é `product_unknown`. Com o
+#     `pharmacy_supplies` desligado (`supplies:`, lido pelo chamador FORA da
+#     transação) a linha é `domain_disabled`. Sem VMP: o AMPP nunca é exigido
+#     e o AMPP preenchido é `ampp_unknown` (LotFields com `supply:`);
 #   - `quantidade` inteira, na unidade BNAFAR (frasco na vacina): a quantidade
 #     do estoque é `Bnafar::Units.from_bnafar` (doses na vacina, R7);
 #   - campos do lote pelo `Bnafar::LotFields.parse` (a mesma regra da
@@ -43,7 +52,10 @@ module OpeningImports
                expired_lot invalid_quantity invalid_price invalid_cnpj invalid_anvisa program_unknown ampp_unknown ampp_not_in_vmp anvisa_mismatch
                manufacturer_not_in_catalog lot_mismatch duplicate_line opening_exists too_many_lots ampp_missing].freeze
     PRODUCT_TYPES = { "medicamento" => Stock::Domain::MEDICATION, "vacina" => Stock::Domain::IMMUNOBIOLOGICAL,
-                      "vetorial" => Stock::Domain::VECTOR_CONTROL }.freeze
+                      "vetorial" => Stock::Domain::VECTOR_CONTROL, "insumo" => Stock::Domain::MEDICATION }.freeze
+    # O `tipo_produto` do material e o `item_kind` da linha resolvida (módulo 27).
+    SUPPLY_TYPE = "insumo".freeze
+    SUPPLY_KIND = "supply".freeze
     ISO_DATE = /\A\d{4}-\d{2}-\d{2}\z/
     INTEGER = /\A\d{1,9}\z/
     # Vírgula decimal (até 2 casas), ponto de milhar opcional: 1.234,56 | 1234,5 | 7.
@@ -54,14 +66,15 @@ module OpeningImports
                     "health_program" => "program_unknown", "ampp_code" => "ampp_unknown" }.freeze
 
     RowResult = Data.define(:line, :fields, :status, :error_codes, :stock_location_id, :item_kind, :catalog_item_id, :immunobiological_code,
-                            :vector_product_id, :manufacturer_key, :quantity, :value_cents, :send_fields_missing)
+                            :vector_product_id, :supply_catalog_item_id, :manufacturer_key, :quantity, :value_cents, :send_fields_missing)
 
     module_function
 
-    # -> [ RowResult ] na ordem das linhas
-    def call(rows:, today:, usable_domains:, required_domains:)
+    # -> [ RowResult ] na ordem das linhas. `supplies`: o `pharmacy_supplies`
+    # utilizável (Supplies::Gate.usable?), lido FORA da transação da cidade.
+    def call(rows:, today:, usable_domains:, required_domains:, supplies: false)
       facts = Facts.new(rows)
-      drafts = rows.map { |row| draft(row, today, facts, usable_domains.to_set, required_domains.to_set) }
+      drafts = rows.map { |row| draft(row, today, facts, usable_domains.to_set, required_domains.to_set, supplies) }
       flag_duplicates(drafts)
       flag_lot_conflicts(drafts, facts)
       flag_openings(drafts, facts)
@@ -96,6 +109,8 @@ module OpeningImports
                     "package" => { "units_per_package" => product.doses_per_vial, "packages" => Integer(row.quantidade, 10) })
       when Stock::Domain::VECTOR_CONTROL
         item.merge!("vector_product_id" => row.vector_product_id, "quantity" => Integer(row.quantidade, 10).to_s)
+      when SUPPLY_KIND
+        item.merge!("supply_catalog_item_id" => row.supply_catalog_item_id, "quantity" => Integer(row.quantidade, 10).to_s)
       else
         item.merge!("catalog_item_id" => row.catalog_item_id, "quantity" => Integer(row.quantidade, 10).to_s)
       end
@@ -108,9 +123,10 @@ module OpeningImports
 
       def initialize(rows)
         @locations_by_cnes = StockLocation.active_locations.includes(:health_unit).to_a.group_by(&:bnafar_cnes).except(nil)
-        codes = rows.filter_map { |row| row[:codigo_produto] if PRODUCT_TYPES[row[:tipo_produto].to_s.downcase] == Stock::Domain::MEDICATION }
-        catmats = codes.select { |code| code.match?(INTEGER) }.map(&:to_i).uniq
+        catmats = catmats_of(rows, "medicamento")
         @catalog = catmats.empty? ? {} : MedicationCatalogItem.where(catmat_code: catmats, status: "active").index_by(&:catmat_code)
+        supply_catmats = catmats_of(rows, SUPPLY_TYPE)
+        @supplies = supply_catmats.empty? ? {} : SupplyCatalogItem.where(catmat_code: supply_catmats, status: "active").index_by(&:catmat_code)
         vector_codes = rows.filter_map { |row| row[:codigo_produto]&.downcase if row[:tipo_produto].to_s.downcase == "vetorial" }.uniq
         @vector = vector_codes.empty? ? {} : VectorProduct.where(active: true).where("lower(code) IN (?)", vector_codes).index_by { |p| p.code.downcase }
       end
@@ -124,6 +140,7 @@ module OpeningImports
       end
 
       def medication(code) = code.to_s.match?(INTEGER) ? @catalog[code.to_i] : nil
+      def supply(code) = code.to_s.match?(INTEGER) ? @supplies[code.to_i] : nil
 
       # Lotes já gravados para as chaves [chave de item, número] -> { chave => StockLot }.
       def stored_lots(keys)
@@ -135,7 +152,9 @@ module OpeningImports
         found += StockLot.where(catalog_item_id: by_kind[Stock::Domain::MEDICATION], lot_number: numbers).to_a if by_kind[Stock::Domain::MEDICATION]
         found += StockLot.where(immunobiological_code: by_kind[Stock::Domain::IMMUNOBIOLOGICAL], lot_number: numbers).to_a if by_kind[Stock::Domain::IMMUNOBIOLOGICAL]
         found += StockLot.where(vector_product_id: by_kind[Stock::Domain::VECTOR_CONTROL], lot_number: numbers).to_a if by_kind[Stock::Domain::VECTOR_CONTROL]
-        found.index_by { |lot| [ item_key(lot.catalog_item_id, lot.immunobiological_code, lot.vector_product_id), lot.lot_number ] }.slice(*keys)
+        found += StockLot.where(supply_catalog_item_id: by_kind[SUPPLY_KIND], lot_number: numbers).to_a if by_kind[SUPPLY_KIND]
+        found.index_by { |lot| [ item_key(lot.catalog_item_id, lot.immunobiological_code, lot.vector_product_id, lot.supply_catalog_item_id), lot.lot_number ] }
+             .slice(*keys)
       end
       def vector(code) = code && @vector[code.downcase]
 
@@ -143,51 +162,68 @@ module OpeningImports
       def opened(location_ids)
         return Set.new if location_ids.empty?
 
-        StockOpening.active.where(stock_location_id: location_ids).pluck(:stock_location_id, :catalog_item_id, :immunobiological_code, :vector_product_id)
-                    .to_set { |location_id, item_id, code, vector_id| [ location_id, item_key(item_id, code, vector_id) ] }
+        StockOpening.active.where(stock_location_id: location_ids)
+                    .pluck(:stock_location_id, :catalog_item_id, :immunobiological_code, :vector_product_id, :supply_catalog_item_id)
+                    .to_set { |location_id, item_id, code, vector_id, supply_id| [ location_id, item_key(item_id, code, vector_id, supply_id) ] }
       end
 
-      def self.item_key(item_id, code, vector_id)
+      def self.item_key(item_id, code, vector_id, supply_id = nil)
         return "#{Stock::Domain::IMMUNOBIOLOGICAL}:#{code}" if code
         return "#{Stock::Domain::VECTOR_CONTROL}:#{vector_id}" if vector_id
+        return "#{SUPPLY_KIND}:#{supply_id}" if supply_id
 
         "#{Stock::Domain::MEDICATION}:#{item_id}"
       end
 
       def item_key(...) = self.class.item_key(...)
+
+      private
+
+      # CATMATs (inteiros) das linhas do `tipo_produto` dado.
+      def catmats_of(rows, type)
+        rows.filter_map { |row| row[:codigo_produto] if row[:tipo_produto].to_s.downcase == type }
+            .select { |code| code.match?(INTEGER) }.map(&:to_i).uniq
+      end
     end
 
     # ---- por linha -----------------------------------------------------------
 
-    def draft(row, today, facts, usable, required)
+    def draft(row, today, facts, usable, required, supplies)
       codes = []
-      domain = PRODUCT_TYPES[row[:tipo_produto].to_s.downcase]
+      type = row[:tipo_produto].to_s.downcase
+      domain = PRODUCT_TYPES[type]
+      supply = type == SUPPLY_TYPE
       location, missing = row[:cnes].to_s.match?(::Bnafar::Catalog::CNES) ? facts.location(row[:cnes], domain) : [ nil, :unknown ]
       codes << "cnes_unknown" if missing == :unknown
       codes << "invalid_product_type" unless domain
       location = nil unless domain
-      resolved = domain ? resolve_item(row, domain, facts) : {}
+      resolved = domain ? resolve_item(row, domain, facts, supply) : {}
       codes << "product_unknown" if domain && resolved.empty?
       codes << "item_not_allowed_here" if domain && missing == :other_domain
-      codes << "domain_disabled" if location && !usable.include?(domain)
+      codes << "domain_disabled" if location && (!usable.include?(domain) || (supply && !supplies))
 
       codes << "invalid_lot_number" unless row[:lote].is_a?(String) && row[:lote].match?(Pharmacy::Catalog::LOT_NUMBER)
       codes.concat(date_codes(row[:validade], today))
       quantity = quantity_of(row[:quantidade], domain, resolved[:product])
       codes << "invalid_quantity" unless quantity
 
-      fields, field_codes = lot_fields(row, domain, resolved, required.include?(domain))
+      fields, field_codes = lot_fields(row, domain, resolved, required.include?(domain), supply)
       codes.concat(field_codes)
       manufacturer = manufacturer_of(row, resolved[:product]) if domain == Stock::Domain::IMMUNOBIOLOGICAL
       codes << "manufacturer_not_in_catalog" if resolved[:product] && manufacturer.nil?
 
-      { row: row, codes: codes, stock_domain: domain, location: location, resolved: resolved, manufacturer: manufacturer, quantity: quantity,
-        fields: fields, required: required.include?(domain) }
+      { row: row, codes: codes, stock_domain: domain, supply: supply, location: location, resolved: resolved, manufacturer: manufacturer,
+        quantity: quantity, fields: fields, required: required.include?(domain) }
     end
 
-    # -> { catalog_item: } | { product: } | { vector_product: } | {}
-    def resolve_item(row, domain, facts)
+    # -> { catalog_item: } | { supply_item: } | { product: } | { vector_product: } | {}
+    def resolve_item(row, domain, facts, supply)
       code = row[:codigo_produto]
+      if supply
+        found = facts.supply(code)
+        return found ? { supply_item: found } : {}
+      end
+
       case domain
       when Stock::Domain::IMMUNOBIOLOGICAL
         product = code && Vaccination::Immunobiologicals.find(code)
@@ -231,7 +267,7 @@ module OpeningImports
     end
 
     # -> [ { coluna => valor }, [ código ] ]
-    def lot_fields(row, domain, resolved, required)
+    def lot_fields(row, domain, resolved, required, supply)
       codes = []
       raw = bnafar_raw(row, domain)
       if row[:valor_unitario] && price_cents(row[:valor_unitario]).nil?
@@ -240,7 +276,7 @@ module OpeningImports
       end
       vmp = resolved[:product]&.obm_vmp || resolved[:catalog_item]&.vmp_code
       fields, problems = ::Bnafar::LotFields.parse(raw, prefix: "", stock_domain: domain || Stock::Domain::MEDICATION, required: required,
-                                                        vmp_code: vmp)
+                                                        vmp_code: vmp, supply: supply)
       # Q38: o CNPJ vazio passa mesmo com o envio ligado (o lote nasce sem
       # fabricante, `lot_incomplete`; o internacional entra pelo complemento).
       problems = problems.reject { |found| found[:path] == "manufacturer_cnpj" && found[:error] == "required" }
@@ -266,7 +302,7 @@ module OpeningImports
 
     def item_key_of(draft)
       resolved = draft[:resolved]
-      Facts.item_key(resolved[:catalog_item]&.id, resolved[:product]&.code, resolved[:vector_product]&.id)
+      Facts.item_key(resolved[:catalog_item]&.id, resolved[:product]&.code, resolved[:vector_product]&.id, resolved[:supply_item]&.id)
     end
 
     def keyed(drafts) = drafts.select { |draft| draft[:location] && draft[:resolved].any? }
@@ -343,12 +379,15 @@ module OpeningImports
       price = draft[:fields][:unit_price_cents]
       count = row[:quantidade].to_i if draft[:quantity]
       RowResult.new(line: row[:line], fields: row.slice(*Reader::COLUMNS), status: codes.empty? ? "valid" : "error", error_codes: codes,
-                    stock_location_id: draft[:location]&.id, item_kind: (draft[:stock_domain] if resolved.any?),
+                    stock_location_id: draft[:location]&.id, item_kind: (item_kind_of(draft) if resolved.any?),
                     catalog_item_id: resolved[:catalog_item]&.id, immunobiological_code: resolved[:product]&.code,
-                    vector_product_id: resolved[:vector_product]&.id, manufacturer_key: draft[:manufacturer]&.key,
+                    vector_product_id: resolved[:vector_product]&.id, supply_catalog_item_id: resolved[:supply_item]&.id,
+                    manufacturer_key: draft[:manufacturer]&.key,
                     quantity: draft[:quantity], value_cents: (price && count ? price * count : nil),
                     send_fields_missing: codes.empty? && send_fields_missing?(draft))
     end
+
+    def item_kind_of(draft) = draft[:supply] ? SUPPLY_KIND : draft[:stock_domain]
 
     # A linha não traz algum campo do envio (o lote vai aparecer como `lot_incomplete`, Q22).
     def send_fields_missing?(draft)
@@ -362,6 +401,7 @@ module OpeningImports
     end
 
     private_class_method :draft, :resolve_item, :date_codes, :quantity_of, :lot_fields, :bnafar_raw, :manufacturer_of, :item_key_of, :keyed,
-                         :flag_duplicates, :flag_lot_conflicts, :lot_signature, :diverges?, :parse_date, :flag_openings, :flag_too_many_lots, :finish, :send_fields_missing?
+                         :flag_duplicates, :flag_lot_conflicts, :lot_signature, :diverges?, :parse_date, :flag_openings, :flag_too_many_lots, :finish,
+                         :item_kind_of, :send_fields_missing?
   end
 end

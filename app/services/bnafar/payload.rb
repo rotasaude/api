@@ -4,9 +4,11 @@
 # dado de pessoa.
 #
 # Item: todas as chaves sempre presentes (achado 12 da pesquisa):
-#   - `numero`: CATMAT no medicamento e no vetorial; "" na vacina;
-#   - `terminologia`: OBM no medicamento e na vacina; CATMAT no vetorial;
-#   - `codigoAmpp` do lote (ou null); `codigoVmp` do catálogo ou do YAML;
+#   - `numero`: CATMAT no medicamento, no insumo e no vetorial; "" na vacina;
+#   - `terminologia`: OBM no medicamento e na vacina; CATMAT no insumo
+#     (módulo 27, Task 6) e no vetorial;
+#   - `codigoAmpp` do lote (ou null; o insumo nunca tem); `codigoVmp` do
+#     catálogo ou do YAML (null no insumo e no vetorial);
 #   - `cnpjFabricante`: o do lote; na vacina o do fabricante no YAML pela
 #     `manufacturer_key` (Q21); null no internacional, que vai pelo nome em
 #     `nomeFabricanteInternacional` (Q15);
@@ -44,10 +46,10 @@ module Bnafar
 
     def item(lot, quantity:, origin:, items:)
       vaccine = lot.immunobiological?
-      vector = lot.vector_control?
+      catmat = lot.vector_control? || lot.supply?
       { "codigoOrigem" => origin,
         "numero" => vaccine ? "" : items.catmat(lot).to_s,
-        "terminologia" => vector ? "CATMAT" : "OBM",
+        "terminologia" => catmat ? "CATMAT" : "OBM",
         "codigoAmpp" => lot.ampp_code,
         "codigoVmp" => items.vmp(lot),
         "registroAnvisa" => lot.anvisa_registration,

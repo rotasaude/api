@@ -89,6 +89,35 @@ RSpec.describe Bnafar::Payload, type: :model do
       .to eq("numero" => "", "terminologia" => "OBM", "codigoVmp" => "@brasil7000", "cnpjFabricante" => bnafar_cnpj, "quantidade" => 3)
   end
 
+  # Módulo 27 insumos (Task 6): o material vai pelo `bnafar_medications`
+  # (domínio MEDICATION), identificado pelo CATMAT, sem VMP e sem AMPP.
+  describe "insumo" do
+    let(:lancet) { supply_item!(group: "lancet", catmat_code: 470_123) }
+
+    def supply_lot_complete!(quantity: "40") = bnafar_complete!(supply_lot!(central, item: lancet, quantity: quantity))
+
+    it "lote de lanceta → numero CATMAT, terminologia: CATMAT, codigoVmp e codigoAmpp null" do
+      lot = supply_lot_complete!
+      item = position(rows)["itens"].sole
+
+      expect(item.keys).to eq(item_keys)
+      expect(item).to include("codigoOrigem" => lot.id, "numero" => "470123", "terminologia" => "CATMAT", "codigoVmp" => nil,
+                              "codigoAmpp" => nil, "quantidade" => 40, "lote" => lot.lot_number, "cnpjFabricante" => bnafar_cnpj,
+                              "valorUnitario" => 19.9, "siglaProgramaSaude" => "AFB")
+    end
+
+    it "saída de lanceta → o mesmo item CATMAT" do
+      lot = supply_lot_complete!
+      created = (Time.zone.today - 1).in_time_zone.change(hour: 10)
+      travel_to(created) { bnafar_loss!(central, lot, 3, at: created) }
+      row = Bnafar::Exits.call(day: created.to_date, domains: [ med ], from: created.beginning_of_day, to: created.end_of_day)[:exits].sole
+
+      item = described_class.exit(row, origin_code: "8f9b6a7e-1111-4222-8333-944455556666")["itens"].sole
+      expect(item.slice("numero", "terminologia", "codigoVmp", "codigoAmpp", "quantidade"))
+        .to eq("numero" => "470123", "terminologia" => "CATMAT", "codigoVmp" => nil, "codigoAmpp" => nil, "quantidade" => 3)
+    end
+  end
+
   it "posição com dois lotes do item → um item por lote, codigoOrigem = id do lote" do
     first = med_lot!
     second = bnafar_complete!(stocked_lot!(central, item: losartana, quantity: "4"), ampp_code: "@brasil20038375080")
