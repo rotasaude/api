@@ -26,6 +26,9 @@ module Consultations
       # Módulo 28 (contrato §2, §16 O25, O26): <dental_fields> + suggest_completed;
       # o care_type do topo espelha o dental.care_type (a mesma coluna).
       json[:dental] = DentalCare::Json.consultation(c) if c.dental?
+      # Módulo 27 (Q15): o bloco `supply_programs` do rascunho no topo, cada
+      # linha com a cota calculada; finalizada (draft_items zerado), não vem.
+      json[:supply_programs] = c.draft_items["supply_programs"] if c.draft? && c.draft_items.key?("supply_programs")
       json
     end
 

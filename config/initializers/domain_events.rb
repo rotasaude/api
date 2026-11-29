@@ -407,6 +407,12 @@ Rails.application.config.to_prepare do
   # por registro corrigido; só ids (bnafar_record_id, replaces_record_id,
   # user_id), sem consumidor.
   DomainEvents.bind "bnafar_record.corrected", to: []
+  # Módulo 27 insumos (contrato §9; Task 9): inscrição aberta, renovada e
+  # encerrada na finalização da consulta (SupplyPrograms::Materialize); só ids
+  # (supply_enrollment_id, consultation_id, user_id), sem consumidor.
+  DomainEvents.bind "supply_enrollment.opened", to: []
+  DomainEvents.bind "supply_enrollment.renewed", to: []
+  DomainEvents.bind "supply_enrollment.closed", to: []
   # Receita externa digitada na farmácia; só trilha, só ids
   # (external_prescription_id, user_id) — nunca prescritor, número da
   # notificação, item nem paciente —, sem consumidor.
