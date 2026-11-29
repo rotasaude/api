@@ -1,7 +1,8 @@
 # Regra de cota de um programa de insumos (módulo 27; contrato §4; D8): só
 # acréscimo. A troca do conjunto marca `replaced_at` (e quem trocou) nas
 # antigas, uma vez, e grava as novas na versão seguinte; a versão do conjunto
-# é o MAX(version) das ativas do programa. `fixed` dá `quantity` por período;
+# fica à parte, em supply_quota_rule_sets.version (Q21), e cada regra guarda a
+# versão em que entrou. `fixed` dá `quantity` por período;
 # `per_prescription` dá `perfil[factor_field] × period_days`, limitado pelo
 # `cap`. Nunca some (trigger).
 class SupplyQuotaRule < ApplicationRecord
