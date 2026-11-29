@@ -25,7 +25,7 @@ class SupplyEnrollment < ApplicationRecord
 
   def active? = status == "active"
 
-  def inspect = "#<SupplyEnrollment id=#{id} program=#{program} status=#{status}>"
+  def inspect = "#<SupplyEnrollment id=#{id}>"
   def to_s = inspect
   def pretty_print(pp) = pp.text(inspect)
   def as_json(*) = { "id" => id }
