@@ -196,10 +196,11 @@ RSpec.describe "Sigilo dos insumos", type: :request do
     pair = verified_citizen!(72)
     header = SupplyEnrollmentImports::Reader::HEADER.join(";")
     csv = [ header,
-            [ "estomia", patient.cpf, patient.cns, SuppliesSecrecy::CID10, "", "", "", SuppliesSecrecy::STOMA, (Time.zone.today >> 3).iso8601, "2384299" ].join(";"),
-            [ "estomia", pair.cpf, "", SuppliesSecrecy::CID10, "", "", "", SuppliesSecrecy::STOMA, (Time.zone.today >> 3).iso8601, "2384299" ].join(";") ]
+            [ "estomia", patient.cpf, patient.cns, SuppliesSecrecy::CID10, "", "", "", "ileostomia", (Time.zone.today >> 3).iso8601, "2384299" ].join(";"),
+            [ "estomia", pair.cpf, "", SuppliesSecrecy::CID10, "", "", "", "ileostomia", (Time.zone.today >> 3).iso8601, "2384299" ].join(";") ]
           .join("\r\n") + "\r\n"
-    identifiers = [ patient.cpf, patient.cns, pair.cpf ]
+    # Q29: o valor da planilha (em português) e o enum gravado (SuppliesSecrecy::STOMA) também.
+    identifiers = [ patient.cpf, patient.cns, pair.cpf, "ileostomia" ]
     stepped_up!(pharmacy_admin!)
 
     log = capture_log do

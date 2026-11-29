@@ -5807,7 +5807,9 @@ $do$;
 
 -- Módulo 27 — importação dos pacientes (plano, Task 16; contrato §3; D14,
 -- Q12): a importação dos pacientes atuais dos programas e as linhas
--- conferidas nunca somem (DELETE e TRUNCATE recusados).
+-- conferidas nunca somem (TRUNCATE sempre recusado; DELETE recusado, salvo o
+-- das linhas da importação descartada sem linha aplicada: a retenção de 7
+-- dias, Q30, SupplyEnrollmentImports::ExpireJob).
 --   - supply_enrollment_imports: nasce `uploaded` na versão 1; anda uploaded
 --     → validated → applied | discarded (só para a frente, sem desfazer), cada
 --     passo com version + 1 e só as colunas do passo (as contagens e o
@@ -5866,7 +5868,14 @@ DECLARE
   moving text[] := ARRAY['status', 'error_codes', 'supply_enrollment_id'];
 BEGIN
   IF TG_OP = 'DELETE' THEN
-    RAISE EXCEPTION 'supply_enrollment_import_rows: DELETE refused';
+    -- Q30: só as linhas da importação descartada, e sem nenhuma aplicada.
+    IF EXISTS (SELECT 1 FROM supply_enrollment_imports i
+                WHERE i.id = OLD.supply_enrollment_import_id AND i.status = 'discarded')
+       AND NOT EXISTS (SELECT 1 FROM supply_enrollment_import_rows r
+                        WHERE r.supply_enrollment_import_id = OLD.supply_enrollment_import_id AND r.status = 'applied') THEN
+      RETURN OLD;
+    END IF;
+    RAISE EXCEPTION 'supply_enrollment_import_rows: DELETE refused (only rows of a discarded import without applied rows)';
   END IF;
   IF (to_jsonb(NEW) - moving) IS DISTINCT FROM (to_jsonb(OLD) - moving) THEN
     RAISE EXCEPTION 'supply_enrollment_import_rows: only status, error_codes and supply_enrollment_id change';

@@ -77,6 +77,27 @@ RSpec.describe "Esquema da importação dos pacientes dos programas (módulo 27)
       refused(/supply_enrollment_import_rows: DELETE/) { other.delete }
     end
 
+    # Q30: a retenção de 7 dias apaga as linhas da importação descartada.
+    it "DELETE das linhas só na importação descartada sem linha aplicada; TRUNCATE sempre recusado" do
+      kept = validated!
+      refused(/supply_enrollment_import_rows: DELETE/) { row!(kept).delete }
+
+      partial = validated!
+      applied = row!(partial)
+      applied.update_columns(status: "applied", supply_enrollment_id: enrollment.id)
+      pending = row!(partial, line: 3)
+      partial.update_columns(status: "discarded", file_data: nil, version: 3)
+      refused(/supply_enrollment_import_rows: DELETE/) { pending.delete }
+
+      discarded = validated!
+      gone = row!(discarded)
+      row!(discarded, line: 3, status: "error", error_codes: [ "unit_unknown" ])
+      discarded.update_columns(status: "discarded", file_data: nil, version: 3)
+      expect(SupplyEnrollmentImportRow.where(supply_enrollment_import_id: discarded.id).delete_all).to eq(2)
+      expect(SupplyEnrollmentImportRow.exists?(gone.id)).to be(false)
+      refused(/append|TRUNCATE|truncate/i) { ApplicationRecord.connection.execute("TRUNCATE supply_enrollment_import_rows") }
+    end
+
     it "erro sem código, código fora do formato, aplicada sem inscrição → CHECK" do
       import = validated!
       refused(/ck_supply_enrollment_import_rows_status/) { row!(import, status: "error", error_codes: []) }
