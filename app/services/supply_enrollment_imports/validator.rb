@@ -60,6 +60,8 @@ module SupplyEnrollmentImports
       def inspect = "#<SupplyEnrollmentImports::Validator::Line line=#{line} status=#{status} error_codes=#{error_codes.inspect}>"
       def to_s = inspect
       def pretty_print(pp) = pp.text(inspect)
+      # O Data#as_json do ActiveSupport seria o to_h, com CPF, CNS, CID e perfil.
+      def as_json(*) = { "line" => line, "error_codes" => error_codes }
     end
 
     # Fatos lidos de uma vez: as unidades ativas por CNES e as inscrições ativas.

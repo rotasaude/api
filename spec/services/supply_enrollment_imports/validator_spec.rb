@@ -157,8 +157,12 @@ RSpec.describe SupplyEnrollmentImports::Validator, type: :service do
       .to eq([ %w[invalid_program invalid_cpf invalid_cid10 invalid_validity unit_unknown] ])
   end
 
-  it "o resultado da linha não mostra CPF, CNS nem CID no inspect" do
+  # M2: Data#as_json do ActiveSupport seria o to_h (CPF, CNS, CID e perfil).
+  it "o resultado da linha não mostra CPF, CNS, CID nem perfil no inspect, to_s, pretty_print, as_json nem to_json" do
     result = check(row(cns: other.cns.dup)).sole
-    expect(result.inspect).not_to include(patient.cpf, other.cns, "E119")
+    expect(result.cid10).to be_present
+    texts = [ result.inspect, result.to_s, result.pretty_inspect, result.as_json.to_s, result.to_json ]
+    texts.each { |text| expect(text).not_to include(patient.cpf, other.cns, "E119", "E11.9", "nph", "diabetes", patient.id) }
+    expect(result.as_json).to eq("line" => 2, "error_codes" => result.error_codes)
   end
 end
