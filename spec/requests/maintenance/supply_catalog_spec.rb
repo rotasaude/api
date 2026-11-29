@@ -47,7 +47,9 @@ RSpec.describe "Maintenance: catálogo de insumos", type: :request do
 
   it "supplyCatalog (só leitura): release ativa, contagens por grupo e a lista de revisão" do
     gql!("{ supplyCatalog { currentRelease { id } groupCounts { group count } reviewItems(first: 5) { catmatCode } } }")
-    expect(json.dig("data", "supplyCatalog")).to eq("currentRelease" => nil, "groupCounts" => [], "reviewItems" => [])
+    # Q33: todos os grupos conhecidos (Supplies::Catalog::GROUPS, na ordem dela), também os vazios.
+    expect(json.dig("data", "supplyCatalog"))
+      .to eq("currentRelease" => nil, "groupCounts" => Supplies::Catalog::GROUPS.map { |group| { "group" => group, "count" => 0 } }, "reviewItems" => [])
 
     stub_supply_catmat!
     gql!("mutation { importSupplyCatalog { ok } }")
@@ -55,9 +57,11 @@ RSpec.describe "Maintenance: catálogo de insumos", type: :request do
          "reviewItems(first: 10) { catmatCode classCode pdmName description supplyUnit unitReview group sigtapCode } } }")
     catalog = json.dig("data", "supplyCatalog")
     expect(catalog["currentRelease"]).to include("id" => SupplyCatalogRelease.current.id, "itemsCount" => 7, "hiddenCount" => 0)
-    expect(catalog["groupCounts"]).to match_array([ { "group" => "glucose_strip", "count" => 1 }, { "group" => "lancet", "count" => 1 },
-                                                    { "group" => "insulin_syringe", "count" => 1 }, { "group" => "pen_needle", "count" => 1 },
-                                                    { "group" => "ostomy_bag", "count" => 1 }, { "group" => "other", "count" => 2 } ])
+    # Q33: a regra do YAML que não casou nada (ostomy_accessory, no fixture) aparece com 0, na ordem de GROUPS.
+    expect(catalog["groupCounts"]).to eq([ { "group" => "glucose_strip", "count" => 1 }, { "group" => "lancet", "count" => 1 },
+                                           { "group" => "insulin_syringe", "count" => 1 }, { "group" => "pen_needle", "count" => 1 },
+                                           { "group" => "ostomy_bag", "count" => 1 }, { "group" => "ostomy_accessory", "count" => 0 },
+                                           { "group" => "other", "count" => 2 } ])
     expect(catalog["reviewItems"].map { |item| item["catmatCode"] }).to eq([ 450_001, 450_003 ])
     expect(catalog["reviewItems"].first).to include("classCode" => 6515, "supplyUnit" => "caixa", "unitReview" => true, "group" => "other",
                                                     "sigtapCode" => nil)
