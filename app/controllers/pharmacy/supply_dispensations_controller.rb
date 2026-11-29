@@ -4,8 +4,9 @@
 # POST /pharmacy/supply_dispensations — `{ location_id, enrollment_id, items:
 # [ { supply_catalog_item_id, lot_id, quantity } ], collector?: { name,
 # document }, override?: { reason, pharmacist_user_id?, code? } }`, só no corpo
-# JSON (chave na query → 422). Exige `pharmacy_supplies` utilizável (403
-# feature_disabled com a chave). `pharmacist` ou `pharmacy_assistant` do local
+# JSON (chave na query → 422). Exige `pharmacy_supplies` e, Q31 (I5), também
+# `supply_programs` utilizáveis (403 feature_disabled com a chave, nessa
+# ordem, antes do teto do código: a retirada pela inscrição é o programa). `pharmacist` ou `pharmacy_assistant` do local
 # `unit` ativo; senão 403 missing_role. O papel gravado é `pharmacist` quando o
 # usuário tem os dois no local. Inscrição inexistente → 404 not_found; id
 # malformado → 422 `enrollment_id`. 201 com o <dispensation> (`prescription:
@@ -32,6 +33,7 @@ module Pharmacy
                             with: -> { render json: { error: "too_many_requests" }, status: :too_many_requests } }.freeze
 
     before_action :require_supplies!
+    before_action :require_supply_programs!
     rate_limit name: "pharmacy_supply_override_code_user", by: -> { override_user_key }, **OVERRIDE_CODE_LIMIT
     rate_limit name: "pharmacy_supply_override_code_pharmacist", by: -> { override_pharmacist_key }, **OVERRIDE_CODE_LIMIT
 
