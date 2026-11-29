@@ -62,7 +62,8 @@ module SuppliesHelpers
   def quota_rules!(program:, rules:)
     by = pharmacy_admin!
     active = SupplyQuotaRule.where(program: program, replaced_at: nil)
-    version = active.maximum(:version).to_i + 1
+    version = SupplyQuotaRuleSet.version_of(program) + 1
+    SupplyQuotaRuleSet.upsert({ program: program, version: version, updated_by_user_id: by.id }, unique_by: :program)
     active.find_each { |rule| rule.update!(replaced_at: Time.current, replaced_by_user: by) }
     rules.each_with_index.map do |attrs, index|
       SupplyQuotaRule.create!({ program: program, position: index + 1, version: version, created_by_user: by, period_days: 30 }

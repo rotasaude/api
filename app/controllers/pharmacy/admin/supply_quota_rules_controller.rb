@@ -42,7 +42,7 @@ module Pharmacy
           { id: rule.id, position: rule.position, group: rule.group, kind: rule.kind, quantity: rule.quantity, factor_field: rule.factor_field,
             period_days: rule.period_days, cap: rule.cap, profile_match: rule.profile_match }
         end
-        { program: @program, version: SupplyQuotaRule.active.where(program: @program).maximum(:version).to_i, rules: rules }
+        { program: @program, version: SupplyQuotaRuleSet.version_of(@program), rules: rules }
       end
     end
   end

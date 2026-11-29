@@ -93,14 +93,32 @@ RSpec.describe "Farmácia — regras de cota dos insumos", type: :request do
     expect([ response.status, json_body["path"] ]).to eq([ 422, "rules" ])
   end
 
-  it "lista vazia zera o conjunto (versão sobe) e as regras antigas ficam com replaced_at (nunca apagadas)" do
+  it "lista vazia zera o conjunto, a versão sobe e as regras antigas ficam com replaced_at (nunca apagadas)" do
     stepped_up!(admin)
     put_rules([ strip ])
     old = SupplyQuotaRule.sole
-    put_rules([], version: 1)
-    expect(json_body).to include("version" => 0, "rules" => [])
-    expect(SupplyQuotaRule.find(old.id)).to have_attributes(replaced_by_user_id: admin.id)
+    before = json_body["version"]
+    put_rules([], version: before)
+    returned = json_body["version"]
+    expect(returned).to be > before
+    expect(json_body["rules"]).to eq([])
+    get path, params: { program: "diabetes" }
+    expect(json_body).to include("version" => returned, "rules" => [])
     expect(SupplyQuotaRule.find(old.id).replaced_at).to be_present
+    expect(SupplyQuotaRule.find(old.id).replaced_by_user_id).to eq(admin.id)
     expect(SupplyQuotaRule.count).to eq(1)
+  end
+
+  it "ABA: A lê a versão, B grava [], C grava [X]; o PUT de A com a versão que leu → 409" do
+    stepped_up!(admin)
+    put_rules([ strip ])
+    a_version = json_body["version"]
+    put_rules([], version: a_version)
+    b_version = json_body["version"]
+    put_rules([ strip.merge(quantity: 70) ], version: b_version)
+    expect(json_body["version"]).to be > a_version
+    put_rules([ strip.merge(quantity: 99) ], version: a_version)
+    expect([ response.status, json_body ]).to eq([ 409, { "error" => "supply_quota_rules_changed" } ])
+    expect(SupplyQuotaRule.active.sole.quantity).to eq(70)
   end
 end
