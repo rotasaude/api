@@ -105,5 +105,23 @@ RSpec.describe "Esquema da importação dos pacientes dos programas (módulo 27)
       refused(/ck_supply_enrollment_import_rows_status/) { row!(import, status: "applied") }
       refused(/ck_supply_enrollment_import_rows_status/) { row!(import, supply_enrollment_id: enrollment.id) }
     end
+
+    # A trava de formato dos códigos não pode recusar o que o Validator emite
+    # (invalid_cid10 trazia dígito e a 20261127900005 só aceitava [a-z_]).
+    it "todo código do Validator::CODES passa na trava de formato, sozinho e junto dos demais" do
+      import = validated!
+      SupplyEnrollmentImports::Validator::CODES.each_with_index do |code, index|
+        expect(row!(import, line: index + 2, status: "error", error_codes: [ code ])).to be_persisted
+      end
+      all = row!(import, line: 40, status: "error", error_codes: SupplyEnrollmentImports::Validator::CODES)
+      expect(all.reload.error_codes).to eq(SupplyEnrollmentImports::Validator::CODES)
+    end
+
+    it "a trava continua recusando maiúscula, espaço, vírgula embutida e código curto" do
+      import = validated!
+      [ "Not Found", "A1", "a,b", "UPPER9", "x" * 41 ].each_with_index do |bad, index|
+        refused(/ck_supply_enrollment_import_rows_error_codes/) { row!(import, line: index + 2, status: "error", error_codes: [ bad ]) }
+      end
+    end
   end
 end

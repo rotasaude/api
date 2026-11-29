@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_27_900005) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_27_900006) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "citext"
@@ -5004,7 +5004,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900005) do
     t.uuid "supply_enrollment_import_id", null: false
     t.index ["supply_enrollment_id"], name: "idx_supply_enrollment_import_rows_enrollment", unique: true, where: "(supply_enrollment_id IS NOT NULL)"
     t.index ["supply_enrollment_import_id", "line"], name: "idx_supply_enrollment_import_rows_line", unique: true
-    t.check_constraint "array_position(error_codes, NULL::text) IS NULL AND array_to_string(error_codes, ','::text) ~ '^([a-z_]{2,40}(,[a-z_]{2,40})*)?$'::text", name: "ck_supply_enrollment_import_rows_error_codes"
+    t.check_constraint "array_position(error_codes, NULL::text) IS NULL AND array_to_string(error_codes, ','::text) ~ '^([a-z0-9_]{2,40}(,[a-z0-9_]{2,40})*)?$'::text", name: "ck_supply_enrollment_import_rows_error_codes"
     t.check_constraint "line >= 2", name: "ck_supply_enrollment_import_rows_line"
     t.check_constraint "status::text = ANY (ARRAY['valid'::text, 'error'::text, 'applied'::text]) AND (status::text = 'error'::text) = (cardinality(error_codes) > 0) AND (status::text = 'applied'::text) = (supply_enrollment_id IS NOT NULL)", name: "ck_supply_enrollment_import_rows_status"
   end
