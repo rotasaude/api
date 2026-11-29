@@ -213,7 +213,7 @@ module Pharmacy
     end
 
     # Relações que `dispensation` lê (para o includes de quem chama).
-    DISPENSATION_PRELOAD = [ { stock_location: :health_unit }, { dispensed_by_user: :professional }, { items: :stock_lot } ].freeze
+    DISPENSATION_PRELOAD = [ { stock_location: :health_unit }, { dispensed_by_user: :professional }, { items: :stock_lot }, :supply_enrollment ].freeze
 
     # <dispensation> (contrato §2, H2, H12): NOMINAL (quem lista grava a trilha).
     # `{ id, location, prescription: { kind, id }, patient: { id, display_name,
@@ -225,12 +225,19 @@ module Pharmacy
     # mesmo da <prescription_view>. `retention` só quando `retained`
     # (`{ notification_number|null }`), senão null. `returned` = devolvido por
     # item (Dispensed.returned_totals; lido aqui quando não vem).
+    #
+    # Módulo 27 insumos (Task 11; Q10, D5 do dashboard): a retirada pela
+    # inscrição sai com `prescription: null`, `supply_enrollment: { id,
+    # program }` e `collector: { name } | null` (nunca o documento de quem
+    # retira, nem o motivo da exceção); o item dela, com `supply_catalog_item_id`
+    # e o <item> do insumo (Json.supply_item), `catalog_item_id` e
+    # `prescription_item_id` nulos. `catalog` é { item_id => MedicationCatalogItem
+    # | SupplyCatalogItem } (Json.catalog_for). A de medicamento não muda (sem
+    # as chaves novas).
     def dispensation(dispensation, catalog:, patient:, returned: nil)
       rows = dispensation.items.sort_by { |row| [ row.created_at, row.id ] }
       returned ||= Dispensed.returned_totals(rows.map(&:id))
-      { id: dispensation.id, location: location(dispensation.stock_location),
-        prescription: { kind: dispensation.clinical_document_id ? "digital" : "external",
-                        id: dispensation.clinical_document_id || dispensation.external_prescription_id },
+      { id: dispensation.id, location: location(dispensation.stock_location), **dispensation_origin(dispensation),
         patient: { id: patient.id, display_name: patient.display_name, **Patients::IdentifierJson.call(patient) },
         by: { name: dispensation.dispensed_by_user.professional&.professional_name, role: dispensation.dispensed_by_role },
         at: dispensation.dispensed_at.iso8601,
@@ -238,13 +245,31 @@ module Pharmacy
         retention: dispensation.retained ? { notification_number: dispensation.notification_number } : nil }
     end
 
+    # A receita (19c ou externa) ou, no módulo 27, a inscrição e quem retirou.
+    def dispensation_origin(dispensation)
+      enrollment = dispensation.supply_enrollment
+      if enrollment
+        return { prescription: nil, supply_enrollment: { id: enrollment.id, program: enrollment.program },
+                 collector: dispensation.collector_name ? { name: dispensation.collector_name } : nil }
+      end
+
+      { prescription: { kind: dispensation.clinical_document_id ? "digital" : "external",
+                        id: dispensation.clinical_document_id || dispensation.external_prescription_id } }
+    end
+
     def dispensation_item(row, catalog:, returned:)
       lot = row.stock_lot
-      entry = catalog[row.catalog_item_id]
-      { id: row.id, prescription_item_id: row.prescription_item_id || row.external_prescription_item_id, catalog_item_id: row.catalog_item_id,
-        item: entry && item(entry, dispensing_unit: lot.dispensing_unit), lot_id: lot.id,
-        lot: { id: lot.id, lot_number: lot.lot_number, expires_on: lot.expires_on.iso8601 },
-        quantity: Quantity.dump(row.quantity), returned_total: Quantity.dump(returned), mapped_from_free_text: row.mapped_from_free_text }
+      body = { id: row.id, prescription_item_id: row.prescription_item_id || row.external_prescription_item_id, catalog_item_id: row.catalog_item_id }
+      if row.supply_catalog_item_id
+        entry = catalog[row.supply_catalog_item_id]
+        body.merge!(supply_catalog_item_id: row.supply_catalog_item_id,
+                    item: entry.is_a?(SupplyCatalogItem) ? supply_item(entry, dispensing_unit: lot.dispensing_unit) : nil)
+      else
+        entry = catalog[row.catalog_item_id]
+        body[:item] = entry && item(entry, dispensing_unit: lot.dispensing_unit)
+      end
+      body.merge(lot_id: lot.id, lot: { id: lot.id, lot_number: lot.lot_number, expires_on: lot.expires_on.iso8601 },
+                 quantity: Quantity.dump(row.quantity), returned_total: Quantity.dump(returned), mapped_from_free_text: row.mapped_from_free_text)
     end
 
     # Paciente achado pela busca de pessoa (contrato §2, L8 do 24a): só

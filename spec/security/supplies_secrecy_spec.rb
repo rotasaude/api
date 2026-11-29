@@ -14,7 +14,10 @@ module SuppliesSecrecy
   REASON = "MotivoSigilosoQuartzo da exceção de cota".freeze
   # Task 10: o nome do profissional do laudo externo.
   PROFESSIONAL = "Dra. Quartzelina Sigilosa".freeze
-  SECRETS = [ CID10, STOMA, "MotivoSigilosoQuartzo", "Quartzelina" ].freeze
+  # Task 11: quem retira (nome e documento) na retirada pela inscrição.
+  COLLECTOR_NAME = "Joana Quartzolina".freeze
+  COLLECTOR_DOCUMENT = "RGQZ98765".freeze
+  SECRETS = [ CID10, STOMA, "MotivoSigilosoQuartzo", "Quartzelina", "Quartzolina", COLLECTOR_DOCUMENT ].freeze
 end
 
 RSpec.describe "Sigilo dos insumos", type: :request do
@@ -114,5 +117,39 @@ RSpec.describe "Sigilo dos insumos", type: :request do
     end
     absent!(log)
     absent!(payloads)
+  end
+
+  # Task 11: a retirada pelo auxiliar, por terceiro, acima da cota com o
+  # código do farmacêutico. Nome e documento de quem retira, o motivo da
+  # exceção e o código TOTP nunca no log nem nos eventos; a resposta traz só
+  # o nome de quem retira.
+  it "retirada: coletor, motivo da exceção e o código TOTP fora do log e dos eventos; a resposta só com o nome" do
+    farmacia = unit_location!(unit)
+    pharmacist = step_up_enrolled!(pharmacy_staff!(farmacia, "pharmacist"))
+    assistant = pharmacy_staff!(farmacia, "pharmacy_assistant")
+    bag = supply_item!(group: "ostomy_bag")
+    lot = supply_lot!(farmacia, item: bag, quantity: "200")
+    enrollment = supply_enrollment!(patient: Patient.find(draft.patient_id), program: "ostomy",
+                                    quotas: [ { "rule_id" => nil, "group" => "ostomy_bag", "quantity" => 60, "period_days" => 30 } ])
+    code = ROTP::TOTP.new(pharmacist.reload.otp_secret).now
+    sign_in_as(assistant)
+    log = capture_log do
+      json_post "/pharmacy/supply_dispensations", location_id: farmacia.id, enrollment_id: enrollment.id,
+                                                  items: [ { supply_catalog_item_id: bag.id, lot_id: lot.id, quantity: "90" } ],
+                                                  collector: { name: SuppliesSecrecy::COLLECTOR_NAME, document: SuppliesSecrecy::COLLECTOR_DOCUMENT },
+                                                  override: { reason: SuppliesSecrecy::REASON, pharmacist_user_id: pharmacist.id, code: code }
+      expect(response).to have_http_status(:created)
+      expect(json_body["collector"]).to eq("name" => SuppliesSecrecy::COLLECTOR_NAME)
+      expect(response.body).not_to include(SuppliesSecrecy::COLLECTOR_DOCUMENT, "MotivoSigilosoQuartzo")
+    end
+    expect(log).to include("Pharmacy::SupplyDispensationsController#create", "INSERT INTO \"dispensations\"", "INSERT INTO \"dispensation_items\"")
+    absent!(log)
+    expect(log).not_to include("\"#{code}\"")
+    expect(log.lines.grep(/Parameters:/).join).not_to include(code)
+    expect(DomainEvent.where(name: "dispensation.recorded").count).to eq(1)
+    absent!(payloads)
+    expect(payloads).not_to include(code)
+    expect(Dispensation.sole).to have_attributes(collector_name: SuppliesSecrecy::COLLECTOR_NAME, collector_document: SuppliesSecrecy::COLLECTOR_DOCUMENT)
+    expect(DispensationItem.sole).to have_attributes(quota_override_reason: SuppliesSecrecy::REASON, override_by_user_id: pharmacist.id)
   end
 end

@@ -14,7 +14,8 @@
 #
 # GET /pharmacy/dispensations?patient_id=&before=&limit= — o histórico de
 # retiradas do paciente (todos os locais), mais novas primeiro (dispensed_at,
-# id), com `next_before`. Leitura NOMINAL: trilha clinical_record.viewed
+# id), com `next_before`; a retirada de insumos pela inscrição (módulo 27) vem
+# junto, com `prescription: null`. Leitura NOMINAL: trilha clinical_record.viewed
 # (access "pharmacy") da pessoa quando mostra alguma dispensação. Quem
 # dispensa em algum local `unit` ativo; senão 403. 30 por minuto por usuário.
 module Pharmacy
@@ -68,7 +69,8 @@ module Pharmacy
       Trail.person_viewed!(user: Current.user, patient_id: patient.id) if page.any?
 
       lines = page.flat_map(&:items)
-      catalog = Json.catalog_for(lines.map(&:catalog_item_id))
+      # Módulo 27 insumos: os dois catálogos, pelo item de cada linha.
+      catalog = Json.catalog_for(lines.map { |line| line.catalog_item_id || line.supply_catalog_item_id })
       returned = Dispensed.returned_totals(lines.map(&:id))
       render json: { dispensations: page.map { |row| Json.dispensation(row, catalog: catalog, patient: patient, returned: returned) },
                      next_before: rows.size > limit ? Cursor.encode([ page.last.dispensed_at.utc.iso8601(6), page.last.id ]) : nil }

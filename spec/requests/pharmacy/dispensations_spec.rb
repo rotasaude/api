@@ -235,6 +235,49 @@ RSpec.describe "Farmácia — dispensação e histórico do paciente", type: :re
       expect(trail.size).to eq(2)
     end
 
+    # Módulo 27 insumos, Task 11 (Review Focus 3): a retirada pela inscrição
+    # entra no histórico com `prescription: null` e o <item> do insumo; a lista
+    # de medicamentos em uso (Dispensed.last_on) e a linha do tempo de hoje
+    # não misturam a linha sem `catalog_item_id`.
+    context "com uma retirada de insumos pela inscrição" do
+      let(:strip) { supply_item!(group: "glucose_strip") }
+      let!(:supply_dispensation) do
+        Platform::Features.set!(city: city, key: Supplies::Gate::KEY, enabled: true, maintainer: ledi_maintainer!)
+        CityCatalog.reset_cache!
+        enrollment = supply_enrollment!(patient: patient, program: "diabetes",
+                                        quotas: [ { "rule_id" => nil, "group" => "glucose_strip", "quantity" => 50, "period_days" => 30 } ])
+        supply = supply_lot!(farmacia, item: strip)
+        result = Pharmacy::DispenseSupplies.call(location: farmacia, enrollment: enrollment, collector: nil, override: nil, by: pharmacist, role: "pharmacist",
+                                                 items: [ { "supply_catalog_item_id" => strip.id, "lot_id" => supply.id, "quantity" => "20" } ],
+                                                 catalog: { strip.id => strip }, billing: false, now: Time.current + 1.minute)
+        raise result.inspect if result.failure?
+
+        result.payload.fetch(:dispensation)
+      end
+
+      it "o histórico com uma dispensação por receita e uma por inscrição responde as duas, a de inscrição com `prescription: null`" do
+        history("patient_id=#{patient.id}")
+        expect(response).to have_http_status(:ok)
+        rows = json_body["dispensations"]
+        expect(rows.map { |row| row["id"] }).to eq([ supply_dispensation.id, Dispensation.find_by!(clinical_document_id: document.id).id ])
+        supply_row, medication_row = rows
+        expect(supply_row).to include("prescription" => nil, "supply_enrollment" => { "id" => supply_dispensation.supply_enrollment_id, "program" => "diabetes" },
+                                      "collector" => nil)
+        expect(supply_row["items"].sole).to include("catalog_item_id" => nil, "supply_catalog_item_id" => strip.id, "prescription_item_id" => nil, "quantity" => "20.00")
+        expect(supply_row["items"].sole["item"]).to include("item_kind" => "supply", "group" => "glucose_strip", "name" => strip.description)
+        expect(medication_row["prescription"]).to eq("kind" => "digital", "id" => document.id)
+        expect(medication_row).not_to have_key("supply_enrollment")
+        expect(medication_row["items"].sole["item"]).to include("catalog_item_id" => losartana.id, "name" => losartana.label)
+      end
+
+      it "`Dispensed.last_on` não ganha chave nula (Review Focus 3); a linha do tempo de hoje não mistura o insumo" do
+        expect(Pharmacy::Dispensed.last_on(patient.id)).to eq(losartana.id => today)
+        entries = Timeline::Query.call(person: Timeline::Person.for_patient(patient), kinds: %w[dispensation]).entries
+        expect(entries.map(&:source_id)).to eq([ Dispensation.find_by!(clinical_document_id: document.id).id ])
+        expect(entries.sole.summary).to eq(losartana.label)
+      end
+    end
+
     it "recusas: sem patient_id, inexistente, cursor e limit inválidos, chave estranha; almoxarife → 403" do
       history("")
       expect([ response.status, json_body ]).to eq([ 422, refusal("invalid_request", "patient_id") ])
