@@ -186,4 +186,42 @@ RSpec.describe "Sigilo dos insumos", type: :request do
     absent!(log)
     expect(loan.inspect).not_to include("BOQZ-447")
   end
+
+  # Task 16 (D14; Q12): a planilha dos pacientes atuais. O CPF, o CNS, o CID e
+  # o perfil nunca vão para o log, para os eventos, para as linhas gravadas nem
+  # para o relatório; o arquivo fica cifrado e é apagado no apply.
+  it "importação: o upload e o apply sem CPF, CNS, CID nem perfil no log, nos eventos, nas linhas e no relatório" do
+    unit.update!(cnes: "2384299")
+    patient = Patient.find(draft.patient_id).tap { |found| found.update!(cns: valid_cns(971)) }
+    pair = verified_citizen!(72)
+    header = SupplyEnrollmentImports::Reader::HEADER.join(";")
+    csv = [ header,
+            [ "estomia", patient.cpf, patient.cns, SuppliesSecrecy::CID10, "", "", "", SuppliesSecrecy::STOMA, (Time.zone.today >> 3).iso8601, "2384299" ].join(";"),
+            [ "estomia", pair.cpf, "", SuppliesSecrecy::CID10, "", "", "", SuppliesSecrecy::STOMA, (Time.zone.today >> 3).iso8601, "2384299" ].join(";") ]
+          .join("\r\n") + "\r\n"
+    identifiers = [ patient.cpf, patient.cns, pair.cpf ]
+    stepped_up!(pharmacy_admin!)
+
+    log = capture_log do
+      json_post "/pharmacy/supply_enrollment_imports", file_base64: Base64.strict_encode64(csv)
+      expect(response).to have_http_status(:created)
+      absent!(response.body)
+      json_post "/pharmacy/supply_enrollment_imports/#{json_body['id']}/apply", expected_version: 2
+      expect(response).to have_http_status(:ok)
+      absent!(response.body)
+      identifiers.each { |identifier| expect(response.body).not_to include(identifier) }
+    end
+    import = SupplyEnrollmentImport.sole
+    expect(log).to include("Pharmacy::SupplyEnrollmentImportsController#apply", "INSERT INTO \"supply_enrollments\"")
+    absent!(log)
+    identifiers.each { |identifier| expect(log).not_to include(identifier) }
+    expect(DomainEvent.where(name: %w[supply_enrollment_import.applied supply_enrollment.opened]).count).to eq(3)
+    absent!(payloads)
+    identifiers.each { |identifier| expect(payloads).not_to include(identifier) }
+    stored = [ import.report.to_json, SupplyEnrollmentImportRow.all.map(&:attributes).to_json, import.inspect ].join("\n")
+    absent!(stored)
+    identifiers.each { |identifier| expect(stored).not_to include(identifier) }
+    expect(import).to have_attributes(status: "applied", file_data: nil)
+    expect(SupplyEnrollment.where(origin: "import").pluck(:cid10).uniq).to eq([ SuppliesSecrecy::CID10 ])
+  end
 end

@@ -255,7 +255,9 @@ module CityEncryption
     [ SupplyEnrollment, :external_report ],
     [ Dispensation, :collector_name ], [ Dispensation, :collector_document ], [ DispensationItem, :quota_override_reason ],
     # Módulo 27 insumos (Task 14): o boletim de ocorrência da perda do aparelho em comodato.
-    [ DeviceLoan, :police_report_number ]
+    [ DeviceLoan, :police_report_number ],
+    # Módulo 27 insumos (Task 16): a planilha dos pacientes atuais (apagada no apply ou no discard).
+    [ SupplyEnrollmentImport, :file_data ]
   ].freeze
 
   module_function

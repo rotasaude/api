@@ -31,7 +31,9 @@ module Pharmacy
                        invalid_quantity: :unprocessable_entity,
                        # Módulo 27 insumos, Task 14 (A13): o comodato. As recusas de forma
                        # (term_required, invalid_serial, device_model_inactive...) ficam no 422.
-                       serial_in_use: :conflict, device_loan_changed: :conflict, device_model_changed: :conflict }.freeze
+                       serial_in_use: :conflict, device_loan_changed: :conflict, device_model_changed: :conflict,
+                       # Módulo 27 insumos, Task 16 (A13): a importação dos pacientes dos programas.
+                       supply_enrollment_import_changed: :conflict }.freeze
     DEFAULT_LIMIT = Catalog::DEFAULT_LIMIT
     MAX_LIMIT = Catalog::MAX_LIMIT
     KEY_PATH_MAX = 64
@@ -107,6 +109,14 @@ module Pharmacy
       return if performed? || Supplies::Gate.usable?(Current.city)
 
       render json: { error: "feature_disabled", feature: Supplies::Gate::KEY }, status: :forbidden
+    end
+
+    # Rotas dos programas de insumos (módulo 27): `supply_programs` utilizável;
+    # senão 403 feature_disabled com a chave.
+    def require_supply_programs!
+      return if performed? || SupplyPrograms::Gate.usable?(Current.city)
+
+      render json: { error: "feature_disabled", feature: SupplyPrograms::Gate::KEY }, status: :forbidden
     end
 
     # Local de estoque ativo pelo uuid de `key` (corpo ou query); senão nil.

@@ -5804,3 +5804,100 @@ BEGIN
   END LOOP;
 END
 $do$;
+
+-- Módulo 27 — importação dos pacientes (plano, Task 16; contrato §3; D14,
+-- Q12): a importação dos pacientes atuais dos programas e as linhas
+-- conferidas nunca somem (DELETE e TRUNCATE recusados).
+--   - supply_enrollment_imports: nasce `uploaded` na versão 1; anda uploaded
+--     → validated → applied | discarded (só para a frente, sem desfazer), cada
+--     passo com version + 1 e só as colunas do passo (as contagens e o
+--     relatório na conferência e na aplicação; quem aplicou e quando na
+--     aplicação). O arquivo cifrado só vira NULL, no applied e no discarded,
+--     e nunca volta; sob a marca da re-cifra (rota.reencrypting) é regravado
+--     sem mexer em mais nada;
+--   - supply_enrollment_import_rows: só a situação, os códigos e a inscrição
+--     mudam; a linha válida vira erro ou aplicada (com a inscrição, de NULL a
+--     valor, uma vez); a de erro e a aplicada ficam como estão.
+CREATE OR REPLACE FUNCTION rota_supply_enrollment_import_guard() RETURNS trigger AS $fn$
+DECLARE
+  moving text[];
+  old_status text := to_jsonb(OLD) ->> 'status';
+  new_status text := to_jsonb(NEW) ->> 'status';
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'supply_enrollment_imports: DELETE refused';
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    IF to_jsonb(NEW) ->> 'status' IS DISTINCT FROM 'uploaded' OR (to_jsonb(NEW) ->> 'version')::int IS DISTINCT FROM 1 THEN
+      RAISE EXCEPTION 'supply_enrollment_imports: an import is born uploaded, at version 1';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF current_setting('rota.reencrypting', true) = 'on'
+     AND (to_jsonb(NEW) - 'file_data') = (to_jsonb(OLD) - 'file_data')
+     AND to_jsonb(OLD) ->> 'file_data' IS NOT NULL AND to_jsonb(NEW) ->> 'file_data' IS NOT NULL THEN
+    RETURN NEW;
+  END IF;
+  IF (to_jsonb(NEW) -> 'file_data') IS DISTINCT FROM (to_jsonb(OLD) -> 'file_data')
+     AND (to_jsonb(OLD) ->> 'file_data' IS NULL OR to_jsonb(NEW) ->> 'file_data' IS NOT NULL OR new_status NOT IN ('applied', 'discarded')) THEN
+    RAISE EXCEPTION 'supply_enrollment_imports: file_data only becomes NULL (on applied or discarded) and never comes back';
+  END IF;
+  IF (to_jsonb(NEW) ->> 'version')::int IS DISTINCT FROM (to_jsonb(OLD) ->> 'version')::int + 1 THEN
+    RAISE EXCEPTION 'supply_enrollment_imports: UPDATE refused (version must rise by 1)';
+  END IF;
+  moving := CASE
+    WHEN old_status = 'uploaded' AND new_status = 'validated' THEN ARRAY['rows_total', 'rows_valid', 'report']
+    WHEN old_status = 'validated' AND new_status = 'applied' THEN ARRAY['file_data', 'rows_valid', 'report', 'applied_at', 'applied_by_user_id']
+    WHEN old_status = 'validated' AND new_status = 'discarded' THEN ARRAY['file_data']
+  END;
+  IF moving IS NULL THEN
+    RAISE EXCEPTION 'supply_enrollment_imports: status % -> % refused', old_status, new_status;
+  END IF;
+  moving := moving || ARRAY['status', 'version', 'updated_at'];
+  IF (to_jsonb(NEW) - moving) IS DISTINCT FROM (to_jsonb(OLD) - moving) THEN
+    RAISE EXCEPTION 'supply_enrollment_imports: only the columns of the % -> % step change', old_status, new_status;
+  END IF;
+  RETURN NEW;
+END;
+$fn$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION rota_supply_enrollment_import_row_guard() RETURNS trigger AS $fn$
+DECLARE
+  moving text[] := ARRAY['status', 'error_codes', 'supply_enrollment_id'];
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'supply_enrollment_import_rows: DELETE refused';
+  END IF;
+  IF (to_jsonb(NEW) - moving) IS DISTINCT FROM (to_jsonb(OLD) - moving) THEN
+    RAISE EXCEPTION 'supply_enrollment_import_rows: only status, error_codes and supply_enrollment_id change';
+  END IF;
+  IF to_jsonb(OLD) ->> 'status' <> 'valid' THEN
+    RAISE EXCEPTION 'supply_enrollment_import_rows: an error or applied row stays as it is';
+  END IF;
+  RETURN NEW;
+END;
+$fn$ LANGUAGE plpgsql;
+
+DO $do$
+DECLARE
+  item text;
+BEGIN
+  IF to_regclass('public.supply_enrollment_imports') IS NOT NULL THEN
+    EXECUTE 'DROP TRIGGER IF EXISTS supply_enrollment_imports_guard ON supply_enrollment_imports';
+    EXECUTE 'CREATE TRIGGER supply_enrollment_imports_guard BEFORE INSERT OR UPDATE OR DELETE ON supply_enrollment_imports
+      FOR EACH ROW EXECUTE FUNCTION rota_supply_enrollment_import_guard()';
+  END IF;
+  IF to_regclass('public.supply_enrollment_import_rows') IS NOT NULL THEN
+    EXECUTE 'DROP TRIGGER IF EXISTS supply_enrollment_import_rows_guard ON supply_enrollment_import_rows';
+    EXECUTE 'CREATE TRIGGER supply_enrollment_import_rows_guard BEFORE UPDATE OR DELETE ON supply_enrollment_import_rows
+      FOR EACH ROW EXECUTE FUNCTION rota_supply_enrollment_import_row_guard()';
+  END IF;
+  FOREACH item IN ARRAY ARRAY['supply_enrollment_imports', 'supply_enrollment_import_rows'] LOOP
+    IF to_regclass('public.' || item) IS NOT NULL THEN
+      EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', item || '_append_only_truncate', item);
+      EXECUTE format('CREATE TRIGGER %I BEFORE TRUNCATE ON %I FOR EACH STATEMENT EXECUTE FUNCTION rota_append_only()',
+                     item || '_append_only_truncate', item);
+    END IF;
+  END LOOP;
+END
+$do$;

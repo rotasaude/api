@@ -71,7 +71,7 @@ RSpec.describe ReencryptionJob do
                                          DiseaseNotification DiseaseNotificationEvent
                                          RegulationRequest RegulationRequestEvent RegulationAuthorization
                                          StockMovement StockTransferItem StockAdjustment StockExternalExit BnafarRecord OpeningImport ExternalPrescription
-                                         ExternalPrescriptionItem Dispensation DispensationItem SupplyEnrollment DeviceLoan
+                                         ExternalPrescriptionItem Dispensation DispensationItem SupplyEnrollment DeviceLoan SupplyEnrollmentImport
                                          DentalTreatmentPlan DentalTreatmentPlanItem DentalProsthesisStage
                                          Immunization RndsOutboxEntry VialOpening StockLotBlock
                                          TransportDriver TransportSeries TransportTrip TransportTripPassenger

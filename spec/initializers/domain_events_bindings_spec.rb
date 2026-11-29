@@ -861,4 +861,12 @@ RSpec.describe "home visit bindings (ADR 0052)" do
     expect(DomainEvents.registry.keys).to include("device_loan.changed")
     expect(DomainEvents.registry["device_loan.changed"]).to be_empty
   end
+
+  # Módulo 27 insumos, Task 16 (contrato §9; Q12): a importação dos pacientes
+  # atuais aplicada; só ids (supply_enrollment_import_id, user_id).
+  it "declares supply_enrollment_import.applied with no consumer" do
+    expect(Supplies::Catalog::DOMAIN_EVENTS).to include("supply_enrollment_import.applied")
+    expect(DomainEvents.registry.keys).to include("supply_enrollment_import.applied")
+    expect(DomainEvents.registry["supply_enrollment_import.applied"]).to be_empty
+  end
 end
