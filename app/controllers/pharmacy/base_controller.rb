@@ -22,7 +22,7 @@ module Pharmacy
                        controlled_requires_pharmacist: :forbidden, free_text_requires_pharmacist: :forbidden,
                        not_found: :not_found, prescription_not_found: :not_found,
                        supply_quota_rules_changed: :conflict, catalog_unavailable: :service_unavailable,
-                       enrollment_exists: :conflict, enrollment_not_active: :unprocessable_entity,
+                       enrollment_exists: :conflict, ostomy_return_not_allowed: :unprocessable_entity, enrollment_not_active: :unprocessable_entity,
                        # Módulo 27 insumos, Task 11 (A13): a retirada pela inscrição. O código da
                        # exceção recusado é 422 (Q24): o dashboard lê todo 401 como sessão vencida.
                        supply_enrollment_changed: :conflict, override_requires_pharmacist: :forbidden,
