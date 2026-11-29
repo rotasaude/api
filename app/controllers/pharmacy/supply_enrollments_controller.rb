@@ -83,11 +83,5 @@ module Pharmacy
     def pharmacist_at?(location)
       location.kind == "unit" && location.active && Access.allowed?(user: Current.user, location: location, roles: %w[pharmacist])
     end
-
-    def require_supply_programs!
-      return if performed? || SupplyPrograms::Gate.usable?(Current.city)
-
-      render json: { error: "feature_disabled", feature: SupplyPrograms::Gate::KEY }, status: :forbidden
-    end
   end
 end

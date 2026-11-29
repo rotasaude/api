@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_27_900004) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_27_900005) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "citext"
@@ -4995,6 +4995,42 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900004) do
     t.check_constraint "kind::text = ANY (ARRAY['opened'::text, 'renewed'::text, 'closed'::text, 'inactivated'::text]) AND (origin IS NULL OR origin::text = ANY (ARRAY['consultation'::text, 'external_report'::text, 'import'::text])) AND (origin::text IS NOT DISTINCT FROM 'consultation'::text) = (consultation_id IS NOT NULL)", name: "ck_supply_enrollment_events_domains"
   end
 
+  create_table "supply_enrollment_import_rows", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.text "error_codes", default: [], null: false, array: true
+    t.integer "line", null: false
+    t.string "status", null: false
+    t.uuid "supply_enrollment_id"
+    t.uuid "supply_enrollment_import_id", null: false
+    t.index ["supply_enrollment_id"], name: "idx_supply_enrollment_import_rows_enrollment", unique: true, where: "(supply_enrollment_id IS NOT NULL)"
+    t.index ["supply_enrollment_import_id", "line"], name: "idx_supply_enrollment_import_rows_line", unique: true
+    t.check_constraint "array_position(error_codes, NULL::text) IS NULL AND array_to_string(error_codes, ','::text) ~ '^([a-z_]{2,40}(,[a-z_]{2,40})*)?$'::text", name: "ck_supply_enrollment_import_rows_error_codes"
+    t.check_constraint "line >= 2", name: "ck_supply_enrollment_import_rows_line"
+    t.check_constraint "status::text = ANY (ARRAY['valid'::text, 'error'::text, 'applied'::text]) AND (status::text = 'error'::text) = (cardinality(error_codes) > 0) AND (status::text = 'applied'::text) = (supply_enrollment_id IS NOT NULL)", name: "ck_supply_enrollment_import_rows_status"
+  end
+
+  create_table "supply_enrollment_imports", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.datetime "applied_at"
+    t.uuid "applied_by_user_id"
+    t.datetime "created_at", null: false
+    t.text "file_data"
+    t.string "file_sha256", limit: 64, null: false
+    t.jsonb "report", default: {}, null: false
+    t.integer "rows_total", default: 0, null: false
+    t.integer "rows_valid", default: 0, null: false
+    t.string "status", default: "uploaded", null: false
+    t.datetime "updated_at", null: false
+    t.uuid "uploaded_by_user_id", null: false
+    t.integer "version", default: 1, null: false
+    t.index ["created_at", "id"], name: "idx_supply_enrollment_imports_created"
+    t.check_constraint "(applied_at IS NOT NULL) = (status::text = 'applied'::text) AND (applied_by_user_id IS NOT NULL) = (applied_at IS NOT NULL)", name: "ck_supply_enrollment_imports_dates"
+    t.check_constraint "(file_data IS NOT NULL) = (status::text = ANY (ARRAY['uploaded'::text, 'validated'::text]))", name: "ck_supply_enrollment_imports_file"
+    t.check_constraint "file_sha256::text ~ '^[0-9a-f]{64}$'::text", name: "ck_supply_enrollment_imports_sha256"
+    t.check_constraint "rows_total >= 0 AND rows_total <= 5000 AND rows_valid >= 0 AND rows_valid <= rows_total", name: "ck_supply_enrollment_imports_rows"
+    t.check_constraint "status::text = ANY (ARRAY['uploaded'::text, 'validated'::text, 'applied'::text, 'discarded'::text])", name: "ck_supply_enrollment_imports_status"
+    t.check_constraint "version >= 1", name: "ck_supply_enrollment_imports_version"
+  end
+
   create_table "supply_enrollments", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.timestamptz "activated_at", null: false
     t.text "cid10", null: false
@@ -6755,6 +6791,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900004) do
   add_foreign_key "supply_enrollment_events", "consultations"
   add_foreign_key "supply_enrollment_events", "supply_enrollments"
   add_foreign_key "supply_enrollment_events", "users"
+  add_foreign_key "supply_enrollment_import_rows", "supply_enrollment_imports"
+  add_foreign_key "supply_enrollment_import_rows", "supply_enrollments"
+  add_foreign_key "supply_enrollment_imports", "users", column: "applied_by_user_id"
+  add_foreign_key "supply_enrollment_imports", "users", column: "uploaded_by_user_id"
   add_foreign_key "supply_enrollments", "consultations", column: "closed_in_consultation_id"
   add_foreign_key "supply_enrollments", "consultations", column: "opened_in_consultation_id"
   add_foreign_key "supply_enrollments", "consultations", column: "renewed_in_consultation_id"

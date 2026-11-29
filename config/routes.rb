@@ -587,6 +587,13 @@ Rails.application.routes.draw do
     post   "device_loans/:id/return",    to: "device_loans#give_back"
     post   "device_loans/:id/replace",   to: "device_loans#replace"
     post   "device_loans/:id/loss",      to: "device_loans#loss"
+    # Importação dos pacientes atuais dos programas (módulo 27, Task 16; D14, Q12): municipal_admin, apply com
+    # step-up, sem desfazer; o modelo antes do `:id`.
+    get    "supply_enrollment_imports/template.csv", to: "supply_enrollment_imports#template", format: false
+    post   "supply_enrollment_imports",  to: "supply_enrollment_imports#create"
+    get    "supply_enrollment_imports/:id", to: "supply_enrollment_imports#show"
+    post   "supply_enrollment_imports/:id/apply", to: "supply_enrollment_imports#apply"
+    post   "supply_enrollment_imports/:id/discard", to: "supply_enrollment_imports#discard"
     # Meus locais, mínimos por local e busca de item no catálogo.
     get    "locations",                 to: "locations#index"
     get    "locations/:id/minimums",    to: "minimums#show"

@@ -420,6 +420,9 @@ Rails.application.config.to_prepare do
   # empréstimo) e perdido; só ids e a situação (device_loan_id, status,
   # user_id) — nunca o boletim, o serial nem o paciente —, sem consumidor.
   DomainEvents.bind "device_loan.changed", to: []
+  # Importação dos pacientes atuais aplicada (Task 16; Q12); só ids
+  # (supply_enrollment_import_id, user_id), sem consumidor.
+  DomainEvents.bind "supply_enrollment_import.applied", to: []
   # Receita externa digitada na farmácia; só trilha, só ids
   # (external_prescription_id, user_id) — nunca prescritor, número da
   # notificação, item nem paciente —, sem consumidor.
