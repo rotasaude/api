@@ -97,6 +97,14 @@ module Pharmacy
         uploaded_by: { name: import.uploaded_by_user.professional&.professional_name || NO_NAME } }
     end
 
+    # Q32: o relatório gravado é o retrato da conferência; `rows_applied` vem
+    # das linhas `applied` em qualquer situação (um COUNT), para a importação
+    # descartada depois da aplicação interrompida nunca mostrar "0 aplicadas".
+    def report_of(import)
+      applied = SupplyEnrollmentImportRow.where(supply_enrollment_import_id: import.id, status: "applied").count
+      import.report.to_h.merge("rows_applied" => applied)
+    end
+
     # <import>: o resumo, o relatório (contagens e códigos) e uma página das linhas.
     def render_import(status: :ok)
       limit = page_limit or return
@@ -113,7 +121,7 @@ module Pharmacy
       rows = scope.order(:line).limit(limit + 1).to_a
       page = rows.first(limit)
       render status: status, json: summary(@import).merge(
-        report: @import.report, rows: page.map { |row| row.slice(:line, :status, :error_codes) },
+        report: report_of(@import), rows: page.map { |row| row.slice(:line, :status, :error_codes) },
         next_before: rows.size > limit ? Cursor.encode([ page.last.line ]) : nil
       )
     end

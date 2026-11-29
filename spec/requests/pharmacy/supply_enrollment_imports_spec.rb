@@ -196,7 +196,8 @@ RSpec.describe "Farmácia — importação dos pacientes dos programas", type: :
     body = json_body
     expect(body.except("id", "created_at")).to eq(
       "status" => "discarded", "version" => 3, "rows_total" => 3, "rows_valid" => 2, "applied_at" => nil, "uploaded_by" => { "name" => "—" },
-      "report" => { "rows_valid" => 2, "rows_applied" => 0, "rows_error" => 1, "errors_by_code" => { "person_not_found" => 1, "unit_unknown" => 1 } },
+      # Q32: rows_applied vem das linhas `applied` (o resto do relatório é o retrato da conferência).
+      "report" => { "rows_valid" => 2, "rows_applied" => 1, "rows_error" => 1, "errors_by_code" => { "person_not_found" => 1, "unit_unknown" => 1 } },
       "rows" => [ { "line" => 2, "status" => "applied", "error_codes" => [] },
                   { "line" => 3, "status" => "valid", "error_codes" => [] },
                   { "line" => 4, "status" => "error", "error_codes" => %w[person_not_found unit_unknown] } ],
