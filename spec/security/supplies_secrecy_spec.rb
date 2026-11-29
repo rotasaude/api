@@ -10,7 +10,10 @@ require "prism"
 #   um com o seu preparo. O bloco `supply_programs` do rascunho da consulta: o
 #   CID, o perfil e o motivo da exceção de cota ficam em claro em
 #   `consultations.draft_items` só enquanto a consulta é rascunho (Q22;
-#   rotasaude/api#198); a finalização e o descarte do rascunho zeram o bloco;
+#   rotasaude/api#198); a finalização e o descarte do rascunho zeram o bloco.
+#   A linha BPA-I da bolsa leva o CID da inscrição em claro em
+#   `performed_procedures.cid10` (o faturamento do módulo 22 não cifra o CID;
+#   rotasaude/api#200);
 # - "cenário de ponta a ponta" (Task 19): um cenário só, pelas rotas reais e
 #   pelos dois jobs, com o relógio fixo — regras de cota e modelo do comodato;
 #   inscrição na consulta (rascunho recusado e aceito, finalização); laudo
@@ -885,7 +888,7 @@ RSpec.describe "Sigilo dos insumos — cenário de ponta a ponta", type: :reques
     # `{"p":…}`): já estão provadas pelo envelope e pela leitura decifrada, e o
     # texto cifrado só daria acaso. Fora, por desenho, só `performed_procedures.cid10`
     # (a linha BPA-I da bolsa leva o CID da inscrição, Task 13; o faturamento
-    # do módulo 22 não cifra o CID).
+    # do módulo 22 não cifra o CID — lacuna transversal em rotasaude/api#200).
     it "nenhuma coluna de texto em claro do banco da cidade guarda o texto marcado, salvo o CID da linha BPA-I" do
       allowed = { "performed_procedures.cid10" => [ secrecy::CID ] }
       encrypted = CityEncryption::CITY_KEYED_TARGETS.map { |model, attribute| "#{model.table_name}.#{attribute}" }
