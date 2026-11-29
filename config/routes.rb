@@ -570,6 +570,9 @@ Rails.application.routes.draw do
     # Regras de cota dos programas de insumos (módulo 27, Task 8): municipal_admin, escrita com step-up.
     get    "admin/supply_quota_rules",   to: "admin/supply_quota_rules#show"
     put    "admin/supply_quota_rules",   to: "admin/supply_quota_rules#update"
+    # Inscrições nos programas de insumos (módulo 27, Task 10): laudo externo pelo farmacêutico; lista nominal com saldos.
+    get    "supply_enrollments",         to: "supply_enrollments#index"
+    post   "supply_enrollments",         to: "supply_enrollments#create"
     # Meus locais, mínimos por local e busca de item no catálogo.
     get    "locations",                 to: "locations#index"
     get    "locations/:id/minimums",    to: "minimums#show"
