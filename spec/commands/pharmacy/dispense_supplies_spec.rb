@@ -203,7 +203,7 @@ RSpec.describe Pharmacy::DispenseSupplies, type: :model do
   end
 end
 
-# A trava da inscrição (lotes → local → inscrição): duas entregas do último
+# A trava da inscrição (paciente → inscrição → lotes → local; Q24): duas entregas do último
 # saldo da cota, de LOTES diferentes (a trava do lote não as serializa), com
 # threads reais contra TEST_CITY_A (sem fixture transacional), o padrão de
 # dispense_concurrency_spec.rb. A espera vem de pg_stat_activity, nunca de
