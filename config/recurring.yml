@@ -243,7 +243,7 @@ default: &default
 
   # Módulo 27 (Task 16; Q30): a importação dos pacientes dos programas não
   # aplicada nem descartada em 7 dias vira discarded, sem o arquivo e sem as
-  # linhas; só com o supply_programs utilizável.
+  # linhas; com o supply_programs ligado ou não (a retenção não depende dele).
   supply_enrollment_imports_expire:
     class: SupplyEnrollmentImports::ExpireJob
     queue: housekeeping

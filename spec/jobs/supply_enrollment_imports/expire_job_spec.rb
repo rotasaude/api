@@ -2,7 +2,8 @@ require "rails_helper"
 
 # Módulo 27 insumos, Task 16 (Q30): a importação dos pacientes dos programas
 # não aplicada nem descartada em 7 dias vira `discarded`, sem o arquivo e sem
-# as linhas; a aplicada nunca é tocada. Só com o `supply_programs` utilizável.
+# as linhas; a aplicada nunca é tocada. Com o `supply_programs` ligado ou não
+# (a retenção da §9 não depende do interruptor).
 RSpec.describe SupplyEnrollmentImports::ExpireJob, type: :job do
   include ActiveSupport::Testing::TimeHelpers
 
@@ -64,12 +65,17 @@ RSpec.describe SupplyEnrollmentImports::ExpireJob, type: :job do
     expect(rows(partial).count).to eq(1)
   end
 
-  it "supply_programs desligado → não toca em nada" do
-    import = upload!(at: now - 8.days)
+  # §9: a retenção do CSV não depende do interruptor; desligar não guarda dado por mais tempo.
+  it "supply_programs desligado → expira do mesmo jeito (a de 8 dias sai; a de 6 fica)" do
+    old = upload!(at: now - 8.days)
+    recent = upload!(at: now - 6.days)
     Platform::Features.set!(city: @city, key: SupplyPrograms::Gate::KEY, enabled: false, maintainer: ledi_maintainer!)
     CityCatalog.reset_cache!
+    expect(SupplyPrograms::Gate.usable?(@city)).to be(false)
     run!
-    expect(import.reload).to have_attributes(status: "validated", version: 2)
-    expect(rows(import).count).to eq(1)
+    expect(old.reload).to have_attributes(status: "discarded", version: 3, file_data: nil)
+    expect(rows(old)).to be_empty
+    expect(recent.reload).to have_attributes(status: "validated", version: 2)
+    expect(rows(recent).count).to eq(1)
   end
 end
