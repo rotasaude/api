@@ -5,6 +5,12 @@
 # `dispensed_total` do item da receita (Pharmacy::Dispensed) e libera nova
 # retirada.
 #
+# Insumo (módulo 27): o item dispensado pode ser de insumo (`supply_group`);
+# volta ao mesmo lote e o saldo da cota sobe (SupplyPrograms::Balance lê as
+# devoluções). Bolsa de estomia (`ostomy_bag`) → ostomy_return_not_allowed
+# `dispensation_item_id`, sozinha e antes das demais. `controlled?` é falso
+# para insumo (sem catalog_item_id, sem retenção, receita nem lista).
+#
 # Recusas (todas de uma vez, H8/H12): quantidade (invalid_quantity `quantity`),
 # motivo de 10 a 500 (invalid_reason `reason`), lote vencido (lot_expired
 # `dispensation_item_id`: vencido não volta à prateleira) e mais que o
@@ -33,6 +39,9 @@ module Pharmacy
     # fail(:location_inactive, details: { path: })
     def call(location:, dispensation_item:, quantity:, reason:, by:, now: Time.current)
       raise ArgumentError, "return outside the dispensation location" unless dispensation_item.dispensation.stock_location_id == location.id
+
+      # Bolsa de estomia não volta ao estoque (módulo 27): recusa sozinha, antes das outras.
+      return failure([ problem("dispensation_item_id", :ostomy_return_not_allowed) ]) if dispensation_item.supply_group == "ostomy_bag"
 
       problems = []
       amount = Quantity.parse(quantity)
@@ -73,6 +82,8 @@ module Pharmacy
       return true if dispensation.retained && dispensation.notification_number.present?
       return true if dispensation_item.external_prescription_item&.controlled_list.present?
       return true if dispensation.clinical_document&.content_data&.dig("category") == "special_control"
+
+      return false unless dispensation_item.catalog_item_id
 
       MedicationCatalogItem.find_by(id: dispensation_item.catalog_item_id)&.controlled == true
     end

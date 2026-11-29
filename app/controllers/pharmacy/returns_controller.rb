@@ -31,7 +31,7 @@ module Pharmacy
       return render_failure(result) if result.failure?
 
       saved = Dispensation.includes(*Json::DISPENSATION_PRELOAD).find(item.dispensation_id)
-      catalog = Json.catalog_for(saved.items.map(&:catalog_item_id))
+      catalog = Json.catalog_for(saved.items.map { |row| row.catalog_item_id || row.supply_catalog_item_id })
       Trail.person_viewed!(user: Current.user, patient_id: saved.patient_id)
       render json: Json.dispensation(saved, catalog: catalog, patient: Patient.find(saved.patient_id)), status: :created
     end

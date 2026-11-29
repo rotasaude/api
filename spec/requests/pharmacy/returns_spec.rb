@@ -207,4 +207,43 @@ RSpec.describe "Farmácia — devolução", type: :request do
     expect(trails).to all(include("patient_id" => patient.id, "user_id" => assistant.id, "access" => "pharmacy",
                                   "person_ref" => "patient:#{patient.id}"))
   end
+  # Módulo 27 insumos, Task 12: a devolução de insumo (tira, não controlada) e a
+  # bolsa de estomia, que não volta.
+  describe "insumos" do
+    let(:strip) { supply_item!(group: "glucose_strip") }
+    let(:bag) { supply_item!(group: "ostomy_bag") }
+    let(:diabetes) { supply_enrollment!(patient: patient, program: "diabetes", quotas: [ { "rule_id" => nil, "group" => "glucose_strip", "quantity" => 50, "period_days" => 30 } ]) }
+    let(:ostomy) { supply_enrollment!(patient: patient, program: "ostomy", quotas: [ { "rule_id" => nil, "group" => "ostomy_bag", "quantity" => 30, "period_days" => 30 } ]) }
+
+    def withdrawn(enrollment, item, quantity)
+      Platform::Features.set!(city: city, key: Supplies::Gate::KEY, enabled: true, maintainer: ledi_maintainer!)
+      CityCatalog.reset_cache!
+      supply = supply_lot!(farmacia, item: item, quantity: "100")
+      result = Pharmacy::DispenseSupplies.call(location: farmacia, enrollment: enrollment, collector: nil, override: nil, by: pharmacist, role: "pharmacist",
+                                               items: [ { "supply_catalog_item_id" => item.id, "lot_id" => supply.id, "quantity" => quantity } ],
+                                               catalog: { item.id => item }, billing: false)
+      raise result.inspect if result.failure?
+
+      result.payload.fetch(:dispensation).items.sole
+    end
+
+    it "auxiliar devolve tira (não é controlada) e recebe o <dispensation> com o item de insumo e `returned_total`" do
+      row = withdrawn(diabetes, strip, "40")
+      sign_in_as(assistant)
+      give_back("10", item_id: row.id)
+      expect(response).to have_http_status(:created)
+      expect(json_body["prescription"]).to be_nil
+      expect(json_body["supply_enrollment"]).to eq("id" => diabetes.id, "program" => "diabetes")
+      expect(json_body["items"].sole).to include("id" => row.id, "supply_catalog_item_id" => strip.id, "returned_total" => "10.00")
+      expect(json_body["items"].sole["item"]).to include("supply_catalog_item_id" => strip.id, "item_kind" => "supply", "group" => "glucose_strip")
+    end
+
+    it "bolsa de estomia → 422 ostomy_return_not_allowed, nada gravado" do
+      row = withdrawn(ostomy, bag, "10")
+      sign_in_as(pharmacist)
+      give_back("5", item_id: row.id)
+      expect([ response.status, json_body ]).to eq([ 422, refusal("ostomy_return_not_allowed", "dispensation_item_id") ])
+      expect(StockMovement.where(kind: "return").count).to eq(0)
+    end
+  end
 end
