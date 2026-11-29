@@ -1,0 +1,12 @@
+[
+  {"codigoPdm": 402, "siglaUnidadeFornecimento": "UN", "nomeUnidadeFornecimento": "UNIDADE", "capacidadeUnidadeFornecimento": 1, "numeroSequencialUnidadeFornecimento": 1, "statusUnidadeFornecimentoPdm": true},
+  {"codigoPdm": 402, "siglaUnidadeFornecimento": "RO", "nomeUnidadeFornecimento": "ROLO", "capacidadeUnidadeFornecimento": 5, "numeroSequencialUnidadeFornecimento": 2, "statusUnidadeFornecimentoPdm": true},
+  {"codigoPdm": 402, "siglaUnidadeFornecimento": "EMB", "nomeUnidadeFornecimento": "EMBALAGEM", "capacidadeUnidadeFornecimento": 50, "numeroSequencialUnidadeFornecimento": 3, "statusUnidadeFornecimentoPdm": true},
+  {"codigoPdm": 7002, "siglaUnidadeFornecimento": "CX", "nomeUnidadeFornecimento": "CAIXA", "capacidadeUnidadeFornecimento": 100, "numeroSequencialUnidadeFornecimento": 1, "statusUnidadeFornecimentoPdm": true},
+  {"codigoPdm": 7002, "siglaUnidadeFornecimento": "FR", "nomeUnidadeFornecimento": "FRASCO", "capacidadeUnidadeFornecimento": 10, "numeroSequencialUnidadeFornecimento": 2, "statusUnidadeFornecimentoPdm": true},
+  {"codigoPdm": 7001, "siglaUnidadeFornecimento": "UN", "nomeUnidadeFornecimento": "UNIDADE", "capacidadeUnidadeFornecimento": 1, "numeroSequencialUnidadeFornecimento": 1, "statusUnidadeFornecimentoPdm": true},
+  {"codigoPdm": 8001, "siglaUnidadeFornecimento": "UN", "nomeUnidadeFornecimento": "UNIDADE", "capacidadeUnidadeFornecimento": 1, "numeroSequencialUnidadeFornecimento": 1, "statusUnidadeFornecimentoPdm": true},
+  {"codigoPdm": 8002, "siglaUnidadeFornecimento": "UN", "nomeUnidadeFornecimento": "UNIDADE", "capacidadeUnidadeFornecimento": 1, "numeroSequencialUnidadeFornecimento": 1, "statusUnidadeFornecimentoPdm": true},
+  {"codigoPdm": 19897, "siglaUnidadeFornecimento": "UN", "nomeUnidadeFornecimento": "UNIDADE", "capacidadeUnidadeFornecimento": 1, "numeroSequencialUnidadeFornecimento": 1, "statusUnidadeFornecimentoPdm": true},
+  {"codigoPdm": 19898, "siglaUnidadeFornecimento": "UN", "nomeUnidadeFornecimento": "UNIDADE", "capacidadeUnidadeFornecimento": 1, "numeroSequencialUnidadeFornecimento": 1, "statusUnidadeFornecimentoPdm": true}
+]

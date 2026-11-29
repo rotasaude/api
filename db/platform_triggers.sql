@@ -284,3 +284,26 @@ BEGIN
   END IF;
 END
 $do$;
+
+-- Catálogo de materiais (módulo 27 — insumos; Task 2, D1/A3): item nunca é
+-- apagado (estoque, dispensação e inscrição das cidades guardam o código);
+-- release no mesmo molde do catálogo de medicamentos (medication_release_guard:
+-- ativa ou substituída nunca volta, com falha nunca ativa, nunca apagada).
+CREATE OR REPLACE FUNCTION supply_catalog_items_no_delete() RETURNS trigger AS $fn$
+BEGIN
+  RAISE EXCEPTION 'supply_catalog_items are never deleted';
+END;
+$fn$ LANGUAGE plpgsql;
+
+DO $do$
+BEGIN
+  IF to_regclass('public.supply_catalog_items') IS NOT NULL THEN
+    EXECUTE 'DROP TRIGGER IF EXISTS supply_catalog_items_no_delete ON supply_catalog_items';
+    EXECUTE 'CREATE TRIGGER supply_catalog_items_no_delete BEFORE DELETE ON supply_catalog_items
+      FOR EACH ROW EXECUTE FUNCTION supply_catalog_items_no_delete()';
+    EXECUTE 'DROP TRIGGER IF EXISTS supply_catalog_releases_guard ON supply_catalog_releases';
+    EXECUTE 'CREATE TRIGGER supply_catalog_releases_guard BEFORE UPDATE OR DELETE ON supply_catalog_releases
+      FOR EACH ROW EXECUTE FUNCTION medication_release_guard()';
+  END IF;
+END
+$do$;

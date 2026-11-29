@@ -15,6 +15,7 @@ module Maintenance
         setBnafarEnvironment
         signatureProviders signerStatus sncrStatus
         medicationCatalog importMedicationCatalog importAnvisaLists importObmCatalog
+        supplyCatalog importSupplyCatalog
         labExamTemplates upsertLabExamTemplate upsertLabAnalyteTemplate
         careLineTemplates upsertCareLineTemplate
         notifiableDiseases publishNotifiableDiseaseList
