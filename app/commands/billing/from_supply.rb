@@ -21,9 +21,11 @@
 # `max_quantity` (nulo = sem teto). Conta sob a trava da entrega, na ordem da
 # Pharmacy::DispenseSupplies (paciente KEY SHARE → inscrição FOR UPDATE):
 # dois jobs do mesmo paciente não passam juntos. A falha pula o item: sem
-# linha, sem retry, sem erro; o log leva só os ids e o motivo
-# (patient_without_cns, supply_without_sigtap, invalid_quantity,
-# sigtap_max_quantity). Devolve as contagens { created:, skipped: }.
+# linha, sem retry, sem erro. Sem log no código do faturamento (ADR 0039,
+# como o Billing::FromTfd): o pulado fica no retorno, só com o id do item e o
+# motivo (patient_without_cns, supply_without_sigtap, invalid_quantity,
+# sigtap_max_quantity), e visível como item sem linha BPA. Devolve
+# { created: Integer, skipped: [ { dispensation_item_id:, reason: } ] }.
 #
 # Falhas, sempre só com ids (o CID da inscrição é cifrado e nunca sai em
 # mensagem, log ou evento):
@@ -42,10 +44,10 @@ module Billing
 
     module_function
 
-    # dispensation: Dispensation pela inscrição -> { created: Integer, skipped: Integer }
+    # dispensation: Dispensation pela inscrição -> { created: Integer, skipped: Array }
     def call(dispensation)
       items = DispensationItem.where(dispensation_id: dispensation.id, supply_group: GROUP).order(:created_at, :id).to_a
-      return { created: 0, skipped: 0 } if items.empty?
+      return { created: 0, skipped: [] } if items.empty?
 
       # Plataforma (SIGTAP e catálogo) antes das travas da cidade.
       performed_on = dispensation.dispensed_at.in_time_zone.to_date
@@ -63,15 +65,16 @@ module Billing
       SupplyEnrollment.lock.find(dispensation.supply_enrollment_id)
       done = PerformedProcedure.where(dispensation_item_id: items.map(&:id)).pluck(:dispensation_item_id).to_set
       pending = items.reject { |item| done.include?(item.id) }
-      return { created: 0, skipped: 0 } if pending.empty?
+      return { created: 0, skipped: [] } if pending.empty?
 
       billed = billed_in_month(patient.id, limits.keys, performed_on)
+      skipped = []
       billable = pending.select do |item|
         reason = skip_reason(item, patient, codes[item.supply_catalog_item_id], limits, billed)
-        skipped!(dispensation, item, reason) if reason
+        skipped << { dispensation_item_id: item.id, reason: reason } if reason
         reason.nil?
       end
-      return { created: 0, skipped: pending.size } if billable.empty?
+      return { created: 0, skipped: skipped } if billable.empty?
 
       unit = HealthUnit.find_by(id: StockLocation.where(id: dispensation.stock_location_id).pick(:health_unit_id))
       responsible = unit&.ostomy_responsible_professional&.user
@@ -81,7 +84,7 @@ module Billing
       facts = { patient: patient, establishment: establishment, professional: responsible,
                 cbo_code: Staff.cbo_for(responsible, establishment), performed_on: performed_on, cid10: cid10(dispensation) }
       billable.each { |item| insert!(item, codes.fetch(item.supply_catalog_item_id), facts) }
-      { created: billable.size, skipped: pending.size - billable.size }
+      { created: billable.size, skipped: skipped }
     end
 
     # O motivo de pular o item, ou nil. `billed` acumula o que este job já
@@ -112,11 +115,6 @@ module Billing
       totals
     end
 
-    # Só ids e o motivo (nunca CID, CNS, código SIGTAP ou quantidade).
-    def skipped!(dispensation, item, reason)
-      Rails.logger.warn("[Billing::FromSupply] skipped dispensation_id=#{dispensation.id} dispensation_item_id=#{item.id} reason=#{reason}")
-    end
-
     # O código existe na release (a da competência ou a última ativa anterior)
     # com o instrumento BPA-I — a mesma regra do Billing::Critic#instrument.
     # Também a conferência da entrega (Pharmacy::DispenseSupplies).
@@ -140,6 +138,6 @@ module Billing
       raise InsertFailed, "dispensation_item_id=#{item.id} #{e.class.name}", cause: nil
     end
 
-    private_class_method :bill, :skip_reason, :billed_in_month, :skipped!, :cid10, :insert!
+    private_class_method :bill, :skip_reason, :billed_in_month, :cid10, :insert!
   end
 end
