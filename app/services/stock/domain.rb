@@ -6,6 +6,9 @@
 # local é o do domínio: `pharmacy`, `vaccination` ou `vector_control`; o
 # domínio VECTOR_CONTROL também abre com o `zoonoses` utilizável (35b, Q3 e
 # Q11: a vacina antirrábica animal e a coleira moram no estoque do 35a).
+# Módulo 27 insumos: o lote `supply` (material do catálogo da plataforma) é do
+# domínio MEDICATION, como o medicamento; o domínio do lote é uma lista
+# explícita por item_kind (outro valor é erro de programação).
 module Stock
   module Domain
     MEDICATION = "medication".freeze
@@ -13,6 +16,7 @@ module Stock
     VECTOR_CONTROL = "vector_control".freeze
     IMMUNOBIOLOGICAL_LOCATION_KINDS = %w[cold_chain_central vaccine_room].freeze
     VECTOR_CONTROL_LOCATION_KINDS = %w[vector_control].freeze
+    MEDICATION_ITEM_KINDS = %w[medication supply].freeze
     FEATURES = { MEDICATION => "pharmacy", IMMUNOBIOLOGICAL => "vaccination", VECTOR_CONTROL => "vector_control" }.freeze
 
     module_function
@@ -32,12 +36,14 @@ module Stock
     def immunobiological?(location) = self.for(location) == IMMUNOBIOLOGICAL
     def vector_control?(location) = self.for(location) == VECTOR_CONTROL
 
-    # -> "medication" | "immunobiological" | "vector_control"
+    # -> "medication" | "immunobiological" | "vector_control"; outro item_kind → ArgumentError
     def of_lot(lot)
-      return IMMUNOBIOLOGICAL if lot.immunobiological?
-      return VECTOR_CONTROL if lot.vector_control?
-
-      MEDICATION
+      case lot.item_kind
+      when *MEDICATION_ITEM_KINDS then MEDICATION
+      when IMMUNOBIOLOGICAL then IMMUNOBIOLOGICAL
+      when VECTOR_CONTROL then VECTOR_CONTROL
+      else raise ArgumentError, "unknown stock item kind"
+      end
     end
 
     # O lote é do domínio do local.

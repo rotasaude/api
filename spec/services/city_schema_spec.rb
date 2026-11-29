@@ -177,6 +177,17 @@ RSpec.describe CitySchema do
     expect(names).not_to include("stock_lots_append_only")
   end
 
+  # Módulo 27 insumos (Task 3; pré-voo A5): o guarda de saldo de um banco
+  # restaurado do dump também confere a quarta chave copiada do lote.
+  it "loads the 27 supplies stock key into the balance guard of a database restored from the dump" do
+    source = ScratchDatabases.superuser(TEST_CITY_B_DATABASE) do |c|
+      c.exec("SELECT prosrc FROM pg_proc WHERE proname = 'rota_stock_balance_guard'").getvalue(0, 0)
+    end
+
+    expect(source).to include("supply_catalog_item_id differs from the lot")
+    expect(schema_fingerprint(TEST_CITY_B_DATABASE)[:triggers].map { |(_table, tgname, _def)| tgname }).to include("stock_movements_balance")
+  end
+
   # Módulo 28 (ADR 0046): o dump não representa trigger; um banco de cidade
   # novo (dump + city_triggers.sql) tem de nascer com as guardas dos itens
   # odontológicos da consulta, os só-acréscimo, a re-cifra da etapa da

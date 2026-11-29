@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_26_900001) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_27_900001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "citext"
@@ -3248,13 +3248,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_26_900001) do
     t.string "status", null: false
     t.uuid "stock_entry_id"
     t.uuid "stock_location_id"
+    t.uuid "supply_catalog_item_id"
     t.text "tipo_produto"
     t.text "validade"
     t.text "valor_unitario"
     t.uuid "vector_product_id"
     t.index ["opening_import_id", "line"], name: "idx_opening_import_rows_line", unique: true
     t.index ["stock_entry_id"], name: "idx_opening_import_rows_entry", where: "(stock_entry_id IS NOT NULL)"
-    t.check_constraint "(item_kind IS NULL OR item_kind::text = ANY (ARRAY['medication'::text, 'immunobiological'::text, 'vector_control'::text])) AND num_nonnulls(catalog_item_id, immunobiological_code, vector_product_id) <= 1 AND (status::text = 'error'::text OR (stock_location_id IS NOT NULL AND item_kind IS NOT NULL AND (catalog_item_id IS NOT NULL) = (item_kind::text = 'medication'::text) AND (immunobiological_code IS NOT NULL) = (item_kind::text = 'immunobiological'::text) AND (vector_product_id IS NOT NULL) = (item_kind::text = 'vector_control'::text) AND (manufacturer_key IS NOT NULL) = (item_kind::text = 'immunobiological'::text)))", name: "ck_opening_import_rows_item"
+    t.check_constraint "(item_kind IS NULL OR item_kind::text = ANY (ARRAY['medication'::text, 'immunobiological'::text, 'vector_control'::text, 'supply'::text])) AND num_nonnulls(catalog_item_id, immunobiological_code, vector_product_id, supply_catalog_item_id) <= 1 AND (status::text = 'error'::text OR (stock_location_id IS NOT NULL AND item_kind IS NOT NULL AND (catalog_item_id IS NOT NULL) = (item_kind::text = 'medication'::text) AND (immunobiological_code IS NOT NULL) = (item_kind::text = 'immunobiological'::text) AND (vector_product_id IS NOT NULL) = (item_kind::text = 'vector_control'::text) AND (supply_catalog_item_id IS NOT NULL) = (item_kind::text = 'supply'::text) AND (manufacturer_key IS NOT NULL) = (item_kind::text = 'immunobiological'::text)))", name: "ck_opening_import_rows_item"
     t.check_constraint "array_position(error_codes, NULL::text) IS NULL AND array_to_string(error_codes, ','::text) ~ '^([a-z_]{2,40}(,[a-z_]{2,40})*)?$'::text", name: "ck_opening_import_rows_error_codes"
     t.check_constraint "line >= 2", name: "ck_opening_import_rows_line"
     t.check_constraint "status::text = ANY (ARRAY['valid'::text, 'error'::text]) AND (status::text = 'error'::text) = (cardinality(error_codes) > 0) AND (stock_entry_id IS NULL OR status::text = 'valid'::text)", name: "ck_opening_import_rows_status"
@@ -4801,19 +4802,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_26_900001) do
     t.string "manufacturer_cnpj", limit: 14
     t.boolean "manufacturer_international", default: false, null: false
     t.string "manufacturer_key", limit: 40
+    t.uuid "supply_catalog_item_id"
     t.integer "unit_price_cents"
     t.uuid "vector_product_id"
     t.index ["catalog_item_id", "lot_number"], name: "idx_stock_lots_number", unique: true
     t.index ["expires_on"], name: "idx_stock_lots_expires_on"
     t.index ["immunobiological_code", "lot_number"], name: "idx_stock_lots_immunobiological_number", unique: true, where: "(immunobiological_code IS NOT NULL)"
+    t.index ["supply_catalog_item_id", "lot_number"], name: "idx_stock_lots_supply_number", unique: true, where: "(supply_catalog_item_id IS NOT NULL)"
     t.index ["vector_product_id", "lot_number"], name: "idx_stock_lots_vector_product_number", unique: true, where: "(vector_product_id IS NOT NULL)"
     t.check_constraint "NOT manufacturer_international OR (manufacturer_cnpj IS NULL AND manufacturer IS NOT NULL)", name: "ck_stock_lots_international"
-    t.check_constraint "ampp_code IS NULL OR item_kind::text <> 'vector_control'::text", name: "ck_stock_lots_ampp_vector"
+    t.check_constraint "ampp_code IS NULL OR item_kind::text <> ALL (ARRAY['vector_control'::text, 'supply'::text])", name: "ck_stock_lots_ampp_vector"
     t.check_constraint "anvisa_registration IS NULL OR anvisa_registration::text ~ '^([0-9]{11}|[0-9]{13})$'::text", name: "ck_stock_lots_anvisa"
     t.check_constraint "bnafar_version >= 0", name: "ck_stock_lots_bnafar_version"
     t.check_constraint "manufacturer_cnpj IS NULL OR manufacturer_cnpj::text ~ '^[0-9A-Z]{12}[0-9]{2}$'::text", name: "ck_stock_lots_manufacturer_cnpj"
     t.check_constraint "unit_price_cents IS NULL OR unit_price_cents > 0", name: "ck_stock_lots_unit_price"
-    t.check_constraint "item_kind::text = ANY (ARRAY['medication'::text, 'immunobiological'::text, 'vector_control'::text]) AND (item_kind::text = 'immunobiological'::text) = (immunobiological_code IS NOT NULL) AND (item_kind::text = 'vector_control'::text) = (vector_product_id IS NOT NULL) AND (item_kind::text = 'medication'::text) = (catalog_item_id IS NOT NULL) AND (catalog_item_id IS NULL) = (catmat_code IS NULL) AND (item_kind::text = 'immunobiological'::text OR manufacturer_key IS NULL) AND (item_kind::text <> 'immunobiological'::text OR dispensing_unit::text = 'dose'::text)", name: "ck_stock_lots_item"
+    t.check_constraint "item_kind::text = ANY (ARRAY['medication'::text, 'immunobiological'::text, 'vector_control'::text, 'supply'::text]) AND (item_kind::text = 'immunobiological'::text) = (immunobiological_code IS NOT NULL) AND (item_kind::text = 'vector_control'::text) = (vector_product_id IS NOT NULL) AND (item_kind::text = 'medication'::text) = (catalog_item_id IS NOT NULL) AND (item_kind::text = 'supply'::text) = (supply_catalog_item_id IS NOT NULL) AND (item_kind::text = ANY (ARRAY['medication'::text, 'supply'::text])) = (catmat_code IS NOT NULL) AND (item_kind::text = 'immunobiological'::text OR manufacturer_key IS NULL) AND (item_kind::text <> 'immunobiological'::text OR dispensing_unit::text = 'dose'::text)", name: "ck_stock_lots_item"
   end
 
   create_table "stock_minimums", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -4822,14 +4825,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_26_900001) do
     t.string "immunobiological_code", limit: 10
     t.decimal "minimum", precision: 12, scale: 2, null: false
     t.uuid "stock_location_id", null: false
+    t.uuid "supply_catalog_item_id"
     t.datetime "updated_at", null: false
     t.uuid "updated_by_user_id", null: false
     t.uuid "vector_product_id"
     t.index ["stock_location_id", "catalog_item_id"], name: "idx_stock_minimums_item", unique: true
     t.index ["stock_location_id", "immunobiological_code"], name: "idx_stock_minimums_immunobiological", unique: true, where: "(immunobiological_code IS NOT NULL)"
+    t.index ["stock_location_id", "supply_catalog_item_id"], name: "idx_stock_minimums_supply", unique: true, where: "(supply_catalog_item_id IS NOT NULL)"
     t.index ["stock_location_id", "vector_product_id"], name: "idx_stock_minimums_vector_product", unique: true, where: "(vector_product_id IS NOT NULL)"
     t.check_constraint "minimum >= 0::numeric AND minimum <= 99999.99", name: "ck_stock_minimums_minimum"
-    t.check_constraint "num_nonnulls(catalog_item_id, immunobiological_code, vector_product_id) = 1", name: "ck_stock_minimums_item"
+    t.check_constraint "num_nonnulls(catalog_item_id, immunobiological_code, vector_product_id, supply_catalog_item_id) = 1", name: "ck_stock_minimums_item"
   end
 
   create_table "stock_movements", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -4853,6 +4858,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_26_900001) do
     t.uuid "stock_location_id", null: false
     t.uuid "stock_lot_id", null: false
     t.uuid "stock_transfer_id"
+    t.uuid "supply_catalog_item_id"
     t.uuid "urgency_administration_id"
     t.uuid "vector_inspection_measure_id"
     t.uuid "vector_product_id"
@@ -4867,7 +4873,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_26_900001) do
     t.index ["urgency_administration_id"], name: "idx_stock_movements_urgency_administration"
     t.index ["vector_inspection_measure_id"], name: "idx_stock_movements_vector_inspection_measure"
     t.index ["vial_opening_id"], name: "idx_stock_movements_vial_opening"
-    t.check_constraint "num_nonnulls(catalog_item_id, immunobiological_code, vector_product_id) = 1", name: "ck_stock_movements_item"
+    t.check_constraint "num_nonnulls(catalog_item_id, immunobiological_code, vector_product_id, supply_catalog_item_id) = 1", name: "ck_stock_movements_item"
     t.check_constraint "(package_units IS NULL) = (packages IS NULL) AND (package_units IS NULL OR package_units >= 1 AND package_units <= 10000 AND packages >= 1 AND packages <= 10000)", name: "ck_stock_movements_package"
     t.check_constraint "kind::text <> ALL (ARRAY['loss'::text, 'expiry'::text, 'adjustment'::text, 'return'::text]) OR reason IS NOT NULL", name: "ck_stock_movements_reason"
     t.check_constraint "kind::text = ANY (ARRAY['opening'::text, 'receipt'::text, 'donation'::text, 'transfer_out'::text, 'transfer_in'::text, 'dispensing'::text, 'loss'::text, 'expiry'::text, 'adjustment'::text, 'return'::text, 'vial_opening'::text, 'immunization'::text, 'immunization_reversal'::text, 'administration'::text, 'vector_application'::text, 'vector_application_reversal'::text, 'animal_vaccination'::text, 'animal_vaccination_reversal'::text, 'collar_placement'::text, 'external_exit'::text, 'opening_reversal'::text])", name: "ck_stock_movements_kind"
@@ -4882,11 +4888,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_26_900001) do
     t.datetime "reverted_at"
     t.uuid "stock_entry_id", null: false
     t.uuid "stock_location_id", null: false
+    t.uuid "supply_catalog_item_id"
     t.uuid "vector_product_id"
     t.index ["stock_location_id", "catalog_item_id"], name: "idx_stock_openings_once", unique: true, where: "(reverted_at IS NULL)"
     t.index ["stock_location_id", "immunobiological_code"], name: "idx_stock_openings_immunobiological_once", unique: true, where: "(reverted_at IS NULL)"
+    t.index ["stock_location_id", "supply_catalog_item_id"], name: "idx_stock_openings_supply_once", unique: true, where: "((reverted_at IS NULL) AND (supply_catalog_item_id IS NOT NULL))"
     t.index ["stock_location_id", "vector_product_id"], name: "idx_stock_openings_vector_product_once", unique: true, where: "(reverted_at IS NULL)"
-    t.check_constraint "num_nonnulls(catalog_item_id, immunobiological_code, vector_product_id) = 1", name: "ck_stock_openings_item"
+    t.check_constraint "num_nonnulls(catalog_item_id, immunobiological_code, vector_product_id, supply_catalog_item_id) = 1", name: "ck_stock_openings_item"
   end
 
   create_table "stock_transfer_items", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|

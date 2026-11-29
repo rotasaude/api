@@ -2522,6 +2522,12 @@ BEGIN
      (SELECT to_jsonb(l) ->> 'vector_product_id' FROM stock_lots l WHERE l.id = NEW.stock_lot_id) THEN
     RAISE EXCEPTION 'stock_movements: vector_product_id differs from the lot';
   END IF;
+  -- Módulo 27 insumos: o material do catálogo da plataforma também é cópia do
+  -- lote (to_jsonb: a coluna só nasce na 20261127900001).
+  IF (to_jsonb(NEW) ->> 'supply_catalog_item_id') IS DISTINCT FROM
+     (SELECT to_jsonb(l) ->> 'supply_catalog_item_id' FROM stock_lots l WHERE l.id = NEW.stock_lot_id) THEN
+    RAISE EXCEPTION 'stock_movements: supply_catalog_item_id differs from the lot';
+  END IF;
   IF (SELECT COALESCE(SUM(quantity), 0) FROM stock_movements
       WHERE stock_location_id = NEW.stock_location_id AND stock_lot_id = NEW.stock_lot_id) < 0 THEN
     RAISE EXCEPTION 'stock_movements: negative balance refused';
