@@ -492,6 +492,14 @@ RSpec.describe Pharmacy::DispenseSupplies, type: :model do
     expect(deliver([ line(bag, bag_lot, "25") ])).to be_ok
   end
 
+  it "Review Focus 5 — 1,5 bolsa no ponto de estomia, com faturamento → `invalid_quantity` `items[0].quantity`, nada gravado" do
+    bag_sigtap!("202611")
+    expect(refusal(deliver([ line(bag, bag_lot, "1.5") ]))).to eq(only("items[0].quantity", :invalid_quantity))
+    expect(written).to eq([ 0, 0, 0, 0 ])
+    expect(enrollment.reload).to have_attributes(last_withdrawal_at: nil, version: 1)
+    expect(PerformedProcedure.count).to eq(0)
+  end
+
   it "Review Focus 5 — teto 30: 20 num ponto e 15 em outro no mesmo mês → a segunda `sigtap_max_quantity`; no mês seguinte passa" do
     bag_sigtap!("202611")
     other, other_pharmacist, other_lot = second_point
