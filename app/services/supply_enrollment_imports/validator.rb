@@ -6,8 +6,11 @@ require "digest"
 # o par validado sem paciente é válido (o paciente só nasce no Apply).
 #
 # Por linha, os códigos na ordem das colunas (CODES):
-#   - `programa`: `diabetes` ou `estomia` (sem caixa) → o programa; senão
-#     `invalid_program`;
+#   - os valores da planilha são em português, sem acento, como o
+#     `tipo_produto` do 27b (Q29), e viram os enums internos (sem caixa):
+#     `programa` diabetes | estomia (senão `invalid_program`);
+#     `tipo_insulina` nph | regular | analogica | nenhuma e `tipo_estoma`
+#     colostomia | ileostomia | urostomia | outro (senão `invalid_profile`);
 #   - a pessoa (A17): com o CPF preenchido, vale o CPF e o CNS é ignorado
 #     (malformado também), salvo o CNS de OUTRO paciente da cidade, que dá
 #     `identifier_conflict` (também quando o CPF ainda não tem paciente); sem
@@ -16,10 +19,9 @@ require "digest"
 #     `person_not_found`, `citizen_not_verified`);
 #   - `cid10` da release ativa (`invalid_cid10`) e do programa
 #     (`cid_not_in_program`; a estomia aceita qualquer CID-10 válido);
-#   - o perfil (SupplyPrograms::Profile): diabetes com `tipo_insulina`
-#     (nph | regular | analog | none), `aplicacoes_dia` e `medicoes_dia` (0 a
-#     10); estomia com `tipo_estoma` (colostomy | ileostomy | urostomy |
-#     other); coluna do outro programa preenchida, faltando ou fora da lista →
+#   - o perfil (SupplyPrograms::Profile): diabetes com `tipo_insulina`,
+#     `aplicacoes_dia` e `medicoes_dia` (0 a 10); estomia com `tipo_estoma`;
+#     coluna do outro programa preenchida, faltando ou fora da lista →
 #     `invalid_profile`;
 #   - `validade` ISO (AAAA-MM-DD), `> hoje` e `<= hoje >> 12` (no fuso da
 #     cidade, quem chama passa o `today`); senão `invalid_validity`;
@@ -37,10 +39,16 @@ module SupplyEnrollmentImports
   module Validator
     CODES = %w[invalid_program invalid_cpf invalid_cns person_not_found citizen_not_verified identifier_conflict invalid_cid10
                cid_not_in_program invalid_profile invalid_validity unit_unknown enrollment_exists duplicate_line].freeze
+    # Q29: valor da planilha → enum interno.
     PROGRAMS = { "diabetes" => "diabetes", "estomia" => "ostomy" }.freeze
+    LISTED = {
+      "insulin_type" => { "nph" => "nph", "regular" => "regular", "analogica" => "analog", "nenhuma" => "none" }.freeze,
+      "stoma_type" => { "colostomia" => "colostomy", "ileostomia" => "ileostomy", "urostomia" => "urostomy", "outro" => "other" }.freeze
+    }.freeze
     PROFILE_COLUMNS = { "insulin_type" => :tipo_insulina, "applications_per_day" => :aplicacoes_dia, "measurements_per_day" => :medicoes_dia,
                         "stoma_type" => :tipo_estoma }.freeze
-    LISTED = %w[insulin_type stoma_type].freeze
+    # Valor fora da lista: nunca casa com o catálogo (o Profile recusa).
+    UNLISTED = :unlisted
     PER_DAY = /\A\d{1,2}\z/
     DATE = SupplyPrograms::DraftInput::DATE
     MAX_VALIDITY_MONTHS = Supplies::Catalog::VALIDITY_MONTHS.max
@@ -133,13 +141,14 @@ module SupplyEnrollmentImports
       [ code, [] ]
     end
 
-    # As colunas preenchidas do perfil, com as contagens por dia como inteiro.
+    # As colunas preenchidas do perfil: os valores da lista já no enum interno
+    # (Q29) e as contagens por dia como inteiro.
     def profile_raw(row)
       PROFILE_COLUMNS.each_with_object({}) do |(key, column), raw|
         text = row[column]
         next if text.nil?
 
-        raw[key] = if LISTED.include?(key) then text.downcase
+        raw[key] = if LISTED.key?(key) then LISTED.fetch(key).fetch(text.downcase, UNLISTED)
                    elsif text.match?(PER_DAY) then text.to_i
                    else text
                    end

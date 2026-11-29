@@ -13,10 +13,11 @@
 # desfazer (Q12) e sem lista: a tela abre a importação que acabou de enviar.
 #
 # O arquivo chega em base64 num corpo JSON (filtrado do log). Acima de 2 MB
-# decodificados (ou de 5.000 linhas) → 422 `file_too_large` (A13; o 413 do
-# FAILURE_STATUS é o do saldo inicial). Nenhuma resposta traz o arquivo, o
-# hash dele, o CPF, o CNS, o CID nem o perfil: a linha só tem a situação, os
-# códigos e a inscrição que gerou. As linhas paginam pela ordem da planilha
+# decodificados (ou de 5.000 linhas) → 413 `file_too_large`, como no saldo
+# inicial (FAILURE_STATUS). Nenhuma resposta traz o arquivo, o
+# hash dele, o CPF, o CNS, o CID nem o perfil: a linha só tem o número, a
+# situação e os códigos. Nenhum dado do paciente achado no banco (nem o id da
+# inscrição), por isso sem trilha `person_viewed!` (Q30). As linhas paginam pela ordem da planilha
 # (`before` é o cursor opaco de continuação, `next_before` na resposta).
 module Pharmacy
   class SupplyEnrollmentImportsController < BaseController
@@ -82,14 +83,7 @@ module Pharmacy
       render_import
     end
 
-    # A13: o arquivo grande demais é 422 nesta importação.
-    def render_failure(result)
-      return file_too_large if result.reason == :file_too_large
-
-      super
-    end
-
-    def file_too_large = render(json: { error: "file_too_large", path: "file_base64" }, status: :unprocessable_entity)
+    def file_too_large = render(json: { error: "file_too_large", path: "file_base64" }, status: :payload_too_large)
 
     def decode(raw)
       Base64.strict_decode64(raw)
@@ -119,7 +113,7 @@ module Pharmacy
       rows = scope.order(:line).limit(limit + 1).to_a
       page = rows.first(limit)
       render status: status, json: summary(@import).merge(
-        report: @import.report, rows: page.map { |row| row.slice(:line, :status, :error_codes, :supply_enrollment_id) },
+        report: @import.report, rows: page.map { |row| row.slice(:line, :status, :error_codes) },
         next_before: rows.size > limit ? Cursor.encode([ page.last.line ]) : nil
       )
     end

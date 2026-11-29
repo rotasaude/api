@@ -83,6 +83,47 @@ RSpec.describe SupplyEnrollmentImports::Apply, type: :model do
     expect(import.report).to include("rows_applied" => 1, "rows_error" => 1, "errors_by_code" => { "enrollment_exists" => 1 })
   end
 
+  # O caminho do savepoint (rulings Apply): a ativa do mesmo paciente e
+  # programa entra depois do Validator.check e da conferência sob a trava, logo
+  # antes do INSERT. O índice único parcial recusa, o savepoint desfaz só a
+  # inscrição e a linha vira `enrollment_exists`; as outras entram.
+  it "ativa que entra entre a conferência e o INSERT → RecordNotUnique no savepoint, `enrollment_exists`; o resto entra" do
+    racer, free = Array.new(2) { registry_patient! }
+    import = upload!([ line(cpf: racer.cpf), line(cpf: free.cpf) ])
+    raced = nil
+    allow(SupplyEnrollment).to receive(:exists?).and_wrap_original do |original, *args, **kwargs|
+      conditions = kwargs.presence || args.first
+      if raced.nil? && conditions.is_a?(Hash) && conditions[:patient_id] == racer.id && conditions[:status] == "active"
+        raced = supply_enrollment!(patient: racer, program: "diabetes", quotas: [])
+        next false
+      end
+      original.call(*args, **kwargs)
+    end
+
+    expect(apply!(import)).to be_ok
+
+    expect(raced).to be_present
+    expect(rows(import).pluck(:line, :status, :error_codes)).to eq([ [ 2, "error", [ "enrollment_exists" ] ], [ 3, "applied", [] ] ])
+    expect(SupplyEnrollment.where(patient_id: racer.id).pluck(:id)).to eq([ raced.id ])
+    expect(SupplyEnrollment.where(patient_id: free.id).sole.origin).to eq("import")
+    expect(SupplyEnrollmentEvent.pluck(:supply_enrollment_id)).to eq([ SupplyEnrollment.find_by!(patient_id: free.id).id ])
+    expect(DomainEvent.where(name: "supply_enrollment.opened").count).to eq(1)
+    expect(import.reload).to have_attributes(status: "applied", rows_valid: 1)
+  end
+
+  it "o par deixou de estar validado entre o upload e o apply → a linha `citizen_not_verified`, sem paciente; o resto entra" do
+    citizen = verified_citizen!(81)
+    other = registry_patient!
+    import = upload!([ line(cpf: citizen.cpf), line(cpf: other.cpf) ])
+    citizen.update_columns(verification_level: "declared")
+
+    expect(apply!(import)).to be_ok
+
+    expect(rows(import).pluck(:status, :error_codes)).to eq([ [ "error", [ "citizen_not_verified" ] ], [ "applied", [] ] ])
+    expect(Patient.where(cpf: citizen.cpf)).to be_empty
+    expect(SupplyEnrollment.sole.patient_id).to eq(other.id)
+  end
+
   it "o paciente que ganhou o CNS da linha depois do upload → `identifier_conflict`, nada gravado da linha" do
     owner, other = Array.new(2) { registry_patient! }
     cns = valid_cns(951)

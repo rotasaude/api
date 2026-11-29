@@ -26,7 +26,7 @@ RSpec.describe "Farmácia — importação dos pacientes dos programas", type: :
   let(:csv) do
     [ header_line,
       [ "diabetes", patient.cpf, patient.cns, "E11.9", "nph", "2", "3", "", (today >> 6).iso8601, "2384299" ].join(";"),
-      [ "estomia", citizen.cpf, "", "N185", "", "", "", "ileostomy", (today >> 3).iso8601, "2384299" ].join(";"),
+      [ "estomia", citizen.cpf, "", "N185", "", "", "", "ileostomia", (today >> 3).iso8601, "2384299" ].join(";"),
       [ "diabetes", valid_cpf(9_961), "", "E11.9", "nph", "2", "3", "", (today >> 6).iso8601, "9999999" ].join(";") ]
       .join("\r\n") + "\r\n"
   end
@@ -51,9 +51,9 @@ RSpec.describe "Farmácia — importação dos pacientes dos programas", type: :
       "report" => { "rows_valid" => 2, "rows_applied" => 0, "rows_error" => 1, "errors_by_code" => { "person_not_found" => 1, "unit_unknown" => 1 } },
       "next_before" => nil
     )
-    expect(body["rows"]).to eq([ { "line" => 2, "status" => "valid", "error_codes" => [], "supply_enrollment_id" => nil },
-                                 { "line" => 3, "status" => "valid", "error_codes" => [], "supply_enrollment_id" => nil },
-                                 { "line" => 4, "status" => "error", "error_codes" => %w[person_not_found unit_unknown], "supply_enrollment_id" => nil } ])
+    expect(body["rows"]).to eq([ { "line" => 2, "status" => "valid", "error_codes" => [] },
+                                 { "line" => 3, "status" => "valid", "error_codes" => [] },
+                                 { "line" => 4, "status" => "error", "error_codes" => %w[person_not_found unit_unknown] } ])
     expect(SupplyEnrollment.count).to eq(0)
 
     get "/pharmacy/supply_enrollment_imports/#{body['id']}"
@@ -71,7 +71,7 @@ RSpec.describe "Farmácia — importação dos pacientes dos programas", type: :
       .to eq([ [ "diabetes", patient.id, "import", [] ],
                [ "ostomy", created.id, "import", [ { "rule_id" => SupplyQuotaRule.active.sole.id, "group" => "ostomy_bag", "quantity" => 60,
                                                      "period_days" => 30 } ] ] ])
-    expect(applied["rows"].map { |row| row["supply_enrollment_id"] }.compact).to match_array(SupplyEnrollment.pluck(:id))
+    expect(SupplyEnrollmentImportRow.where(status: "applied").pluck(:supply_enrollment_id)).to match_array(SupplyEnrollment.pluck(:id))
   end
 
   it "apply sem step-up → 401 mfa_required, nada gravado" do
@@ -105,6 +105,28 @@ RSpec.describe "Farmácia — importação dos pacientes dos programas", type: :
     expect(response.body).to eq("programa;cpf;cns;cid10;tipo_insulina;aplicacoes_dia;medicoes_dia;tipo_estoma;validade;cnes_unidade\r\n")
   end
 
+  # Q30: sem trilha `person_viewed!` porque o relatório nunca mostra dado do
+  # paciente achado no banco: a linha só tem o número, a situação e os códigos.
+  it "o relatório não traz campo nem dado do paciente; nenhuma trilha nominal" do
+    stepped_up!(admin)
+    upload
+    id = json_body["id"]
+    bodies = [ json_body ]
+    get "/pharmacy/supply_enrollment_imports/#{id}"
+    bodies << json_body
+    act(id, "apply", 2)
+    bodies << json_body
+    bodies.each do |body|
+      expect(body.keys).to match_array(%w[id status version rows_total rows_valid created_at applied_at uploaded_by report rows next_before])
+      expect(body["rows"].map(&:keys).uniq).to eq([ %w[line status error_codes] ])
+      text = body.to_json
+      expect(text).not_to include("patient", "full_name", "display_name", "enrollment_id")
+      expect(text).not_to include(*SupplyEnrollment.pluck(:id))
+      [ patient, Patient.find_by!(cpf: citizen.cpf) ].each { |found| expect(text).not_to include(found.id, found.full_name) }
+    end
+    expect(DomainEvent.where(name: "clinical_record.viewed")).to be_empty
+  end
+
   it "o relatório não traz CPF, CNS nem CID (nem o arquivo)" do
     stepped_up!(admin)
     encoded = Base64.strict_encode64(csv)
@@ -115,12 +137,12 @@ RSpec.describe "Farmácia — importação dos pacientes dos programas", type: :
     shown = response.body
     act(id, "apply", 2)
     [ created, shown, response.body ].each do |text|
-      expect(text).not_to include(patient.cpf, patient.cns, citizen.cpf, valid_cpf(9_961), "E11", "N185", "ileostomy", "nph")
+      expect(text).not_to include(patient.cpf, patient.cns, citizen.cpf, valid_cpf(9_961), "E11", "N185", "ileostomia", "ileostomy", "nph")
       expect(text).not_to include(encoded, header_line, "file_data", "file_sha256")
     end
   end
 
-  it "latin-1, base64 inválido → 422 invalid_file; acima de 2 MB → 422 file_too_large; nada gravado" do
+  it "latin-1, base64 inválido → 422 invalid_file; acima de 2 MB → 413 file_too_large (como no saldo inicial); nada gravado" do
     sign_in_as(admin)
     upload(File.binread(Rails.root.join("spec/fixtures/supply_enrollment_imports/latin1.csv")))
     expect([ response.status, json_body ]).to eq([ 422, { "error" => "invalid_file", "path" => "file_base64" } ])
@@ -128,9 +150,12 @@ RSpec.describe "Farmácia — importação dos pacientes dos programas", type: :
     expect([ response.status, json_body ]).to eq([ 422, { "error" => "invalid_file", "path" => "file_base64",
                                                          "problems" => [ { "path" => "file_base64", "error" => "invalid_file" } ] } ])
     upload("#{header_line}\n".ljust(SupplyEnrollmentImports::Reader::MAX_BYTES + 1, "x"))
-    expect([ response.status, json_body ]).to eq([ 422, { "error" => "file_too_large", "path" => "file_base64" } ])
+    expect([ response.status, json_body ]).to eq([ 413, { "error" => "file_too_large", "path" => "file_base64" } ])
     upload("#{header_line}\n".ljust(3 * 1024 * 1024, "x"))
-    expect([ response.status, json_body ]).to eq([ 422, { "error" => "file_too_large", "path" => "file_base64" } ])
+    expect([ response.status, json_body ]).to eq([ 413, { "error" => "file_too_large", "path" => "file_base64" } ])
+    line = [ "diabetes", patient.cpf, "", "E11.9", "nph", "2", "3", "", (today >> 6).iso8601, "2384299" ].join(";")
+    upload("#{header_line}\n" + ("#{line}\n" * (SupplyEnrollmentImports::Reader::MAX_ROWS + 1)))
+    expect([ response.status, json_body ]).to eq([ 413, { "error" => "file_too_large", "path" => "file_base64" } ])
     expect(SupplyEnrollmentImport.count).to eq(0)
   end
 

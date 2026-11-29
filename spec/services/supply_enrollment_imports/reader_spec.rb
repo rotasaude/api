@@ -25,7 +25,7 @@ RSpec.describe SupplyEnrollmentImports::Reader, type: :service do
     expect(excel.payload[:rows]).to eq(ok.payload[:rows])
     expect(ok.payload[:rows].map { |row| row.slice(:line, :programa, :cns, :cid10, :tipo_estoma) })
       .to eq([ { line: 2, programa: "diabetes", cns: nil, cid10: "E11", tipo_estoma: nil },
-               { line: 3, programa: "estomia", cns: "741300090100009", cid10: "Z933", tipo_estoma: "colostomy" },
+               { line: 3, programa: "estomia", cns: "741300090100009", cid10: "Z933", tipo_estoma: "colostomia" },
                { line: 4, programa: "diabetes", cns: "741300090200003", cid10: "E10.9", tipo_estoma: nil } ])
     expect(ok.payload[:rows].first.keys).to eq(%i[line] + described_class::HEADER.map(&:to_sym))
   end

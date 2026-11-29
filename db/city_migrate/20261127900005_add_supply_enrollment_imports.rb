@@ -10,7 +10,9 @@
 #     error | applied) com os códigos e a inscrição que ela gerou. Nada do que
 #     foi lido (CPF, CNS, CID, perfil): o apply relê a linha do arquivo.
 # Triggers em db/city_triggers.sql (bloco "Módulo 27 — importação dos
-# pacientes"; o dump não representa trigger). Irreversível.
+# pacientes"; o dump não representa trigger): nada some, salvo as linhas da
+# importação descartada sem linha aplicada (retenção de 7 dias, Q30).
+# Irreversível.
 class AddSupplyEnrollmentImports < ActiveRecord::Migration[8.1]
   # Espelhos de SupplyEnrollmentImport::STATUSES, SupplyEnrollmentImportRow::STATUSES
   # e SupplyEnrollmentImports::Reader::MAX_ROWS no dia desta migração (a

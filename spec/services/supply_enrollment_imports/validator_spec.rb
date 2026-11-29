@@ -26,7 +26,7 @@ RSpec.describe SupplyEnrollmentImports::Validator, type: :service do
       medicoes_dia: "3", tipo_estoma: nil, validade: (today >> 6).iso8601, cnes_unidade: "2384299" }.merge(over)
   end
 
-  def ostomy(**over) = row(programa: "estomia", cid10: "N185", tipo_insulina: nil, aplicacoes_dia: nil, medicoes_dia: nil, tipo_estoma: "ileostomy", **over)
+  def ostomy(**over) = row(programa: "estomia", cid10: "N185", tipo_insulina: nil, aplicacoes_dia: nil, medicoes_dia: nil, tipo_estoma: "ileostomia", **over)
   def check(*rows) = described_class.call(rows: rows, today: today)
   # Cada linha numa conferência própria (o mesmo paciente em várias linhas daria duplicate_line).
   def codes(*rows) = rows.map { |row| check(row).sole.error_codes }
@@ -94,8 +94,35 @@ RSpec.describe SupplyEnrollmentImports::Validator, type: :service do
     expect(codes(row(cid10: "I10"), ostomy(line: 3, cid10: "I10"))).to eq([ [ "cid_not_in_program" ], [] ])
   end
 
+  # Q29: os valores da planilha em português, sem acento (sem caixa), viram os enums internos.
+  {
+    [ :tipo_insulina, "nph" ] => { "insulin_type" => "nph" }, [ :tipo_insulina, "regular" ] => { "insulin_type" => "regular" },
+    [ :tipo_insulina, "analogica" ] => { "insulin_type" => "analog" }, [ :tipo_insulina, "nenhuma" ] => { "insulin_type" => "none" },
+    [ :tipo_insulina, "NPH" ] => { "insulin_type" => "nph" },
+    [ :tipo_estoma, "colostomia" ] => { "stoma_type" => "colostomy" }, [ :tipo_estoma, "ileostomia" ] => { "stoma_type" => "ileostomy" },
+    [ :tipo_estoma, "urostomia" ] => { "stoma_type" => "urostomy" }, [ :tipo_estoma, "outro" ] => { "stoma_type" => "other" }
+  }.each do |(column, value), expected|
+    it "#{column} #{value} → #{expected.values.first}" do
+      line = column == :tipo_estoma ? ostomy(tipo_estoma: value) : row(tipo_insulina: value)
+      result = check(line).sole
+      expect(result.error_codes).to eq([])
+      expect(result.profile).to include(expected)
+    end
+  end
+
+  it "programa diabetes → diabetes, estomia → ostomy; o enum interno e o valor com acento na planilha → invalid_program" do
+    expect([ check(row).sole.program, check(ostomy).sole.program ]).to eq(%w[diabetes ostomy])
+    expect(codes(row(programa: "ostomy"), ostomy(programa: "ostomia"), row(programa: "diabétes"))).to eq([ [ "invalid_program" ] ] * 3)
+  end
+
+  it "o enum interno ou o valor com acento no perfil → invalid_profile" do
+    expect(codes(row(tipo_insulina: "analog"), row(tipo_insulina: "none"), row(tipo_insulina: "analógica"),
+                 ostomy(tipo_estoma: "colostomy"), ostomy(tipo_estoma: "other")))
+      .to eq([ [ "invalid_profile" ] ] * 5)
+  end
+
   it "invalid_profile (fora de 0 a 10, coluna do outro programa, coluna que falta, valor fora da lista)" do
-    expect(codes(row(aplicacoes_dia: "11"), row(line: 3, tipo_estoma: "ileostomy"), row(line: 4, medicoes_dia: nil),
+    expect(codes(row(aplicacoes_dia: "11"), row(line: 3, tipo_estoma: "ileostomia"), row(line: 4, medicoes_dia: nil),
                  row(line: 5, tipo_insulina: "lenta"), ostomy(line: 6, tipo_estoma: nil)))
       .to eq([ [ "invalid_profile" ] ] * 5)
   end
