@@ -32,6 +32,9 @@ SimpleCov.start do
   add_group "Lib", "lib"
 end
 
+# Mapa de cobertura por spec (só ativo com RS_COVERAGE_MAP=1).
+require_relative "support/coverage_map"
+
 RSpec.configure do |config|
   # rspec-expectations config goes here. You can use an alternate
   # assertion/expectation library such as wrong or the stdlib/minitest
