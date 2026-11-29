@@ -125,12 +125,13 @@ RSpec.describe Billing::FromSupply, type: :model do
       first = deliver([ line(bag, bag_lot, "40") ], billing: false)
       expect(described_class.call(first)).to eq(created: 1, skipped: 0)
 
-      second = deliver([ line(bag, bag_lot, "20"), line(bag, bag_lot, "1") ], billing: false)
+      # Duas linhas iguais: com o relógio parado, a ordem dos itens (created_at, id)
+      # é a do uuid; 40 + 15 cabe, 40 + 15 + 15 estoura, seja qual for a primeira.
+      second = deliver([ line(bag, bag_lot, "15"), line(bag, bag_lot, "15") ], billing: false)
       logged = capture_skips
       expect(described_class.call(second)).to eq(created: 1, skipped: 1)
-      over = second.items.find_by!(quantity: 1)
-      expect(PerformedProcedure.where(source: "supply").pluck(:quantity)).to contain_exactly(40, 20)
-      expect(PerformedProcedure.where(dispensation_item_id: over.id)).not_to exist
+      expect(PerformedProcedure.where(source: "supply").pluck(:quantity)).to contain_exactly(40, 15)
+      over = second.items.reject { |item| PerformedProcedure.exists?(dispensation_item_id: item.id) }.sole
       expect(logged).to eq([ skip_line(second, over, "sigtap_max_quantity") ])
     end
 
