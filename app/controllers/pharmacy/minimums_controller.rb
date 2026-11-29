@@ -15,8 +15,13 @@ module Pharmacy
     def update
       return render_error(:location_inactive, :conflict) unless @location.active
 
-      result = SaveMinimums.call(location: @location, rows: body_param("minimums"), by: Current.user)
-      return render_failure(result) if result.failure?
+      supplies = Supplies::Gate.usable?(Current.city)
+      result = SaveMinimums.call(location: @location, rows: body_param("minimums"), by: Current.user, supplies: supplies)
+      if result.failure?
+        return render(json: { error: "feature_disabled", feature: result.details[:feature] }, status: :forbidden) if result.reason == :feature_disabled
+
+        return render_failure(result)
+      end
 
       render json: { minimums: minimums_json }
     end
