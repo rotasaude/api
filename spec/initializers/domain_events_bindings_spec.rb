@@ -845,8 +845,8 @@ RSpec.describe "home visit bindings (ADR 0052)" do
 
   # Módulo 27 insumos, Task 9 (contrato §9): inscrição aberta, renovada e
   # encerrada na consulta; só ids (supply_enrollment_id, consultation_id, user_id).
-  it "declares supply_enrollment.opened, renewed and closed with no consumer" do
-    %w[supply_enrollment.opened supply_enrollment.renewed supply_enrollment.closed].each do |name|
+  it "declares supply_enrollment.opened, renewed, closed and inactivated with no consumer" do
+    %w[supply_enrollment.opened supply_enrollment.renewed supply_enrollment.closed supply_enrollment.inactivated].each do |name|
       expect(Supplies::Catalog::DOMAIN_EVENTS).to include(name)
       expect(DomainEvents.registry.keys).to include(name)
       expect(DomainEvents.registry[name]).to be_empty

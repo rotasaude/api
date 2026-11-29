@@ -414,6 +414,8 @@ Rails.application.config.to_prepare do
   DomainEvents.bind "supply_enrollment.opened", to: []
   DomainEvents.bind "supply_enrollment.renewed", to: []
   DomainEvents.bind "supply_enrollment.closed", to: []
+  # Inativação em 180 dias (Task 15, SupplyPrograms::InactivateJob): só o id.
+  DomainEvents.bind "supply_enrollment.inactivated", to: []
   # Andamento do comodato (Task 14): emprestado, devolvido, trocado (um por
   # empréstimo) e perdido; só ids e a situação (device_loan_id, status,
   # user_id) — nunca o boletim, o serial nem o paciente —, sem consumidor.
