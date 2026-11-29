@@ -475,7 +475,11 @@ RSpec.describe "Invariantes do atendimento: o CPF nunca vai na URL", type: :requ
       # Pedidos de regulação da consulta (módulo 26a; contrato §3): só o id da consulta; paciente, CID e justificativa só no corpo da resposta.
       "/attendance/consultations/:id/regulation_requests",
       # Módulo 32a (contrato §8, Q7): locais de chamada da unidade; só health_unit_id, sem dado da pessoa.
-      "/attendance/call_locations" ]
+      "/attendance/call_locations",
+      # Módulo 27 insumos (contrato §3): só ids (paciente/inscrição); CID e perfil só no corpo da resposta.
+      "/attendance/patients/:id/supply_enrollments",
+      # Módulo 27 insumos (contrato §3): só ids (paciente/inscrição); CID e perfil só no corpo da resposta.
+      "/attendance/supply_enrollments/:id" ]
   end
 
   def attendance_routes
