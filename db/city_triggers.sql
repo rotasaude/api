@@ -2542,6 +2542,18 @@ BEGIN
   IF NEW.catalog_item_id IS DISTINCT FROM (SELECT catalog_item_id FROM stock_lots WHERE id = NEW.stock_lot_id) THEN
     RAISE EXCEPTION 'dispensation_items: catalog_item_id differs from the lot';
   END IF;
+  -- Módulo 27 insumos (pré-voo A5): o material do catálogo da plataforma
+  -- também é cópia do lote; e a linha de insumo só entra na dispensação por
+  -- inscrição, que só leva linha de insumo. Lidos por to_jsonb: as colunas só
+  -- nascem na 20261127900001 (lote) e na 20261127900002 (item e dispensação).
+  IF (to_jsonb(NEW) ->> 'supply_catalog_item_id') IS DISTINCT FROM
+     (SELECT to_jsonb(l) ->> 'supply_catalog_item_id' FROM stock_lots l WHERE l.id = NEW.stock_lot_id) THEN
+    RAISE EXCEPTION 'dispensation_items: supply_catalog_item_id differs from the lot';
+  END IF;
+  IF ((to_jsonb(NEW) ->> 'supply_catalog_item_id') IS NOT NULL) IS DISTINCT FROM
+     ((SELECT to_jsonb(d) ->> 'supply_enrollment_id' FROM dispensations d WHERE d.id = NEW.dispensation_id) IS NOT NULL) THEN
+    RAISE EXCEPTION 'dispensation_items: a supply line belongs only to an enrollment dispensation, and only supply lines to it';
+  END IF;
   RETURN NEW;
 END;
 $fn$ LANGUAGE plpgsql;
@@ -2636,9 +2648,19 @@ BEGIN
     EXECUTE 'DROP TRIGGER IF EXISTS stock_movements_reencryption_only ON stock_movements';
     EXECUTE 'CREATE TRIGGER stock_movements_reencryption_only BEFORE UPDATE OR DELETE ON stock_movements
       FOR EACH ROW EXECUTE FUNCTION rota_reencryption_only(''reason'')';
+    -- Módulo 27 insumos (pré-voo A10): quem retira (20261127900002) também
+    -- é regravado pela re-cifra. A lista com colunas que ainda não existem é
+    -- inofensiva (jsonb - chave ausente).
     EXECUTE 'DROP TRIGGER IF EXISTS dispensations_reencryption_only ON dispensations';
     EXECUTE 'CREATE TRIGGER dispensations_reencryption_only BEFORE UPDATE OR DELETE ON dispensations
-      FOR EACH ROW EXECUTE FUNCTION rota_reencryption_only(''notification_number'')';
+      FOR EACH ROW EXECUTE FUNCTION rota_reencryption_only(''notification_number'', ''collector_name'', ''collector_document'')';
+    -- Módulo 27 insumos (pré-voo A10): o item dispensado deixa o só-acréscimo
+    -- puro pela re-cifra do motivo da exceção de cota (20261127900002); o
+    -- resto segue recusado.
+    EXECUTE 'DROP TRIGGER IF EXISTS dispensation_items_append_only ON dispensation_items';
+    EXECUTE 'DROP TRIGGER IF EXISTS dispensation_items_reencryption_only ON dispensation_items';
+    EXECUTE 'CREATE TRIGGER dispensation_items_reencryption_only BEFORE UPDATE OR DELETE ON dispensation_items
+      FOR EACH ROW EXECUTE FUNCTION rota_reencryption_only(''quota_override_reason'')';
     EXECUTE 'DROP TRIGGER IF EXISTS external_prescriptions_reencryption_only ON external_prescriptions';
     EXECUTE 'CREATE TRIGGER external_prescriptions_reencryption_only BEFORE UPDATE OR DELETE ON external_prescriptions
       FOR EACH ROW EXECUTE FUNCTION rota_reencryption_only(''notification_number'')';
@@ -2657,7 +2679,7 @@ BEGIN
     EXECUTE 'DROP TRIGGER IF EXISTS stock_location_staff_guard ON stock_location_staff';
     EXECUTE 'CREATE TRIGGER stock_location_staff_guard BEFORE UPDATE OR DELETE ON stock_location_staff
       FOR EACH ROW EXECUTE FUNCTION rota_stock_location_staff_guard()';
-    FOREACH item IN ARRAY ARRAY['stock_lots', 'stock_entries', 'stock_openings', 'dispensation_items'] LOOP
+    FOREACH item IN ARRAY ARRAY['stock_lots', 'stock_entries', 'stock_openings'] LOOP
       EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', item || '_append_only', item);
       EXECUTE format('CREATE TRIGGER %I BEFORE UPDATE OR DELETE ON %I FOR EACH ROW EXECUTE FUNCTION rota_append_only()',
                      item || '_append_only', item);
@@ -5592,6 +5614,96 @@ BEGIN
       EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', item || '_no_delete', item);
       EXECUTE format('CREATE TRIGGER %I BEFORE DELETE ON %I FOR EACH ROW EXECUTE FUNCTION rota_no_delete()',
                      item || '_no_delete', item);
+      EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', item || '_append_only_truncate', item);
+      EXECUTE format('CREATE TRIGGER %I BEFORE TRUNCATE ON %I FOR EACH STATEMENT EXECUTE FUNCTION rota_append_only()',
+                     item || '_append_only_truncate', item);
+    END IF;
+  END LOOP;
+END
+$do$;
+
+-- Módulo 27 — insumos: programas (plano, Task 7; contrato §3 e §4; Q7, Q8;
+-- pré-voo A16). As regras de cota são só de acréscimo (D8): a troca do
+-- conjunto marca replaced_at (e quem trocou) nas antigas, de NULL a valor, uma
+-- vez; nada mais muda e nada some. A inscrição nunca some; paciente, programa,
+-- origem, consulta de abertura e quem abriu nunca mudam; encerrada, congela
+-- (closed_in_consultation_id só de NULL a valor, no encerramento). A16: todo
+-- UPDATE sobe `version` em exatamente 1 (concorrência otimista dos comandos:
+-- consulta, farmácia, inativação, importação), salvo dois casos: o que muda só
+-- last_withdrawal_at (com o updated_at do Rails), gravado pela retirada, e a
+-- re-cifra (rota.reencrypting), que regrava só o cifrado (CID, perfil, motivo
+-- da exceção, laudo externo). Os eventos da inscrição são só acréscimo.
+-- TRUNCATE recusado nas três.
+CREATE OR REPLACE FUNCTION rota_supply_quota_rule_guard() RETURNS trigger AS $fn$
+DECLARE
+  moving text[] := ARRAY['replaced_at', 'replaced_by_user_id'];
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'supply_quota_rules: DELETE refused';
+  END IF;
+  IF (to_jsonb(NEW) - moving) IS DISTINCT FROM (to_jsonb(OLD) - moving) THEN
+    RAISE EXCEPTION 'supply_quota_rules: only replaced_at and replaced_by_user_id change';
+  END IF;
+  IF OLD.replaced_at IS NOT NULL OR NEW.replaced_at IS NULL THEN
+    RAISE EXCEPTION 'supply_quota_rules: a rule is replaced once';
+  END IF;
+  RETURN NEW;
+END;
+$fn$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION rota_supply_enrollment_guard() RETURNS trigger AS $fn$
+DECLARE
+  sealed text[] := ARRAY['cid10', 'profile', 'override_reason', 'external_report'];
+  withdrawal text[] := ARRAY['last_withdrawal_at', 'updated_at'];
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'supply_enrollments: DELETE refused';
+  END IF;
+  IF current_setting('rota.reencrypting', true) = 'on' AND (to_jsonb(NEW) - sealed) = (to_jsonb(OLD) - sealed) THEN
+    RETURN NEW;
+  END IF;
+  IF ROW(NEW.id, NEW.patient_id, NEW.program, NEW.origin, NEW.opened_in_consultation_id, NEW.opened_by_user_id, NEW.created_at)
+     IS DISTINCT FROM ROW(OLD.id, OLD.patient_id, OLD.program, OLD.origin, OLD.opened_in_consultation_id, OLD.opened_by_user_id, OLD.created_at) THEN
+    RAISE EXCEPTION 'supply_enrollments: patient, program, origin, opening consultation and author never change';
+  END IF;
+  IF OLD.status = 'closed' THEN
+    RAISE EXCEPTION 'supply_enrollments: a closed enrollment never changes';
+  END IF;
+  IF OLD.closed_in_consultation_id IS NOT NULL AND NEW.closed_in_consultation_id IS DISTINCT FROM OLD.closed_in_consultation_id THEN
+    RAISE EXCEPTION 'supply_enrollments: closed_in_consultation_id only fills once';
+  END IF;
+  -- A16: só a retirada passa sem subir a versão; o resto sobe exatamente 1.
+  IF (to_jsonb(NEW) - withdrawal) = (to_jsonb(OLD) - withdrawal) THEN
+    RETURN NEW;
+  END IF;
+  IF NEW.version IS DISTINCT FROM OLD.version + 1 THEN
+    RAISE EXCEPTION 'supply_enrollments: UPDATE refused (version must rise by 1)';
+  END IF;
+  RETURN NEW;
+END;
+$fn$ LANGUAGE plpgsql;
+
+DO $do$
+DECLARE
+  item text;
+BEGIN
+  IF to_regclass('public.supply_quota_rules') IS NOT NULL THEN
+    EXECUTE 'DROP TRIGGER IF EXISTS supply_quota_rules_guard ON supply_quota_rules';
+    EXECUTE 'CREATE TRIGGER supply_quota_rules_guard BEFORE UPDATE OR DELETE ON supply_quota_rules
+      FOR EACH ROW EXECUTE FUNCTION rota_supply_quota_rule_guard()';
+  END IF;
+  IF to_regclass('public.supply_enrollments') IS NOT NULL THEN
+    EXECUTE 'DROP TRIGGER IF EXISTS supply_enrollments_guard ON supply_enrollments';
+    EXECUTE 'CREATE TRIGGER supply_enrollments_guard BEFORE UPDATE OR DELETE ON supply_enrollments
+      FOR EACH ROW EXECUTE FUNCTION rota_supply_enrollment_guard()';
+  END IF;
+  IF to_regclass('public.supply_enrollment_events') IS NOT NULL THEN
+    EXECUTE 'DROP TRIGGER IF EXISTS supply_enrollment_events_append_only ON supply_enrollment_events';
+    EXECUTE 'CREATE TRIGGER supply_enrollment_events_append_only BEFORE UPDATE OR DELETE ON supply_enrollment_events
+      FOR EACH ROW EXECUTE FUNCTION rota_append_only()';
+  END IF;
+  FOREACH item IN ARRAY ARRAY['supply_quota_rules', 'supply_enrollments', 'supply_enrollment_events'] LOOP
+    IF to_regclass('public.' || item) IS NOT NULL THEN
       EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', item || '_append_only_truncate', item);
       EXECUTE format('CREATE TRIGGER %I BEFORE TRUNCATE ON %I FOR EACH STATEMENT EXECUTE FUNCTION rota_append_only()',
                      item || '_append_only_truncate', item);

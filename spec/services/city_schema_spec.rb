@@ -122,7 +122,9 @@ RSpec.describe CitySchema do
                              "external_prescriptions_reencryption_only", "external_prescription_items_reencryption_only",
                              "stock_transfers_guard", "stock_transfer_items_guard", "stock_adjustments_guard", "stock_location_staff_guard",
                              "dispensation_items_lot_item",
-                             *%w[stock_entries dispensation_items].map { |t| "#{t}_append_only" },
+                             # Módulo 27 insumos (A10): o item dispensado passou à re-cifra do motivo da exceção.
+                             "dispensation_items_reencryption_only",
+                             *%w[stock_entries].map { |t| "#{t}_append_only" },
                              *%w[stock_locations stock_minimums pharmacy_settings].map { |t| "#{t}_no_delete" },
                              *tables.map { |t| "#{t}_append_only_truncate" })
   end
@@ -186,6 +188,24 @@ RSpec.describe CitySchema do
 
     expect(source).to include("supply_catalog_item_id differs from the lot")
     expect(schema_fingerprint(TEST_CITY_B_DATABASE)[:triggers].map { |(_table, tgname, _def)| tgname }).to include("stock_movements_balance")
+  end
+
+  # Módulo 27 insumos (Task 7; pré-voo A5, A10, A16): as guardas das regras
+  # de cota e da inscrição, o só-acréscimo dos eventos, o truncate recusado
+  # nas três; o item dispensado troca o só-acréscimo pela re-cifra do motivo
+  # da exceção, e o guarda do item confere o material do lote.
+  it "loads the 27 supply programs triggers into a database restored from the dump" do
+    names = schema_fingerprint(TEST_CITY_B_DATABASE)[:triggers].map { |(_table, tgname, _def)| tgname }
+    tables = %w[supply_quota_rules supply_enrollments supply_enrollment_events]
+
+    expect(names).to include("supply_quota_rules_guard", "supply_enrollments_guard", "supply_enrollment_events_append_only",
+                             "dispensation_items_reencryption_only", "dispensations_reencryption_only",
+                             *tables.map { |t| "#{t}_append_only_truncate" })
+    expect(names).not_to include("dispensation_items_append_only")
+    source = ScratchDatabases.superuser(TEST_CITY_B_DATABASE) do |c|
+      c.exec("SELECT prosrc FROM pg_proc WHERE proname = 'rota_dispensation_item_insert_guard'").getvalue(0, 0)
+    end
+    expect(source).to include("supply_catalog_item_id differs from the lot")
   end
 
   # Módulo 28 (ADR 0046): o dump não representa trigger; um banco de cidade

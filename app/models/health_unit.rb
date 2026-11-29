@@ -32,6 +32,10 @@ class HealthUnit < ApplicationRecord
 
   # ADR 0045: `dispenses` marca a unidade com farmácia (local de estoque
   # `unit`, Pharmacy::SaveLocation). Padrão falso.
+  # Módulo 27 insumos (contrato §6): `ostomy_service` marca o ponto de
+  # atenção à pessoa estomizada (nunca a UBS), com o profissional responsável
+  # (só no ponto). Padrão falso.
+  belongs_to :ostomy_responsible_professional, class_name: "Professional", optional: true
 
   # ADR 0023: onde a unidade FICA (pode não estar entre os bairros que atende).
   belongs_to :neighborhood, optional: true
@@ -76,6 +80,10 @@ class HealthUnit < ApplicationRecord
   validates :caps_modality, absence: true, unless: :caps?
   validates :service_classification, format: { with: SERVICE_CLASSIFICATION }, allow_nil: true, if: :caps?
   validates :service_classification, absence: true, unless: :caps?
+  # Espelho de ck_health_units_ostomy.
+  validates :ostomy_service, inclusion: { in: [ true, false ] }
+  validates :ostomy_service, exclusion: { in: [ true ] }, if: -> { kind == "ubs" }
+  validates :ostomy_responsible_professional_id, absence: true, unless: :ostomy_service
 
   scope :active_units, -> { where(active: true).order(:name) }
 

@@ -71,7 +71,7 @@ RSpec.describe ReencryptionJob do
                                          DiseaseNotification DiseaseNotificationEvent
                                          RegulationRequest RegulationRequestEvent RegulationAuthorization
                                          StockMovement StockTransferItem StockAdjustment StockExternalExit BnafarRecord OpeningImport ExternalPrescription
-                                         ExternalPrescriptionItem Dispensation
+                                         ExternalPrescriptionItem Dispensation DispensationItem SupplyEnrollment
                                          DentalTreatmentPlan DentalTreatmentPlanItem DentalProsthesisStage
                                          Immunization RndsOutboxEntry VialOpening StockLotBlock
                                          TransportDriver TransportSeries TransportTrip TransportTripPassenger
@@ -154,6 +154,43 @@ RSpec.describe ReencryptionJob do
     cells.zip(before).each { |cell, old| expect(raw.call(*cell)).not_to eq(old), "#{cell[0]}.#{cell[1]} não foi re-cifrado" }
     expect([ plan.reload.cancel_reason, item.reload.cancel_reason, stage.reload.reason ])
       .to eq([ "Paciente mudou de cidade", "Dente extraído antes da restauração", "Paciente desistiu da prótese" ])
+  end
+
+  # Módulo 27 insumos (Task 7; pré-voo A10, A16): a inscrição (guarda da
+  # versão), a dispensação e o item dispensado (re-cifra só do cifrado) aceitam
+  # a regravação das 7 colunas novas sob a marca da re-cifra, sem subir a versão.
+  it "re-cifra a inscrição, quem retira e o motivo da exceção de cota sem esbarrar nos triggers" do
+    supplies_city!
+    location = unit_location!
+    keeper = pharmacy_admin!
+    strip = supply_item!(group: "glucose_strip")
+    lot = supply_lot!(location, item: strip)
+    report = { "professional_name" => "Dra. Beltrana", "council" => "CRM", "council_state" => "PR", "council_number" => "12345",
+               "issued_on" => Time.zone.today.iso8601 }
+    enrollment = supply_enrollment!(patient: registry_patient!, program: "diabetes", quotas: [], origin: "external_report", external_report: report,
+                                    cid10: "E119", override_reason: "Hipoglicemias noturnas frequentes")
+    enrollment.update!(status: "closed", version: 2)
+    dispensation = Dispensation.create!(stock_location: location, patient: enrollment.patient, supply_enrollment: enrollment, dispensed_by_user: keeper,
+                                        dispensed_by_role: "pharmacist", dispensed_at: Time.current, collector_name: "Rita Ribeiro",
+                                        collector_document: "12.345.678-9")
+    line = DispensationItem.create!(dispensation: dispensation, stock_lot: lot, supply_catalog_item_id: strip.id, supply_group: "glucose_strip",
+                                    quantity: 10, quota_override_reason: "Viagem de 60 dias", override_by_user: keeper)
+    raw = ->(table, column, id) { ApplicationRecord.connection.select_value("SELECT #{column} FROM #{table} WHERE id = #{ApplicationRecord.connection.quote(id)}") }
+    cells = [ [ "supply_enrollments", "cid10", enrollment.id ], [ "supply_enrollments", "profile", enrollment.id ],
+              [ "supply_enrollments", "override_reason", enrollment.id ], [ "supply_enrollments", "external_report", enrollment.id ],
+              [ "dispensations", "collector_name", dispensation.id ], [ "dispensations", "collector_document", dispensation.id ],
+              [ "dispensation_items", "quota_override_reason", line.id ] ]
+    before = cells.map { |cell| raw.call(*cell) }
+
+    stats = call_body(only: %i[supply_enrollment dispensation dispensation_item])
+
+    expect(stats).to eq("SupplyEnrollment" => 1, "Dispensation" => 1, "DispensationItem" => 1)
+    cells.zip(before).each { |cell, old| expect(raw.call(*cell)).not_to eq(old), "#{cell[0]}.#{cell[1]} não foi re-cifrado" }
+    enrollment.reload
+    expect([ enrollment.cid10, enrollment.profile, enrollment.override_reason, enrollment.external_report, enrollment.version ])
+      .to eq([ "E119", SuppliesHelpers::SUPPLY_PROFILES["diabetes"], "Hipoglicemias noturnas frequentes", report, 2 ])
+    expect([ dispensation.reload.collector_name, dispensation.collector_document, line.reload.quota_override_reason ])
+      .to eq([ "Rita Ribeiro", "12.345.678-9", "Viagem de 60 dias" ])
   end
 
   # Módulo 24a (ADR 0042): versões só acréscimo e cadastro saído congelado

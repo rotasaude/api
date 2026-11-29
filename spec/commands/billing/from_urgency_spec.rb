@@ -226,7 +226,7 @@ RSpec.describe Billing::FromUrgency do
 
   describe "banco (900006)" do
     it "a migração espelha as fontes do modelo" do
-      expect(AddUrgencyBillingSource::SOURCES).to eq(PerformedProcedure::SOURCES)
+      expect(AddUrgencyBillingSource::SOURCES).to eq(PerformedProcedure::SOURCES - %w[supply])
       expect(PerformedProcedure::SOURCES).to include("urgency")
     end
 
