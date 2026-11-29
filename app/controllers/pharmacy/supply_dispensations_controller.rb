@@ -14,9 +14,16 @@
 # override_code_invalid (com `path`; Q24: nunca 401), sozinhas. O código TOTP
 # do farmacêutico, como nas rotas de MFA e login, vale 10 tentativas em 3
 # minutos (429 too_many_requests): por usuário E por farmacêutico alvo (dois
-# auxiliares não dividem os chutes). Só a requisição com `override.code` conta. O catálogo dos materiais e o
-# `procedure_billing` são lidos AQUI, fora da transação. Sem trilha nova: a
-# lista das inscrições (GET /pharmacy/supply_enrollments) já deixou.
+# auxiliares não dividem os chutes). Só a requisição com `override.code` conta.
+# Q24: a chave dos dois baldes leva a cidade; o `pharmacist_user_id` que não é
+# uuid cai no balde do próprio usuário na cidade (nunca num balde único da
+# plataforma). Cada override_code_invalid grava a auditoria de plataforma
+# `supply_dispensation.override_rejected` só com ids (a cidade, quem tentou, o
+# farmacêutico alvo quando uuid, a inscrição e o local; nunca o código), AQUI,
+# depois da recusa: fora da transação que o comando desfaz. O catálogo dos
+# materiais e o `procedure_billing` são lidos AQUI, fora da transação. Sem
+# trilha nova: a lista das inscrições (GET /pharmacy/supply_enrollments) já
+# deixou.
 module Pharmacy
   class SupplyDispensationsController < BaseController
     PRELOAD = Json::DISPENSATION_PRELOAD
@@ -25,7 +32,7 @@ module Pharmacy
                             with: -> { render json: { error: "too_many_requests" }, status: :too_many_requests } }.freeze
 
     before_action :require_supplies!
-    rate_limit name: "pharmacy_supply_override_code_user", by: -> { Current.user&.id || request.remote_ip }, **OVERRIDE_CODE_LIMIT
+    rate_limit name: "pharmacy_supply_override_code_user", by: -> { override_user_key }, **OVERRIDE_CODE_LIMIT
     rate_limit name: "pharmacy_supply_override_code_pharmacist", by: -> { override_pharmacist_key }, **OVERRIDE_CODE_LIMIT
 
     def create
@@ -45,7 +52,10 @@ module Pharmacy
       result = DispenseSupplies.call(location: location, enrollment: enrollment, items: items, collector: body_param("collector"),
                                      override: body_param("override"), by: Current.user, role: role_at(location), catalog: catalog,
                                      billing: Billing::Gate.enabled?(Current.city), now: Time.current)
-      return render_failure(result) if result.failure?
+      if result.failure?
+        override_rejected!(enrollment, location) if result.reason == :override_code_invalid
+        return render_failure(result)
+      end
 
       saved = Dispensation.includes(*PRELOAD).find(result.payload.fetch(:dispensation).id)
       render json: Json.dispensation(saved, catalog: catalog, patient: Patient.find(saved.patient_id)), status: :created
@@ -59,10 +69,26 @@ module Pharmacy
       override.is_a?(Hash) && !override["code"].nil?
     end
 
-    # O farmacêutico alvo do código (só um uuid vira chave; o resto cai numa só).
+    # Os baldes do teto, na cidade (Q24): o usuário (ou o IP) e o farmacêutico
+    # alvo; o alvo que não é uuid vai no balde do usuário.
+    def override_user_key = "#{Current.city.id}:#{Current.user&.id || request.remote_ip}"
+
     def override_pharmacist_key
-      id = body_param("override")["pharmacist_user_id"]
-      uuid?(id) ? id : "invalid"
+      id = override_pharmacist_id
+      id ? "#{Current.city.id}:#{id}" : "#{override_user_key}:invalid"
+    end
+
+    def override_pharmacist_id
+      override = body_param("override")
+      id = override.is_a?(Hash) ? override["pharmacist_user_id"] : nil
+      uuid?(id) ? id : nil
+    end
+
+    # Q24: o código errado registrado, só com ids e fora da transação desfeita.
+    def override_rejected!(enrollment, location)
+      Platform.audit("supply_dispensation.override_rejected",
+                     city_id: Current.city.id, user_id: Current.user.id, pharmacist_user_id: override_pharmacist_id,
+                     enrollment_id: enrollment.id, location_id: location.id)
     end
 
     def require_supplies!

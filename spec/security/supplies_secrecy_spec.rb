@@ -116,10 +116,10 @@ module SuppliesSecrecy
                   "GET /pharmacy/device_loans", "GET /pharmacy/dispensations", "GET /pharmacy/supply_enrollment_imports/:id",
                   "GET /attendance/patients/:id/supply_enrollments", "GET /attendance/timeline" ].freeze
 
-  # §9 e R18: os nomes de Platform.audit do módulo, num lugar só. A onda final
-  # acrescenta aqui `supply_dispensation.override_rejected` (nome aprovado pelo
-  # coordenador), junto com a chamada e o R18.
-  AUDIT_NAMES = %w[supply_catalog.imported].freeze
+  # §9 e R18: os nomes de Platform.audit do módulo, num lugar só. O
+  # `supply_dispensation.override_rejected` (Q24; nome aprovado pelo
+  # coordenador) é o código errado da exceção, só com ids.
+  AUDIT_NAMES = %w[supply_catalog.imported supply_dispensation.override_rejected].freeze
   MAINTENANCE_AUDIT_NAMES = %w[maintenance.supply_catalog.imported].freeze
   R18_NAMES = (AUDIT_NAMES + MAINTENANCE_AUDIT_NAMES).freeze
   MODULE_GLOBS = %w[
@@ -504,7 +504,7 @@ RSpec.describe "Sigilo dos insumos — cenário de ponta a ponta", type: :reques
       setup_events.concat(DomainEvent.pluck(:id) - before)
       result
     end
-    platform_events_before = PlatformEvent.count
+    platform_events_before = PlatformEvent.pluck(:id)
 
     log = capture_log do
       # 1. As regras de cota dos dois programas e o modelo do comodato (municipal_admin com step-up).
@@ -636,12 +636,15 @@ RSpec.describe "Sigilo dos insumos — cenário de ponta a ponta", type: :reques
     end
 
     ids[:pharmacist] = pharmacist.id
+    ids[:assistant] = assistant.id
+    ids[:farmacia] = farmacia.id
+    ids[:city] = city.id
     ids[:consultation] = draft.id
     ids[:draft_items_after] = raw(Consultation, "draft_items", draft.id)
 
     { ids: ids, log: log, responses: responses, refusals: refusals, setup_events: setup_events, cells: cells, raw_files: raw_files,
       file_data: [ raw(SupplyEnrollmentImport, "file_data", ids[:import]), raw(SupplyEnrollmentImport, "file_data", ids[:discard]) ],
-      platform_events: PlatformEvent.count - platform_events_before, encoded: encoded, csv_lines: csv_lines + [ bad_line ],
+      platform_events: PlatformEvent.where.not(id: platform_events_before).map { |event| [ event.name, event.payload ] }, encoded: encoded, csv_lines: csv_lines + [ bad_line ],
       patient_id: patient.id, imported: imported,
       people: [ patient, csv_patient ].flat_map { |person| [ *s.cpf_forms(person.cpf), person.cns ] } +
               [ csv_pair.cpf, discard_pair.cpf, unknown_cpf ].flat_map { |cpf| s.cpf_forms(cpf) } }
@@ -918,8 +921,17 @@ RSpec.describe "Sigilo dos insumos — cenário de ponta a ponta", type: :reques
       expect(hits.reject { |cell, marker| allowed.fetch(cell, []).include?(marker) }).to be_empty
     end
 
-    it "nenhum Platform.audit durante o cenário" do
-      expect(scenario[:platform_events]).to eq(0)
+    # Q24: o único registro de plataforma do cenário é o do código errado da
+    # exceção, só com ids (nunca o código, o motivo ou quem retira).
+    it "o único Platform.audit do cenário é o supply_dispensation.override_rejected do código errado, só com ids" do
+      ids = scenario[:ids]
+      expect(scenario[:platform_events]).to eq(
+        [ [ "supply_dispensation.override_rejected",
+            { "city_id" => ids[:city], "user_id" => ids[:assistant], "pharmacist_user_id" => ids[:pharmacist],
+              "enrollment_id" => ids[:diabetes], "location_id" => ids[:farmacia] } ] ]
+      )
+      text = scenario[:platform_events].to_json
+      expect(secrecy.found(text, secrecy::TEXTS + ids[:codes] + scenario[:people])).to be_empty
     end
   end
 end
@@ -990,6 +1002,8 @@ RSpec.describe "Sigilo dos insumos — Platform.audit e DomainEvents.publish na 
     end
     imported = audits.find { |_, call| name_of(call) == "supply_catalog.imported" }
     expect(keys_of(imported.last)).to contain_exactly("release_id", "added", "changed", "removed")
+    rejected = audits.find { |_, call| name_of(call) == "supply_dispensation.override_rejected" }
+    expect(keys_of(rejected.last)).to contain_exactly("city_id", "user_id", "pharmacist_user_id", "enrollment_id", "location_id")
     app_audits = Dir[Rails.root.join("{app,lib}/**/*.{rb,rake}").to_s].sum { |file| calls(file, :audit, "Platform").size }
     expect(app_audits).to be > audits.size # controle: a varredura acha os Platform.audit da plataforma
 
