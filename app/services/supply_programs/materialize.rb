@@ -24,7 +24,8 @@ module SupplyPrograms
       return nil if lines.empty?
 
       SupplyEnrollment.where(patient_id: patient.id).order(:id).lock.pluck(:id)
-      checked = DraftInput.call(lines, consultation: consultation, rules: rules, on: Time.zone.today)
+      # O mesmo instante da gravação: a validade é revalidada no dia de `now`, no fuso da cidade.
+      checked = DraftInput.call(lines, consultation: consultation, rules: rules, on: now.in_time_zone.to_date)
       return checked if checked.failure?
 
       checked.payload[:items].each_with_index do |line, index|

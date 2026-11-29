@@ -66,6 +66,20 @@ RSpec.describe Consultations::SaveDraft do
       expect(consultation.draft_items).not_to have_key("supply_programs")
     end
 
+    # Q22: desligado, `[]` (ou nenhum bloco) limpa o bloco; qualquer linha segue 403.
+    it "desligado: `[]` limpa o bloco gravado; uma linha → 403 `feature_disabled`" do
+      programs_on!
+      expect(save(draft_body("supply_programs" => programs))).to be_ok
+      programs_on!(false)
+      result = save({ "supply_programs" => programs })
+      expect([ result.reason, result.details ]).to eq([ :feature_disabled, { feature: "supply_programs" } ])
+      expect(consultation.reload.draft_items["supply_programs"].size).to eq(1)
+      expect(save({ "plan" => "sem o bloco" })).to be_ok
+      expect(save({ "supply_programs" => [] })).to be_ok
+      expect(consultation.reload.draft_items["supply_programs"]).to eq([])
+      expect(consultation.plan).to eq("sem o bloco")
+    end
+
     it "o `PATCH` responde `supply_programs[0].quotas` com a cota calculada, e a `quotas` do cliente é ignorada (Q7)" do
       programs_on!
       result = save(draft_body("supply_programs" => programs))

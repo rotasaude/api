@@ -103,6 +103,28 @@ RSpec.describe "Inscrições nos programas de insumos (prontuário)", type: :req
     end
   end
 
+  # Q22: com `supply_programs` desligado, o PATCH com `[]` limpa o bloco (200)
+  # e a consulta finaliza; com uma linha, 403.
+  it "desligado: PATCH com `[]` → 200 e o bloco limpo; com uma linha → 403; a consulta finaliza" do
+    line = { "action" => "open", "program" => "ostomy", "cid10" => "N390", "profile" => { "stoma_type" => "colostomy" },
+             "valid_until" => (Time.zone.today >> 6).iso8601, "preferred_unit_id" => unit.id }
+    sign_in_as(doctor)
+    json_patch "/attendance/consultations/#{draft.id}", draft_body.merge("supply_programs" => [ line ])
+    expect(response).to have_http_status(:ok)
+    Platform::Features.set!(city: City.find_by!(slug: TEST_CITY_A.slug), key: SupplyPrograms::Gate::KEY, enabled: false, maintainer: ledi_maintainer!)
+    CityCatalog.reset_cache!
+    json_post "/attendance/consultations/#{draft.id}/finalize", outcome: { outcome: "discharged" }
+    expect([ response.status, json_body ]).to eq([ 403, { "error" => "feature_disabled", "feature" => "supply_programs" } ])
+    json_patch "/attendance/consultations/#{draft.id}", "supply_programs" => [ line ]
+    expect([ response.status, json_body ]).to eq([ 403, { "error" => "feature_disabled", "feature" => "supply_programs" } ])
+    json_patch "/attendance/consultations/#{draft.id}", "supply_programs" => []
+    expect(response).to have_http_status(:ok)
+    expect(json_body["supply_programs"]).to eq([])
+    json_post "/attendance/consultations/#{draft.id}/finalize", outcome: { outcome: "discharged" }
+    expect(response).to have_http_status(:ok)
+    expect(SupplyEnrollment.where(program: "ostomy")).to be_empty
+  end
+
   it "códigos da consulta: `enrollment_exists` 409 e `enroller_not_allowed` 403 (A13)" do
     line = { "action" => "open", "program" => "diabetes", "cid10" => "E119", "valid_until" => (Time.zone.today >> 6).iso8601,
              "profile" => { "insulin_type" => "none", "applications_per_day" => 0, "measurements_per_day" => 2 }, "preferred_unit_id" => unit.id }

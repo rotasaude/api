@@ -8,6 +8,7 @@
 # Módulo 27 (Valor 5, D4; Q7): o bloco `supply_programs` (SupplyPrograms::DraftInput)
 # com o interruptor e as regras de cota lidos fora da transação; a lista
 # substitui draft_items["supply_programs"], cada linha com a cota calculada.
+# Q22: com o interruptor desligado, `[]` limpa o bloco; uma linha → 403.
 module Consultations
   class SaveDraft
     def self.call(consultation:, params:, by:)
@@ -15,10 +16,13 @@ module Consultations
       # O37: lido fora da transação (nenhuma leitura de interruptor no savepoint).
       return Result.fail(:feature_disabled, details: { feature: DentalCare::Gate::KEY }) if consultation.dental? && !DentalCare::Gate.usable?(Current.city)
 
+      # Q22: desligado, só `[]` passa (limpa o bloco, para o rascunho não ficar preso); qualquer linha → 403.
       if params.key?("supply_programs")
-        return Result.fail(:feature_disabled, details: { feature: SupplyPrograms::Gate::KEY }) unless SupplyPrograms::Gate.usable?(Current.city)
-
-        supply_rules = SupplyPrograms::DraftInput.active_rules
+        if SupplyPrograms::Gate.usable?(Current.city)
+          supply_rules = SupplyPrograms::DraftInput.active_rules
+        elsif params["supply_programs"] != []
+          return Result.fail(:feature_disabled, details: { feature: SupplyPrograms::Gate::KEY })
+        end
       end
 
       ApplicationRecord.transaction do
