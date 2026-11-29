@@ -563,6 +563,9 @@ Rails.application.routes.draw do
     delete "admin/locations/:id/staff", to: "admin/staff#destroy"
     get    "admin/settings",            to: "admin/settings#show"
     patch  "admin/settings",            to: "admin/settings#update"
+    # Regras de cota dos programas de insumos (módulo 27, Task 8): municipal_admin, escrita com step-up.
+    get    "admin/supply_quota_rules",   to: "admin/supply_quota_rules#show"
+    put    "admin/supply_quota_rules",   to: "admin/supply_quota_rules#update"
     # Meus locais, mínimos por local e busca de item no catálogo.
     get    "locations",                 to: "locations#index"
     get    "locations/:id/minimums",    to: "minimums#show"

@@ -21,7 +21,7 @@ module Pharmacy
                        already_reconciled: :conflict, same_user: :forbidden, missing_role: :forbidden,
                        controlled_requires_pharmacist: :forbidden, free_text_requires_pharmacist: :forbidden,
                        not_found: :not_found, prescription_not_found: :not_found,
-                       catalog_unavailable: :service_unavailable }.freeze
+                       supply_quota_rules_changed: :conflict, catalog_unavailable: :service_unavailable }.freeze
     DEFAULT_LIMIT = Catalog::DEFAULT_LIMIT
     MAX_LIMIT = Catalog::MAX_LIMIT
     KEY_PATH_MAX = 64
