@@ -113,6 +113,8 @@ RSpec.describe "Esquema dos programas de insumos (módulo 27)", type: :model do
         expect(text).not_to include("nph")
         expect(text).not_to include("Hipoglicemias")
       end
+      # Task 7 m1: o programa (diabetes ou estomia) também é dado de saúde: só o id.
+      expect([ reloaded.inspect, reloaded.to_s, reloaded.pretty_inspect.chomp ]).to all(eq("#<SupplyEnrollment id=#{row.id}>"))
     end
 
     it "DELETE de inscrição, evento ou regra → trigger; o evento nunca muda; TRUNCATE recusado" do
