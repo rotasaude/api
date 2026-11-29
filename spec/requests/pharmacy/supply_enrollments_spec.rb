@@ -6,9 +6,13 @@ require "rails_helper"
 # paciente com o saldo do ciclo de cada cota (GET ?patient_id=, nominal, com
 # trilha, sem CID, perfil nem laudo). Review Focus 4: com uma ativa do
 # programa (inclusive a que entra depois da leitura, antes da trava, ou no
-# índice único), 409 `enrollment_exists` e nada gravado.
+# índice único), 409 `enrollment_exists` e nada gravado. Relógio fixo
+# (travel_to) em todo exemplo: a validade, o laudo e o ciclo saem de `now`.
 RSpec.describe "Farmácia — inscrição pelo laudo externo e saldos", type: :request do
   include ActiveSupport::Testing::TimeHelpers
+
+  def now = Time.zone.local(2026, 11, 25, 10)
+  around { |example| travel_to(now) { example.run } }
 
   before do
     city = supplies_city!
@@ -24,8 +28,9 @@ RSpec.describe "Farmácia — inscrição pelo laudo externo e saldos", type: :r
   let!(:farmacia) { unit_location!(unit) }
   let(:pharmacist) { pharmacy_staff!(farmacia, "pharmacist") }
   let(:assistant) { pharmacy_staff!(farmacia, "pharmacy_assistant") }
-  let(:patient) { pharmacy_consultation!.patient }
-  let(:today) { Time.zone.today }
+  let(:consultation) { pharmacy_consultation! }
+  let(:patient) { consultation.patient }
+  let(:today) { now.to_date }
   let(:report) do
     { "professional_name" => "Dra. Helena Prado", "council" => "CRM", "council_state" => "PR", "council_number" => "123456",
       "issued_on" => (today - 3).iso8601 }
@@ -164,20 +169,18 @@ RSpec.describe "Farmácia — inscrição pelo laudo externo e saldos", type: :r
       expect([ SupplyEnrollmentEvent.count, events(%w[supply_enrollment.opened clinical_record.viewed]).count ]).to eq([ 0, 0 ])
     end
 
-    it "inativa do programa → reativada: mesmo id, `version` +1, a origem fica, laudo e cota novos, evento `renewed`" do
-      inactive = supply_enrollment!(patient: patient, program: "diabetes", quotas: [], status: "inactive", activated_at: 200.days.ago,
-                                    valid_until: today - 10)
+    it "inativa do programa → reativada: mesmo id, `version` +1, a origem fica, laudo e cota novos, sem a consulta da renovação antiga, evento `renewed`" do
+      inactive = supply_enrollment!(patient: patient, program: "diabetes", quotas: [], status: "inactive", activated_at: now - 200.days,
+                                    valid_until: today - 10, renewed_in_consultation: consultation)
       closed = supply_enrollment!(patient: patient, program: "ostomy", quotas: [])
       closed.update!(status: "closed", version: 2)
-      freeze_time do
-        sign_in_as(pharmacist)
-        enroll
-        expect(response).to have_http_status(:created)
-        expect(json_body).to include("id" => inactive.id, "status" => "active", "version" => 2, "quotas" => computed,
-                                     "valid_until" => (today >> 3).iso8601)
-        expect(inactive.reload).to have_attributes(status: "active", origin: "import", cid10: "E119", external_report: report,
-                                                   activated_at: Time.current, version: 2)
-      end
+      sign_in_as(pharmacist)
+      enroll
+      expect(response).to have_http_status(:created)
+      expect(json_body).to include("id" => inactive.id, "status" => "active", "version" => 2, "quotas" => computed,
+                                   "valid_until" => (today >> 3).iso8601)
+      expect(inactive.reload).to have_attributes(status: "active", origin: "import", cid10: "E119", external_report: report,
+                                                 activated_at: now, version: 2, renewed_in_consultation_id: nil)
       expect(SupplyEnrollment.count).to eq(2)
       expect(inactive.events.sole).to have_attributes(kind: "renewed", origin: "external_report", user_id: pharmacist.id)
       expect(events("supply_enrollment.renewed").sole.payload).to eq("supply_enrollment_id" => inactive.id, "consultation_id" => nil,
@@ -204,12 +207,12 @@ RSpec.describe "Farmácia — inscrição pelo laudo externo e saldos", type: :r
     end
 
     it "traz o saldo do ciclo e `expired`; grava trilha; sem CID, perfil nem laudo; encerrada fica fora" do
-      withdraw!(60, at: 3.days.ago)
+      withdraw!(60, at: now - 3.days)
       inactive = supply_enrollment!(patient: patient, program: "ostomy", quotas: [ { "rule_id" => nil, "group" => "ostomy_bag", "quantity" => 60, "period_days" => 30 } ],
-                                    status: "inactive", valid_until: today - 1, activated_at: 200.days.ago)
+                                    status: "inactive", valid_until: today - 1, activated_at: now - 200.days)
       closed = supply_enrollment!(patient: patient, program: "ostomy", quotas: [])
       closed.update!(status: "closed", version: 2)
-      start = (Time.current - 3.days).to_date
+      start = today - 3
 
       sign_in_as(assistant)
       get "/pharmacy/supply_enrollments?patient_id=#{patient.id}"

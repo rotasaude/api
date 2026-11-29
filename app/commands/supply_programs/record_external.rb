@@ -10,7 +10,8 @@
 # SupplyPrograms::Materialize; a Task 11 segue a mesma). Sob a trava: ativa do
 # programa → `enrollment_exists` (409); `inactive` do programa → reativa (CID,
 # perfil, cota, validade, unidade e laudo novos, `activated_at` agora, `version`
-# + 1, A16; a `origin` fica; evento `renewed`); senão cria `origin:
+# + 1, A16; a `origin` fica; `renewed_in_consultation_id` volta a nulo, porque
+# a renovação agora é do laudo; evento `renewed`); senão cria `origin:
 # external_report` (evento `opened`). A gravação roda num savepoint: outra ativa
 # no índice único parcial (a consulta, por exemplo) → `enrollment_exists`, e
 # nada fica gravado. Um supply_enrollment_events, um evento de domínio (só ids)
@@ -105,7 +106,8 @@ module SupplyPrograms
     end
 
     def reactivate!(enrollment, values, now)
-      enrollment.update!(status: "active", activated_at: now, version: enrollment.version + 1, override_reason: nil, **clinical(values))
+      enrollment.update!(status: "active", activated_at: now, version: enrollment.version + 1, override_reason: nil, renewed_in_consultation_id: nil,
+                         **clinical(values))
       enrollment
     end
 

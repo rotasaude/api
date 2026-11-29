@@ -10,6 +10,9 @@
 # = quantity`, `period_start`/`period_end` nulos — a sobra não acumula. A
 # devolução abate a retirada original, que fica no ciclo dela. Soma todas as
 # unidades (decisão 16). Não muda o Pharmacy::Dispensed do medicamento.
+# Q23: a conta é em DATAS no fuso da cidade (`in_time_zone` no Time.zone que o
+# CityConnection.with põe), nunca em instantes: a retirada das 23h30 locais
+# conta naquele dia local; o ciclo do dia 1 vai até o dia 30 inclusive.
 module SupplyPrograms
   module Balance
     Cycle = Data.define(:quantity, :delivered, :available, :period_start, :period_end)
