@@ -118,6 +118,26 @@ RSpec.describe Consultations::Finalize, type: :model do
     expect(SupplyEnrollment.count).to eq(0)
   end
 
+  # A15 (revisão, m1): sem o savepoint, a colisão abortaria a transação de
+  # quem chama, e a consulta seguinte levantaria PG::InFailedSqlTransaction.
+  it "colisão no índice único dentro da transação de quem chama: a consulta seguinte ainda roda (A15)" do
+    draft!([ open_line ])
+    allow(SupplyPrograms::DraftInput).to receive(:call).and_wrap_original do |original, *args, **kwargs|
+      original.call(*args, **kwargs).tap { supply_enrollment!(patient: patient, program: "diabetes", quotas: []) }
+    end
+    result = nil
+    count = nil
+    ApplicationRecord.transaction(requires_new: true) do
+      result = SupplyPrograms::Materialize.call(consultation: consultation.reload, patient: patient, by: doctor,
+                                                rules: SupplyPrograms::DraftInput.active_rules)
+      count = Consultation.count
+      raise ActiveRecord::Rollback
+    end
+    expect([ result.reason, result.details ]).to eq([ :enrollment_exists, { path: "supply_programs[0].program" } ])
+    expect(count).to eq(1)
+    expect(SupplyEnrollment.count).to eq(0)
+  end
+
   it "falha no `Attendances::Close` desfaz a inscrição" do
     draft!([ open_line ])
     inactive = create_unit("UPA Norte", kind: "upa", active: false)
