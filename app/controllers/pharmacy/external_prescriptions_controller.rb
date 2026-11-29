@@ -47,7 +47,7 @@ module Pharmacy
       return {} unless items.is_a?(Array)
 
       ids = items.first(Catalog::MAX_EXTERNAL_ITEMS).filter_map { |row| row["catalog_item_id"] if row.is_a?(Hash) && uuid?(row["catalog_item_id"]) }
-      Json.catalog_for(ids)
+      Json.medication_catalog_for(ids)
     end
 
     def view(record, patient, catalog, settings, today)

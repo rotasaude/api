@@ -15,6 +15,10 @@
 # da rede de frio): `receipts` num `vaccine_room` → 403 missing_role, antes do
 # papel. O inventário inicial da sala é só do `room_lead` (traduzido para
 # `stock_keeper`; a técnica, `pharmacy_assistant`, não passa).
+#
+# Módulo 27 insumos (Q9): a linha pode trazer `supply_catalog_item_id` (o
+# material do catálogo da plataforma); o interruptor `pharmacy_supplies` é lido
+# AQUI, fora da transação, e vai ao comando como `supplies:`.
 module Pharmacy
   class EntriesController < BaseController
     RECEIPT_KINDS = %w[invoice donation].freeze
@@ -57,22 +61,26 @@ module Pharmacy
       items = body_param("items")
       # Módulo 27b: o interruptor do envio é lido AQUI, fora da transação da cidade.
       required = ::Bnafar::Gate.required_for?(Current.city, @location)
+      supplies = Supplies::Gate.usable?(Current.city)
       result = RecordEntry.call(location: @location, kind: kind, document: body_param("document"), items: items, by: Current.user,
-                                catalog: catalog_for(items), bnafar_required: required)
+                                catalog: catalog_for(items), bnafar_required: required, supplies: supplies)
       return render_failure(result) if result.failure?
 
       entry = result.payload.fetch(:entry)
       movements = result.payload.fetch(:movements)
-      catalog = Json.catalog_for(movements.map(&:catalog_item_id))
+      catalog = Json.catalog_for(movements.map(&:item_id))
       render json: Json.entry(entry, movements: movements, catalog: catalog), status: :created
     end
 
-    # Itens do catálogo das linhas, numa consulta (só os ids que parecem uuid e
-    # só as primeiras linhas: o resto o comando recusa por tamanho).
+    # Itens dos catálogos das linhas, uma consulta por catálogo (só os ids que
+    # parecem uuid e só as primeiras linhas: o resto o comando recusa por
+    # tamanho): o medicamento e o material.
     def catalog_for(items)
       return {} unless items.is_a?(Array)
 
-      ids = items.first(Catalog::MAX_ENTRY_ITEMS).filter_map { |row| row["catalog_item_id"] if row.is_a?(Hash) && uuid?(row["catalog_item_id"]) }
+      ids = items.first(Catalog::MAX_ENTRY_ITEMS).flat_map do |row|
+        row.is_a?(Hash) ? row.values_at("catalog_item_id", "supply_catalog_item_id").select { |id| uuid?(id) } : []
+      end
       Json.catalog_for(ids)
     end
   end

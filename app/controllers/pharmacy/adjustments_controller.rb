@@ -125,7 +125,7 @@ module Pharmacy
 
     # <adjustment> de cada um, com o catálogo lido numa consulta só.
     def present_many(adjustments)
-      catalog = Json.catalog_for(adjustments.map { |adjustment| adjustment.stock_lot.catalog_item_id })
+      catalog = Json.catalog_for(adjustments.map { |adjustment| adjustment.stock_lot.item_id })
       adjustments.map { |adjustment| Json.adjustment(adjustment, catalog: catalog) }
     end
   end

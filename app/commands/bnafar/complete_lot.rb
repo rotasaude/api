@@ -25,7 +25,7 @@ module Bnafar
       attrs = attrs.transform_keys(&:to_s)
       problems = shape_problems(attrs, domain)
       fields, parse_problems = LotFields.parse(attrs, prefix: "", stock_domain: domain, required: false, vmp_code: vmp_of(lot, domain),
-                                                      current_anvisa: lot.anvisa_registration)
+                                                      current_anvisa: lot.anvisa_registration, supply: lot.supply?)
       problems += parse_problems
       return refuse(problems) if problems.any?
 
@@ -60,7 +60,7 @@ module Bnafar
       case domain
       when Stock::Domain::IMMUNOBIOLOGICAL then Vaccination::Immunobiologicals.find(lot.immunobiological_code)&.obm_vmp
       when Stock::Domain::VECTOR_CONTROL then nil
-      else MedicationCatalogItem.where(id: lot.catalog_item_id).pick(:vmp_code)
+      else lot.supply? ? nil : MedicationCatalogItem.where(id: lot.catalog_item_id).pick(:vmp_code)
       end
     end
 

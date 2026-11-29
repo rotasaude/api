@@ -12,9 +12,15 @@
 # Módulo 35b (Q11): o domínio vector_control abre com o vector_control ou o
 # zoonoses utilizável (VectorControl::Gate.supplies_usable?) e traz também a
 # vacina antirrábica e a coleira.
+# Módulo 27 insumos (Q9, D9): `{ q, item_kind: "supply" }` busca os materiais
+# do catálogo da plataforma (Supplies::Search) como <item> do insumo
+# (Pharmacy::Json.supply_item), com o `pharmacy_supplies` utilizável além do
+# `pharmacy` (senão 403 feature_disabled com a chave). Outro `item_kind`, ou
+# `item_kind` junto com `domain` → 422 path `item_kind`.
 module Pharmacy
   class ItemsController < BaseController
     DOMAINS = [ Stock::Domain::VECTOR_CONTROL ].freeze
+    ITEM_KINDS = %w[supply].freeze
 
     skip_before_action :require_pharmacy!
     before_action :require_search_feature!
@@ -25,6 +31,7 @@ module Pharmacy
       q = body_param("q")
       return render_refusal("q") unless q.is_a?(String) && q.length <= Catalog::SEARCH_QUERY_MAX
       return render json: { items: vector_items(q) } if domain
+      return render json: { items: supply_items(q) } if body_param("item_kind")
 
       ids = Medications::Search.call(q: q).map { |hit| hit.fetch(:id) }
       catalog = Json.catalog_for(ids)
@@ -38,11 +45,21 @@ module Pharmacy
     # O interruptor do domínio pedido (lido fora da transação da cidade).
     def require_search_feature!
       domain = body_param("domain")
+      item_kind = body_param("item_kind")
       return render_refusal("domain") unless domain.nil? || DOMAINS.include?(domain)
+      return render_refusal("item_kind") unless item_kind.nil? || (domain.nil? && ITEM_KINDS.include?(item_kind))
+      return require_supplies! if item_kind
       return require_pharmacy! if domain.nil?
       return if VectorControl::Gate.supplies_usable?(Current.city)
 
       render json: { error: "feature_disabled", feature: VectorControl::Gate::KEY }, status: :forbidden
+    end
+
+    def require_supplies!
+      require_pharmacy!
+      return if performed? || Supplies::Gate.usable?(Current.city)
+
+      render json: { error: "feature_disabled", feature: Supplies::Gate::KEY }, status: :forbidden
     end
 
     def require_pharmacy_role
@@ -56,5 +73,7 @@ module Pharmacy
         tokens.all? { |token| text.include?(token) }
       end.map { |product| Json.vector_item(product) }
     end
+
+    def supply_items(q) = Supplies::Search.call(q: q).map { |item| Json.supply_item(item, dispensing_unit: item.supply_unit) }
   end
 end

@@ -78,6 +78,16 @@ RSpec.describe Bnafar::LotFields, type: :model do
     it "produto vetorial recusa ampp_code" do
       expect(parse(complete("ampp_code" => "@x"), domain: vector).last).to eq([ { path: "items[0].ampp_code", error: "invalid_request" } ])
     end
+
+    # Módulo 27 insumos (pré-voo A7): o insumo é do domínio MEDICATION, mas
+    # nunca tem AMPP (CHECK do lote): recusa no corpo, nunca o 500 do CHECK.
+    it "insumo (supply: true) recusa ampp_code, mesmo de apresentação existente, e não exige AMPP" do
+      presentation!
+      problems = described_class.parse(complete("ampp_code" => "@brasil20038375080"), prefix: "items[0]", stock_domain: med, required: true,
+                                                                                         vmp_code: nil, supply: true).last
+      expect(problems).to eq([ { path: "items[0].ampp_code", error: "invalid_request" } ])
+      expect(described_class.parse(complete, prefix: "", stock_domain: med, required: true, vmp_code: nil, supply: true).last).to eq([])
+    end
   end
 
   describe "fabricante internacional (Q15)" do

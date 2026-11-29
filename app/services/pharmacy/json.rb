@@ -61,9 +61,20 @@ module Pharmacy
         controlled: false, controlled_list: nil }
     end
 
-    # <lot>: `catalog` é { catalog_item_id => MedicationCatalogItem } (veja
-    # `catalog_for`). A unidade de dispensação é a do LOTE, gravada na primeira
-    # entrada; `item.unit` continua sendo a da concentração. Lote de
+    # <item> do insumo (módulo 27, Q9/D9): o material do catálogo da plataforma
+    # (SupplyCatalogItem), com o CATMAT e o grupo de programa; a unidade é a de
+    # fornecimento do material e a de dispensação, a do lote (ou a do material,
+    # fora de lote). As chaves do <item> de medicamento ficam (nulas ou fixas,
+    # `vmp_code` também: N10) e entram `supply_catalog_item_id`, `item_kind` e
+    # `group`; o <item> de medicamento não muda.
+    def supply_item(item, dispensing_unit:)
+      { catalog_item_id: nil, catmat_code: item.catmat_code, supply_catalog_item_id: item.id, item_kind: "supply", name: item.description,
+        unit: item.supply_unit, dispensing_unit: dispensing_unit, group: item.group, controlled: false, controlled_list: nil, vmp_code: nil }
+    end
+
+    # <lot>: `catalog` é { item_id => MedicationCatalogItem | SupplyCatalogItem }
+    # (veja `catalog_for`; o lote de insumo pelo `supply_catalog_item_id`). A
+    # unidade de dispensação é a do LOTE, gravada na primeira entrada; `item.unit` continua sendo a da concentração. Lote de
     # imunobiológico (§15 V19): o <item> acima, o nome do fabricante pelo
     # catálogo (a `key` gravada no lote; sem achar, o nome gravado) e a
     # `manufacturer_key`; nunca o código RNDS do fabricante.
@@ -73,13 +84,19 @@ module Pharmacy
     def lot(lot, catalog:, bnafar: false)
       body = if lot.immunobiological? then immunobiological_lot(lot)
              elsif lot.vector_control? then vector_lot(lot)
+             elsif lot.supply?
+               { id: lot.id, item: supply_item(catalog.fetch(lot.supply_catalog_item_id), dispensing_unit: lot.dispensing_unit),
+                 lot_number: lot.lot_number, expires_on: lot.expires_on.iso8601, manufacturer: lot.manufacturer }
              else
                { id: lot.id, item: item(catalog.fetch(lot.catalog_item_id), dispensing_unit: lot.dispensing_unit),
                  lot_number: lot.lot_number, expires_on: lot.expires_on.iso8601, manufacturer: lot.manufacturer }
              end
       return body unless bnafar
 
-      vmp = lot.immunobiological? || lot.vector_control? ? :lookup : catalog[lot.catalog_item_id]&.vmp_code
+      vmp = if lot.immunobiological? || lot.vector_control? then :lookup
+            elsif lot.supply? then nil
+            else catalog[lot.catalog_item_id]&.vmp_code
+            end
       body.merge(bnafar: { version: lot.bnafar_version, missing: ::Bnafar::LotFields.missing(lot, vmp_code: vmp) })
     end
 
@@ -242,7 +259,17 @@ module Pharmacy
     # Os cinco parâmetros da cidade, como o contrato §3.
     def settings(setting) = Catalog::SETTING_RANGES.keys.index_with { |key| setting.public_send(key) }
 
-    # Itens do catálogo da plataforma por id, numa consulta só.
-    def catalog_for(ids) = MedicationCatalogItem.where(id: ids.compact.uniq).index_by(&:id)
+    # Itens do catálogo da plataforma por id: os medicamentos e (módulo 27) os
+    # materiais, uma consulta por catálogo (uuid: os ids nunca colidem). Quem
+    # valida uma linha confere a classe (o id de um material não é medicamento).
+    def catalog_for(ids)
+      ids = ids.compact.uniq
+      return {} if ids.empty?
+
+      medication_catalog_for(ids).merge(SupplyCatalogItem.where(id: ids).index_by(&:id))
+    end
+
+    # Só os medicamentos (rotas que não aceitam insumo: receita e dispensação).
+    def medication_catalog_for(ids) = MedicationCatalogItem.where(id: ids.compact.uniq).index_by(&:id)
   end
 end

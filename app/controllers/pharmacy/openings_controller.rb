@@ -41,7 +41,7 @@ module Pharmacy
       openings = StockOpening.where(stock_entry_id: entries.map(&:id)).group_by(&:stock_entry_id)
       imported = OpeningImportRow.where(stock_entry_id: entries.map(&:id)).distinct.pluck(:stock_entry_id).to_set
       lots = entries.flat_map { |entry| opening_movements(entry).map(&:stock_lot) }
-      catalog = Json.catalog_for(lots.map(&:catalog_item_id))
+      catalog = Json.catalog_for(lots.map(&:item_id))
       entries.map do |entry|
         marks = openings.fetch(entry.id, [])
         { stock_entry_id: entry.id, created_at: entry.created_at.iso8601,
