@@ -720,3 +720,48 @@ RSpec.describe "Regulação — prestadores e ofertas", type: :request do
     end
   end
 end
+
+# Módulo 26b, Task 4 (pré-voo B3): a oferta de alvo por laudo. Com o interruptor
+# care_regulation_apac utilizável, o SaveOffer aceita o procedimento que resolve
+# por algum de LAUDO_KINDS (a oferta não guarda o tipo); o BPA não muda.
+RSpec.describe "Regulação — oferta de alvo por laudo (26b)", type: :request do
+  let!(:city) { apac_city! }
+  let(:admin) { regulation_admin! }
+  let(:provider) { external_provider!(cnes: "3456782", name: "Clínica da Mama") }
+  let(:month) { Time.zone.today.strftime("%Y-%m") }
+
+  def offer_body(code) = { provider_id: provider.id, target_type: "procedure", target_code: code, month: month, quantity: 5 }
+  def switch!(enabled) = Platform::Features.set!(city: city, key: Regulation::ApacGate::KEY, enabled: enabled, maintainer: ledi_maintainer!)
+
+  it "oferta para `0901010014` com o interruptor ligado → 201; desligado → 422 `invalid_target`" do
+    stepped_up!(admin)
+    json_post "/regulation/admin/offers", offer_body("0901010014")
+    expect(response).to have_http_status(:created)
+    expect(json_body["target"]).to eq("type" => "procedure", "code" => "0901010014", "name" => "OCI AVALIACAO DIAGNOSTICA INICIAL DE CANCER DE MAMA")
+    %w[0305010107 0407030026 0409050083].each do |code|
+      json_post "/regulation/admin/offers", offer_body(code)
+      expect(response).to have_http_status(:created), code
+    end
+    expect(CareOffer.pluck(:target_type).uniq).to eq(%w[procedure])
+
+    # O alvo é conferido antes da repetição: desligado, o mesmo alvo é invalid_target, não duplicate_offer.
+    switch!(false)
+    %w[0901010014 0305010107 0407030026].each do |code|
+      json_post "/regulation/admin/offers", offer_body(code).merge(month: Time.zone.today.next_month.strftime("%Y-%m"))
+      expect([ response.status, json_body ]).to eq([ 422, { "error" => "invalid_target", "path" => "target_code" } ]), code
+    end
+    expect(CareOffer.count).to eq(4)
+  end
+
+  it "a do BPA não muda (ligado ou desligado); procedimento sem caminho nenhum segue recusado" do
+    stepped_up!(admin)
+    json_post "/regulation/admin/offers", offer_body("0209010037")
+    expect(response).to have_http_status(:created)
+    json_post "/regulation/admin/offers", offer_body("0101010010")
+    expect([ response.status, json_body ]).to eq([ 422, { "error" => "invalid_target", "path" => "target_code" } ])
+
+    switch!(false)
+    json_post "/regulation/admin/offers", offer_body("0301010072")
+    expect(response).to have_http_status(:created)
+  end
+end

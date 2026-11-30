@@ -116,3 +116,144 @@ RSpec.describe "Regulação — alvos", type: :request do
     expect([ response.status, json_body ]).to eq([ 403, { "error" => "feature_disabled", "feature" => "clinical_record" } ])
   end
 end
+
+# Módulo 26b, Task 4 (Valor 5, Q6; pré-voo B4, Q24, Q28): `kind` na busca e os
+# secundários compatíveis. O parâmetro da busca segue `q`; `kind` é chave a mais.
+RSpec.describe "Regulação — alvos por laudo (26b)", type: :request do
+  include ActiveSupport::Testing::TimeHelpers
+
+  let!(:city) { apac_city! }
+  let(:doctor) { doctor!(create_unit("UBS Alvos por laudo")) }
+
+  def switch!(enabled) = Platform::Features.set!(city: city, key: Regulation::ApacGate::KEY, enabled: enabled, maintainer: ledi_maintainer!)
+
+  describe "GET /regulation/targets?kind=" do
+    it "`kind=oci` com o interruptor ligado lista a OCI com `authorization_kind: \"oci\"`; desligado → []" do
+      sign_in_as(doctor)
+      get "/regulation/targets", params: { type: "procedure", q: "0901", kind: "oci" }
+      expect(response).to have_http_status(:ok)
+      expect(json_body["targets"]).to eq([ { "type" => "procedure", "code" => "0901010014", "name" => "OCI AVALIACAO DIAGNOSTICA INICIAL DE CANCER DE MAMA",
+                                             "group" => "procedure", "nurse_allowed" => false, "authorization_kind" => "oci" } ])
+
+      switch!(false)
+      get "/regulation/targets", params: { type: "procedure", q: "0901", kind: "oci" }
+      expect([ response.status, json_body ]).to eq([ 200, { "targets" => [] } ])
+    end
+
+    it "`kind=apac` e `kind=aih` listam os do caminho; `kind=bpa` traz o authorization_kind bpa; sem kind, o 26a" do
+      sign_in_as(doctor)
+      get "/regulation/targets", params: { type: "procedure", q: "hemodialise", kind: "apac" }
+      expect(json_body["targets"].map { |t| [ t["code"], t["authorization_kind"] ] }).to eq([ %w[0305010107 apac] ])
+      get "/regulation/targets", params: { type: "procedure", q: "colecistectomia", kind: "aih" }
+      expect(json_body["targets"].map { |t| [ t["code"], t["authorization_kind"] ] }).to eq([ %w[0407030026 aih] ])
+      get "/regulation/targets", params: { type: "procedure", q: "esofago", kind: "bpa" }
+      expect(json_body["targets"].map { |t| [ t["code"], t["authorization_kind"] ] }).to eq([ %w[0209010037 bpa] ])
+      get "/regulation/targets", params: { type: "procedure", q: "esofago" }
+      expect(json_body["targets"].first.keys).to eq(%w[type code name group nurse_allowed])
+
+      switch!(false)
+      get "/regulation/targets", params: { type: "procedure", q: "esofago", kind: "bpa" }
+      expect(json_body["targets"].map { |t| t["code"] }).to eq(%w[0209010037])
+    end
+
+    it "`kind=xyz` → 422 invalid_request path kind; kind em lista também" do
+      sign_in_as(doctor)
+      get "/regulation/targets", params: { type: "procedure", q: "0901", kind: "xyz" }
+      expect([ response.status, json_body ]).to eq([ 422, { "error" => "invalid_request", "path" => "kind" } ])
+      get "/regulation/targets", params: { type: "procedure", q: "0901", kind: [ "oci" ] }
+      expect([ response.status, json_body ]).to eq([ 422, { "error" => "invalid_request", "path" => "kind" } ])
+    end
+
+    it "laudo na especialidade → []" do
+      sign_in_as(doctor)
+      get "/regulation/targets", params: { type: "specialty", q: "cardio", kind: "apac" }
+      expect([ response.status, json_body ]).to eq([ 200, { "targets" => [] } ])
+    end
+  end
+
+  describe "GET /regulation/targets/compatible" do
+    it "principal da OCI → os secundários compatíveis, no formato da busca" do
+      sign_in_as(doctor)
+      get "/regulation/targets/compatible", params: { principal: "0901010014", limit: "20" }
+      expect(response).to have_http_status(:ok)
+      targets = json_body.fetch("targets")
+      expect(targets.map { |t| t["code"] }).to eq(%w[0301010072 0204030030 0301010307 0205020097])
+      expect(targets.first).to eq("type" => "procedure", "code" => "0301010072", "name" => "CONSULTA MEDICA EM ATENCAO ESPECIALIZADA",
+                                  "group" => "procedure", "nurse_allowed" => false)
+      get "/regulation/targets/compatible", params: { principal: "0901010014", limit: "2" }
+      expect(json_body["targets"].size).to eq(2)
+    end
+
+    it "principal fora do grupo 09 (APAC/AIH) → só os de tipo 1" do
+      travel_to(Time.zone.local(2098, 3, 15, 12)) do
+        apac_release!("209803", procedures: {
+          "0409050083" => [ "POSTECTOMIA", %w[03 06] ], "0204030030" => [ "MAMOGRAFIA", %w[02 07] ],
+          "0205020097" => [ "ULTRASSONOGRAFIA MAMARIA BILATERAL", %w[02 07] ]
+        }, compatibilities: [ %w[0409050083 06 0204030030 07 1], %w[0409050083 06 0205020097 07 5] ])
+        sign_in_as(doctor)
+        get "/regulation/targets/compatible", params: { principal: "0409050083" }
+        expect([ response.status, json_body["targets"].map { |t| t["code"] } ]).to eq([ 200, %w[0204030030] ])
+      end
+    end
+
+    it "código inexistente ou ausente → 422 invalid_request path principal" do
+      sign_in_as(doctor)
+      [ { principal: "0301019999" }, {}, { principal: [ "0901010014" ] } ].each do |params|
+        get "/regulation/targets/compatible", params: params
+        expect([ response.status, json_body ]).to eq([ 422, { "error" => "invalid_request", "path" => "principal" } ])
+      end
+    end
+
+    it "`q` filtra pelo código (prefixo) e pelo nome dobrado (Q33)" do
+      sign_in_as(doctor)
+      get "/regulation/targets/compatible", params: { principal: "0901010014", q: "0301" }
+      expect(json_body["targets"].map { |t| t["code"] }).to eq(%w[0301010072 0301010307])
+      get "/regulation/targets/compatible", params: { principal: "0901010014", q: "mamaria" }
+      expect(json_body["targets"].map { |t| t["code"] }).to eq(%w[0205020097])
+      get "/regulation/targets/compatible", params: { principal: "0901010014", q: "Consulta médica" }
+      expect(json_body["targets"].map { |t| t["code"] }).to eq(%w[0301010072 0301010307])
+      get "/regulation/targets/compatible", params: { principal: "0901010014", q: [ "x" ] }
+      expect([ response.status, json_body ]).to eq([ 422, { "error" => "invalid_request", "path" => "q" } ])
+    end
+
+    it "`limit` até 50, padrão 20; 51, 0, negativo ou não numérico → 422 invalid_request path limit (Q33)" do
+      travel_to(Time.zone.local(2098, 4, 15, 12)) do
+        secondaries = (1..30).to_h { |i| [ format("02040399%02d", i), [ format("SECUNDARIO DE TESTE %02d", i), %w[02 07] ] ] }
+        apac_release!("209804", procedures: { "0901010014" => [ "OCI DE TESTE", %w[06] ] }.merge(secondaries),
+                                compatibilities: secondaries.keys.map { |code| [ "0901010014", "06", code, "07", "1" ] })
+        sign_in_as(doctor)
+        get "/regulation/targets/compatible", params: { principal: "0901010014" }
+        expect([ response.status, json_body["targets"].size ]).to eq([ 200, 20 ])
+        get "/regulation/targets/compatible", params: { principal: "0901010014", limit: "50" }
+        expect(json_body["targets"].size).to eq(30)
+        get "/regulation/targets/compatible", params: { principal: "0901010014", limit: "25" }
+        expect(json_body["targets"].size).to eq(25)
+        %w[51 0 -1 abc].each do |limit|
+          get "/regulation/targets/compatible", params: { principal: "0901010014", limit: limit }
+          expect([ response.status, json_body ]).to eq([ 422, { "error" => "invalid_request", "path" => "limit" } ]), limit
+        end
+      end
+    end
+
+    it "interruptor desligado → []; mesmo acesso da busca (papel, sessão, care_regulation)" do
+      switch!(false)
+      sign_in_as(doctor)
+      get "/regulation/targets/compatible", params: { principal: "0901010014" }
+      expect([ response.status, json_body ]).to eq([ 200, { "targets" => [] } ])
+
+      sign_in_as(staff_with("viewer-#{SecureRandom.hex(2)}@cidade.gov.br", "viewer"))
+      get "/regulation/targets/compatible", params: { principal: "0901010014" }
+      expect([ response.status, json_body ]).to eq([ 403, { "error" => "missing_role" } ])
+
+      Platform::Features.set!(city: city, key: "care_regulation", enabled: false, maintainer: ledi_maintainer!)
+      sign_in_as(care_regulator!)
+      get "/regulation/targets/compatible", params: { principal: "0901010014" }
+      expect([ response.status, json_body ]).to eq([ 403, { "error" => "feature_disabled", "feature" => "care_regulation" } ])
+    end
+
+    it "sem sessão → 401" do
+      get "/regulation/targets/compatible", params: { principal: "0901010014" }
+      expect(response).to have_http_status(:unauthorized)
+    end
+  end
+end
