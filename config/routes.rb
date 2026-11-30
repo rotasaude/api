@@ -526,6 +526,10 @@ Rails.application.routes.draw do
     get    "admin/offers",         to: "admin/offers#index"
     post   "admin/offers",         to: "admin/offers#create"
     patch  "admin/offers/:id",     to: "admin/offers#update"
+    # Módulo 26b (Q8, Q10): faixas de numeração da SES (gate care_regulation_apac).
+    get    "admin/number_ranges",     to: "admin/number_ranges#index"
+    post   "admin/number_ranges",     to: "admin/number_ranges#create"
+    patch  "admin/number_ranges/:id", to: "admin/number_ranges#update"
   end
 
   # Módulo 28 (ADR 0046; contrato §16 O1): saúde bucal, sessão do dashboard.
