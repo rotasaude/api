@@ -71,6 +71,34 @@ RSpec.describe "Regulação — prévia da autorização", type: :request do
                                  "fifth_digit" => nil)
   end
 
+  # Fix round 1 (Minor 4): na reautorização depois da 1ª falta, a reserva viva na
+  # mesma linha passa à autorização nova sem conferir saldo; outra linha, o teto normal.
+  it "reautorização: mesma linha → reserved_cents da viva e ceiling_ok mesmo sem saldo; outra linha → teto normal" do
+    faec_line.update!(amount_cents: 26_157, version: 2)
+    result = CareRegulation::Authorize.call(request: request_row, offer_id: offer.id, version: request_row.version, by: regulator,
+                                            apac: true)
+    raise "autorização recusada: #{result.reason}" if result.failure?
+
+    at = 2.days.from_now.change(hour: 14)
+    CareRegulation::ScheduleExternal.call(request: request_row.reload, at: at.iso8601, place: "Clínica Contratada", notes: nil,
+                                          version: request_row.version, by: regulator)
+    travel_to at
+    missed = CareRegulation::RecordOutcome.call(request: request_row.reload, result: "missed", version: request_row.version, by: regulator)
+    raise "falta recusada: #{missed.reason}" if missed.failure?
+
+    sign_in_as(regulator)
+    preview
+    expect(json_body).to include("balance_cents" => 0, "reserved_cents" => 26_157, "ceiling_applies" => true, "ceiling_ok" => true)
+    expect(json_body.dig("fpo_line", "id")).to eq(faec_line.id)
+
+    other = external_provider!
+    fpo_line!(provider: other, code: "0305010107", financing: "faec", faec_program: "040017", amount_cents: 10_000)
+    get "/regulation/requests/#{request_row.id}/authorization_preview",
+        params: { offer_id: offer!(provider: other, target_type: "procedure", target_code: "0305010107").id }
+    expect(json_body).to include("balance_cents" => 10_000, "reserved_cents" => 25_157, "ceiling_ok" => false)
+    expect(FpoReservation.live.count).to eq(1)
+  end
+
   it "não traz laudo: só as chaves do Valor 11, sem resumo clínico, CID nem paciente" do
     sign_in_as(regulator)
     preview
