@@ -546,6 +546,9 @@ Rails.application.routes.draw do
     get    "admin/apac_settings",     to: "admin/apac_settings#show"
     put    "admin/apac_settings",     to: "admin/apac_settings#update"
     get    "apac_options",            to: "apac_options#show"
+    # Módulo 26b (contrato §5; Q10): revisão no modo "autorizar depois" (gate care_regulation_apac).
+    get    "authorizations",            to: "authorizations#index"
+    post   "authorizations/:id/review", to: "authorizations#review"
   end
 
   # Módulo 28 (ADR 0046; contrato §16 O1): saúde bucal, sessão do dashboard.
