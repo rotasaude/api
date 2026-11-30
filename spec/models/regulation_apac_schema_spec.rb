@@ -258,6 +258,17 @@ RSpec.describe "Esquema da regulação por laudo (módulo 26b)", type: :model do
         refused(/number only/) { authorization!(stage: "issued", number: "4126200000074").update_columns(stage: "awaiting_review", number: nil) }
       end
 
+      it "sem estágio (ppi: tipo por laudo sem número nem estágio) não há transição de número nem de estágio" do
+        auth = authorization!(financing: "mac")
+        expect([ auth.authorization_kind, auth.stage, auth.number ]).to eq([ "apac", nil, nil ])
+        refused(/number only/) { auth.update_columns(stage: "issued", number: "4126200000120") }
+        auth.reload
+        refused(/stage only/) { auth.update_columns(stage: "review_denied") }
+        auth.reload
+        refused(/stage only/) { auth.update_columns(stage: "awaiting_review") }
+        expect(auth.reload).to have_attributes(stage: nil, number: nil)
+      end
+
       it "valid_until_competence de nulo a valor só na AIH (close_aih!)" do
         aih = authorization!(request: request_row(kind: "aih", target_code: "0407030026"), stage: "issued", number: "4126100000016",
                              valid_from_competence: "202612")
@@ -336,6 +347,16 @@ RSpec.describe "Esquema da regulação por laudo (módulo 26b)", type: :model do
   end
 
   describe "regulation_apac_settings" do
+    it "ensure_defaults! cria a linha que falta e nunca sobrescreve a gravada" do
+      expect(RegulationApacSetting.exists?(1)).to be(false)
+      expect(RegulationApacSetting.ensure_defaults!).to be(true)
+      expect(RegulationApacSetting.find(1)).to have_attributes(authorization_moment: "before", version: 1)
+      RegulationApacSetting.find(1).update!(authorization_moment: "after", version: 2, updated_by_user: admin)
+      expect(RegulationApacSetting.ensure_defaults!).to be(true)
+      expect(RegulationApacSetting.current).to have_attributes(authorization_moment: "after", version: 2, updated_by_user_id: admin.id)
+      expect(RegulationApacSetting.count).to eq(1)
+    end
+
     it "RegulationApacSetting.current nasce before, na versão 1; linha única; momento no catálogo; nunca some" do
       setting = RegulationApacSetting.current
       expect(setting).to have_attributes(id: 1, authorization_moment: "before", version: 1, updated_by_user_id: nil)

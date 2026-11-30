@@ -5932,6 +5932,9 @@ $do$;
 --       4. valid_until_competence de nulo para valor, só na AIH
 --          (Validity.close_aih!, Task 10);
 --       5. sob rota.reencrypting, só skip_reason e ceiling_override_reason.
+--     As regras 2–4 são à prova de NULL (COALESCE(…, false)): estágio nulo
+--     (autorização numerada sem número nem estágio, como a do ppi) não é
+--     origem de nenhuma transição.
 --     O resto (fpo_line_id e reserved_cents inclusive: retrato da reserva
 --     inicial, fixo desde o INSERT; a reserva viva mora em fpo_reservations)
 --     nunca muda;
@@ -5967,19 +5970,19 @@ BEGIN
     RAISE EXCEPTION 'regulation_authorizations: already released';
   END IF;
   IF (new_row -> 'number') IS DISTINCT FROM (old_row -> 'number')
-     AND NOT (old_row ->> 'number' IS NULL AND new_row ->> 'number' IS NOT NULL
-              AND old_row ->> 'stage' = 'awaiting_review' AND new_row ->> 'stage' = 'issued') THEN
+     AND NOT COALESCE(old_row ->> 'number' IS NULL AND new_row ->> 'number' IS NOT NULL
+                      AND old_row ->> 'stage' = 'awaiting_review' AND new_row ->> 'stage' = 'issued', false) THEN
     RAISE EXCEPTION 'regulation_authorizations: number only goes from NULL to a value, with stage awaiting_review -> issued';
   END IF;
   IF (new_row -> 'stage') IS DISTINCT FROM (old_row -> 'stage')
-     AND NOT (old_row ->> 'stage' = 'awaiting_review'
-              AND ((new_row ->> 'stage' = 'issued' AND old_row ->> 'number' IS NULL AND new_row ->> 'number' IS NOT NULL)
-                   OR (new_row ->> 'stage' = 'review_denied' AND new_row ->> 'number' IS NULL))) THEN
+     AND NOT COALESCE(old_row ->> 'stage' = 'awaiting_review'
+                      AND ((new_row ->> 'stage' = 'issued' AND old_row ->> 'number' IS NULL AND new_row ->> 'number' IS NOT NULL)
+                           OR (new_row ->> 'stage' = 'review_denied' AND new_row ->> 'number' IS NULL)), false) THEN
     RAISE EXCEPTION 'regulation_authorizations: stage only goes awaiting_review -> issued (with the number) or -> review_denied';
   END IF;
   IF (new_row -> 'valid_until_competence') IS DISTINCT FROM (old_row -> 'valid_until_competence')
-     AND NOT (old_row ->> 'valid_until_competence' IS NULL AND new_row ->> 'valid_until_competence' IS NOT NULL
-              AND old_row ->> 'authorization_kind' = 'aih') THEN
+     AND NOT COALESCE(old_row ->> 'valid_until_competence' IS NULL AND new_row ->> 'valid_until_competence' IS NOT NULL
+                      AND old_row ->> 'authorization_kind' = 'aih', false) THEN
     RAISE EXCEPTION 'regulation_authorizations: valid_until_competence only goes from NULL to a value, on an aih authorization';
   END IF;
   RETURN NEW;
