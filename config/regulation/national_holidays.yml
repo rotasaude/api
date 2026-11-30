@@ -1,0 +1,25 @@
+# Fonte: Portaria MGI nº 11.460, de 29 de dezembro de 2025 (DOU de 30/12/2025), calendário de 2026, conforme a página
+# oficial do MGI: https://www.gov.br/gestao/pt-br/assuntos/noticias/2025/dezembro/confira-o-calendario-oficial-de-feriados-nacionais-e-pontos-facultativos-em-2026
+# (lida em 2026-11-30). Uso: o "1º dia útil" do 26b desconta estas datas (contrato 26b Q6).
+# - fixed: feriados nacionais de data fixa (os dez da portaria menos a Paixão de Cristo), repetidos todo ano.
+# - movable: por ano, Carnaval, Paixão de Cristo (Sexta-feira Santa) e Corpus Christi, com o status da portaria.
+#   Na portaria de 2026 o Carnaval e o Corpus Christi são ponto facultativo; a Paixão de Cristo é feriado nacional.
+#   Ficaram de fora os demais pontos facultativos de 2026 (18/02 até 14h, 20/04, 05/06, 28/10, 24/12 e 31/12 após 13h).
+# - 2027: a portaria do MGI ainda não foi publicada (2026-11-30); as datas móveis de 2027 entram quando sair.
+source: "Portaria MGI nº 11.460/2025 (calendário de 2026)"
+fixed:
+  - { month_day: "01-01", name: "Confraternização Universal" }
+  - { month_day: "04-21", name: "Tiradentes" }
+  - { month_day: "05-01", name: "Dia Mundial do Trabalho" }
+  - { month_day: "09-07", name: "Independência do Brasil" }
+  - { month_day: "10-12", name: "Nossa Senhora Aparecida" }
+  - { month_day: "11-02", name: "Finados" }
+  - { month_day: "11-15", name: "Proclamação da República" }
+  - { month_day: "11-20", name: "Dia Nacional de Zumbi e da Consciência Negra" }
+  - { month_day: "12-25", name: "Natal" }
+movable:
+  "2026":
+    - { date: "2026-02-16", name: "Carnaval", status: "ponto_facultativo" }
+    - { date: "2026-02-17", name: "Carnaval", status: "ponto_facultativo" }
+    - { date: "2026-04-03", name: "Paixão de Cristo", status: "feriado_nacional" }
+    - { date: "2026-06-04", name: "Corpus Christi", status: "ponto_facultativo" }

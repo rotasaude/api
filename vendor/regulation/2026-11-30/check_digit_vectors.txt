@@ -1,0 +1,15 @@
+# Vetores do dígito verificador (13ª posição) do número de APAC/AIH.
+#
+# NÃO OFICIAL. Não existe fórmula publicada: as Portarias SAS 492/2008, 916/2006 e 737/2010 dizem só que a 13ª posição
+# "será calculado pelo programa 'DR SYSTEM'"; o layout_Exportacao_APAC.pdf (nesta pasta) diz apenas "12 dígitos para
+# sequencia e 1 para dígito verificador", sem algoritmo.
+# Regra adotada (contrato 26b Q19): DV = (12 primeiros dígitos, como inteiro) mod 11; resto 10 vira 0.
+# Fontes da regra (comunitárias, independentes): blog "Meu hospital" (2011), comentário de leitor no mesmo post
+# (fórmula Excel MOD(n;11) com 10→0) e o repositório matheusbraga-dev/GerarNumeroAIH (main.py). Ver
+# evidencias/2026-11-29-mod26b-preparo/26b-fontes.md.
+#
+# Nenhum número abaixo é real (de faixa emitida pela SES/Autorizador). A conferência com números reais — gerados pelo
+# Autorizador do DATASUS ou APAC/AIH já processadas da cidade — é o gate de go-live do Q19, antes da primeira remessa.
+#
+# Formato: numero_13_digitos<TAB>fonte<TAB>observacao
+3508100000010	http://meuhospital.blogspot.com/2011/03/criando-numeros-de-aihapac-validos.html (exemplo do autor do post)	350810000001 mod 11 = 10 -> DV 0; exercita só o ramo "resto 10 vira 0"
