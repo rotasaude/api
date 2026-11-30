@@ -321,6 +321,31 @@ RSpec.describe CareRegulation::Authorize, type: :model do
       expect(CareRegulation::Json.request(second.reload).fetch(:authorization))
         .to include(financing: nil, reserved_cents: nil, fpo_line: nil, ceiling_overridden: false, number: nil)
     end
+
+    # Fix round 1 (leak da Task 8): reserva feita com o interruptor ligado e
+    # reautorização com ele desligado — a viva antiga sai junto da autorização
+    # nova (nunca antes de uma recusa, Q9).
+    it "1ª falta → reautorizar com o interruptor desligado devolve a reserva antiga; a recusa antes não devolve" do
+      RegulationRndsSetting.current.update!(specialty_sigtap: { "225120" => "0204030030" })
+      line = fpo_line!(provider: contracted, code: "02", level: "group", financing: "mac", amount_cents: 100_000)
+      offer = offer!(provider: contracted)
+      request = regulation_request!
+      expect(authorize(request, offer: offer, by: bpa_regulator)).to be_ok
+      first = live(request).sole
+      expect(outcome!(request, "missed")).to have_attributes(status: "pending", misses: 1)
+      expect(live(request)).to eq([ first ])
+
+      refused = authorize(request.reload, offer: offer, by: bpa_regulator, apac: false, color: "red")
+      expect(refused.reason).to eq(:color_reason_required)
+      expect(live(request)).to eq([ first ])
+      expect(payloads("fpo_reservation.released")).to eq([])
+
+      expect(authorize(request.reload, offer: offer, by: bpa_regulator, apac: false)).to be_ok
+      expect(live(request)).to be_empty
+      expect(first.reload.released_at).to be_present
+      expect(Regulation::Reservations.balance(line)).to eq(100_000)
+      expect(payloads("fpo_reservation.released").map { |p| p["fpo_reservation_id"] }).to eq([ first.id ])
+    end
   end
 
   describe "vida da reserva (Q9; Review Focus 3)" do
@@ -421,6 +446,22 @@ RSpec.describe CareRegulation::Authorize, type: :model do
       expect(authorize(request.reload, offer: laudo_offer!("0305010107", provider: other)).reason).to eq(:number_range_exhausted)
       expect(first.reload).to have_attributes(released_at: nil, moved_to_reservation_id: nil)
       expect(payloads("fpo_reservation.released")).to eq([])
+    end
+
+    # Fix round 1 (leak da Task 8): pending depois da 1ª falta → regulado pelo
+    # estado (MarkExternal) devolve a reserva viva.
+    it "1ª falta → marcar como regulado pelo estado (external) devolve a reserva" do
+      line = hemodialysis_line!
+      expect(authorize(request, offer: offer)).to be_ok
+      reservation = live(request).sole
+      outcome!(request, "missed")
+      marked = CareRegulation::MarkExternal.call(request: request.reload, system: "sisreg", number: "123456789",
+                                                 version: request.version, by: regulator)
+      expect(marked).to be_ok
+      expect(request.reload.status).to eq("external")
+      expect(live(request)).to be_empty
+      expect(reservation.reload.released_at).to be_present
+      expect(Regulation::Reservations.balance(line)).to eq(1_000_000)
     end
 
     it "negar o pedido pending depois da 1ª falta devolve a reserva (A-n5)" do

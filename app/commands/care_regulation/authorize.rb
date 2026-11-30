@@ -118,6 +118,11 @@ module CareRegulation
           next planned if planned.is_a?(Result)
 
           apac_columns, reservation, superseded = planned
+        else
+          # Fix round 1 (Task 10): reserva feita com o interruptor ligado e
+          # reautorização com ele desligado — a viva sai junto da autorização
+          # nova (sem reserva), depois do create!.
+          superseded = Regulation::Reservations.live_for(request).lock.first
         end
 
         authorization = RegulationAuthorization.create!(regulation_request: request, care_offer: offer, month: offer.month,

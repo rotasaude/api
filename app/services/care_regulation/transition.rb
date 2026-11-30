@@ -11,7 +11,9 @@
 # Módulo 26b (Q9; pré-voo A-n5): o ponto único de devolução da reserva de
 # teto da FPO. Toda transição para RELEASING (cancelamento — pela regulação ou
 # pelo 17, com ou sem vaga consumida —, negativa — inclusive de `pending`
-# depois da 1ª falta — e encerramento pela 2ª falta) devolve a reserva viva
+# depois da 1ª falta —, encerramento pela 2ª falta e regulado pelo estado —
+# `external`, de `pending` depois da 1ª falta: o município não executa mais)
+# devolve a reserva viva
 # do pedido (Regulation::Reservations.release!), na mesma transação, depois do
 # pedido travado pelo chamador. Idempotente e sem interruptor (consistência do
 # que existe). `completed` não devolve: o valor foi usado.
@@ -30,7 +32,7 @@ module CareRegulation
     EVENTS = (EVENT_FOR.values | %w[created review_denied]).freeze
     # Os que viram regulation_request.<evento> (os ligados ao Regulation::RndsSyncJob).
     PUBLISHED_EVENTS = (EVENTS - %w[review_denied]).freeze
-    RELEASING = %w[cancelled denied closed].freeze
+    RELEASING = %w[cancelled denied closed external].freeze
 
     module_function
 
