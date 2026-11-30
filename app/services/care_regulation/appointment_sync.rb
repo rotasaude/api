@@ -49,7 +49,9 @@
 # sob as travas — divergiu, refaz) → pedido de regulação FOR NO KEY UPDATE
 # (não conflita com o FOR KEY SHARE da FK que o Drain pede ao criar o pedido
 # novo) → pedidos de agendamento da cadeia (FOR UPDATE), na ordem da cadeia.
-# A cota só é liberada por UPDATE em regulation_authorizations.
+# A cota só é liberada por UPDATE em regulation_authorizations. Módulo 26b
+# (Q9; A-n5): a reserva de teto da FPO sai na Transition para cancelled/closed
+# — também quando a falta consumiu a vaga e a cota fica usada.
 #
 # Roda com o interruptor em qualquer estado (R16, G6): é consistência do que
 # já existe. Eventos publicados (pela Transition) só com ids; `by` nulo.

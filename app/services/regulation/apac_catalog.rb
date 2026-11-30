@@ -9,7 +9,10 @@ module Regulation
     FINANCINGS = %w[mac faec credits other].freeze
     CEILING_FINANCINGS = %w[mac faec credits].freeze # other não reserva teto (Q9)
     FINANCING_DEFAULT = { "04" => "faec", "06" => "mac" }.freeze # outro código → "other" (Q9)
-    BUDGET_SOURCES = %w[01 02 03 04].freeze
+    # Fonte orçamentária da APAC de créditos (Q9; pré-voo A-n14): os códigos de
+    # config/regulation/budget_sources.yml (01–04, o CHECK do banco repete).
+    BUDGET_SOURCES = YAML.safe_load_file(Rails.root.join("config/regulation/budget_sources.yml"))
+                         .fetch("sources").map { |row| row.fetch("code") }.freeze
     # Ordem = especificidade; valor = tamanho do código.
     FPO_LEVELS = { "procedure" => 10, "organization_form" => 6, "subgroup" => 4, "group" => 2 }.freeze
     CEILING_PROVIDER_KINDS = %w[own contracted consortium].freeze

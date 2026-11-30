@@ -46,7 +46,11 @@ RSpec.describe CareRegulation::Json do
       shown = described_class.request(RegulationRequest.find(row.id))[:authorization]
       expect(shown).to eq(offer_id: live.care_offer_id, provider: { id: live.care_offer.care_provider_id, name: "Clínica de Olhos Araucária", kind: "contracted" },
                           month: today.strftime("%Y-%m"), skip_reason: "Paciente com urgência documentada",
-                          at: live.created_at.iso8601, by: { name: Screenings::Json.staff_name(live.authorized_by_user) })
+                          at: live.created_at.iso8601, by: { name: Screenings::Json.staff_name(live.authorized_by_user) },
+                          # Módulo 26b (Task 8): as chaves da autorização por laudo, vazias no BPA sem o interruptor.
+                          authorization_kind: "bpa", number: nil, stage: nil, valid_from_competence: nil, valid_until_competence: nil,
+                          financing: nil, faec_program: nil, reserved_cents: nil, fpo_line: nil, ceiling_overridden: false,
+                          reservation_mismatch: false)
       expect(auth).to be_persisted
     end
 

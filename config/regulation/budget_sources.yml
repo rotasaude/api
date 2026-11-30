@@ -1,0 +1,11 @@
+# Fonte orçamentária da APAC de créditos (contrato 26b Q9; pré-voo A-n14): o campo apa_fntorca (posições 534–535) do
+# layout de exportação da APAC (vendor/regulation/2026-11-30/, layout_Exportacao_APAC.pdf; transcrito em
+# apac_layout_2026-07-08.csv, linha 63), com os nomes como no layout (sem acento; "VICENDAS" como está lá).
+# Regulation::ApacCatalog::BUDGET_SOURCES lê os códigos daqui; o CHECK ck_regulation_authorizations_budget_source
+# (db/city_schema.rb) repete a lista — trocar os dois juntos.
+source: "Layout de exportação da APAC (apa_fntorca, 534–535) — vendor/regulation/2026-11-30/"
+sources:
+  - { code: "01", name: "MOD.1 SERVICO DE SAUDE - AES" }
+  - { code: "02", name: "MOD.2 EQUIPE VOLANTES-AES" }
+  - { code: "03", name: "CREDITO FINANC.PARC.VENCIDAS E VICENDAS" }
+  - { code: "04", name: "CREDITO FINANCEIRO TRANSACAO TRIBUTARIA" }

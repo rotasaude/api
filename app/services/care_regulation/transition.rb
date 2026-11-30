@@ -7,6 +7,14 @@
 # G1 (contrato §13): `missed` nunca é situação atual (o CHECK de status o
 # recusa) — Transition.call(to: "missed") levanta ArgumentError; a falta passa
 # por record_event!, que só grava o andamento e publica.
+#
+# Módulo 26b (Q9; pré-voo A-n5): o ponto único de devolução da reserva de
+# teto da FPO. Toda transição para RELEASING (cancelamento — pela regulação ou
+# pelo 17, com ou sem vaga consumida —, negativa — inclusive de `pending`
+# depois da 1ª falta — e encerramento pela 2ª falta) devolve a reserva viva
+# do pedido (Regulation::Reservations.release!), na mesma transação, depois do
+# pedido travado pelo chamador. Idempotente e sem interruptor (consistência do
+# que existe). `completed` não devolve: o valor foi usado.
 module CareRegulation
   module Transition
     # "pending" serve à promoção (event: "created", Promote) e ao complemento.
@@ -16,6 +24,7 @@ module CareRegulation
       "missed" => "missed", "closed" => "closed"
     }.freeze
     EVENTS = (EVENT_FOR.values | %w[created]).freeze
+    RELEASING = %w[cancelled denied closed].freeze
 
     module_function
 
@@ -29,6 +38,7 @@ module CareRegulation
       return Result.fail(:stale_version) if !version.nil? && version != request.version
 
       request.update!(changes.to_h.merge(status: to, version: request.version + 1))
+      Regulation::Reservations.release!(request: request) if RELEASING.include?(to)
       record_event!(request: request, status: to, by: by, reason: reason, publish: publish, event: event)
       Result.ok(request: request)
     end

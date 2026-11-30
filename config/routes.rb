@@ -497,6 +497,8 @@ Rails.application.routes.draw do
     # `.pdf` ficar no segmento literal e `:id` receber só o id.
     get    "requests/:id/guide.pdf", to: "guides#show", format: false
     post   "requests/:id/authorize", to: "decisions#authorize"
+    # Módulo 26b (Q13): prévia da autorização (linha da FPO, saldo, reserva e número), sem gravar.
+    get    "requests/:id/authorization_preview", to: "authorization_previews#show"
     post   "requests/:id/return",  to: "decisions#return_request"
     post   "requests/:id/deny",    to: "decisions#deny"
     post   "requests/:id/cancel",  to: "decisions#cancel"
@@ -540,6 +542,10 @@ Rails.application.routes.draw do
     get    "admin/fpo_imports/:id",   to: "admin/fpo_imports#show"
     post   "admin/fpo_imports/:id/apply",   to: "admin/fpo_imports#apply"
     post   "admin/fpo_imports/:id/discard", to: "admin/fpo_imports#discard"
+    # Módulo 26b (Q13, Q14; Valor 11): o momento da autorização e as listas das telas.
+    get    "admin/apac_settings",     to: "admin/apac_settings#show"
+    put    "admin/apac_settings",     to: "admin/apac_settings#update"
+    get    "apac_options",            to: "apac_options#show"
   end
 
   # Módulo 28 (ADR 0046; contrato §16 O1): saúde bucal, sessão do dashboard.

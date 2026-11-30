@@ -72,4 +72,12 @@ RSpec.describe Regulation::FpoPick, type: :model do
     sa_only = SigtapProcedure.new(code: "0409050083", amount_sa_cents: 1_000)
     expect(described_class.cents(line: plain, procedure: sa_only, quantity: 4)).to eq(4_000)
   end
+
+  # Task 7 (minor adiado), consumido pela Task 8: o procedimento fora da release
+  # da competência (nil) conta 0 — a reserva é só o complemento da linha.
+  it "procedimento ausente (nil) conta 0: sobra o complemento × quantidade" do
+    line = line!(level: "group", code: "04", complement: 300)
+    expect(described_class.cents(line: line, procedure: nil, quantity: 3)).to eq(900)
+    expect(described_class.cents(line: line!(level: "subgroup", code: "0407"), procedure: nil, quantity: 5)).to eq(0)
+  end
 end
