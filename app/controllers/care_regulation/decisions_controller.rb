@@ -10,8 +10,10 @@
 # <regulation_request> completo, com `events` (o dashboard aplica a resposta
 # sem reler), e a trilha por pessoa, como o detalhe. Recusas `{ error, path? }`
 # sem dado de outros pedidos (G5).
-# Módulo 26b (Q13; A-n12): o complemento aceita `laudo` e `procedures` (pedido
-# por laudo); a resposta traz o laudo e os procedimentos, como o detalhe.
+# Módulo 26b (Q13; A-n12; Q25): o complemento aceita `laudo` e `procedures`
+# (pedido por laudo); a resposta traz os procedimentos e o laudo, como o
+# detalhe — no complemento, o laudo só a quem pediu (requester_user_id): a
+# colega da unidade que complementa recebe a linha sem ele, como nos devolvidos.
 module CareRegulation
   class DecisionsController < BaseController
     AUTHORIZE_KEYS = %w[offer_id color color_reason skip_reason version].freeze
@@ -104,7 +106,8 @@ module CareRegulation
       saved = RegulationRequest.preload(Queue::PRELOAD, :laudo, :requested_procedures, events: { by_user: :professional })
                                .find(result.payload.fetch(:request).id)
       Trail.person_viewed!(user: Current.user, patient_id: saved.patient_id)
-      render json: Json.request(saved, events: true, today: Time.zone.today, laudo: true)
+      laudo = action_name != "complement" || saved.requester_user_id == Current.user.id
+      render json: Json.request(saved, events: true, today: Time.zone.today, laudo: laudo)
     end
   end
 end

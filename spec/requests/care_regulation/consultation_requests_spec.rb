@@ -581,6 +581,32 @@ RSpec.describe "Regulação — pedido por laudo na consulta (26b)", type: :requ
     expect([ response.status, json_body ]).to eq([ 422, { "error" => "cid10_not_allowed_for_cbo", "path" => "laudo.cid10" } ])
   end
 
+  describe "Q34: o dentista (dental_care utilizável)" do
+    let(:dentist) { dentist!(unit) }
+
+    before do
+      Platform::Features.set!(city: city, key: "dental_care", enabled: true, maintainer: ledi_maintainer!)
+      DentalAuxiliaryProcedure.ensure_defaults!
+      CityCatalog.reset_cache!
+    end
+
+    it "na consulta odontológica cria o rascunho `apac` → 201; fora dela → 422 cid10_not_allowed_for_cbo path laudo.cid10" do
+      dental = dental_consultation!(unit: unit, by: dentist, citizen: regulation_patient!(exam_seq!).last)
+      expect(dental.kind).to eq("dental")
+      sign_in_as(dentist)
+      post_draft(apac_body, to: "/attendance/consultations/#{dental.id}/regulation_requests")
+      expect(response).to have_http_status(:created)
+      expect(json_body).to include("authorization_kind" => "apac", "cid10" => "I10")
+      expect(json_body.fetch("requester")).to include("cbo" => "223208")
+      expect(json_body["laudo"]).to include("cid_principal" => "I10")
+
+      general = dental_draft_row!(unit: unit, by: dentist, citizen: regulation_patient!(exam_seq!).last, kind: "general")
+      post_draft(apac_body, to: "/attendance/consultations/#{general.id}/regulation_requests")
+      expect([ response.status, json_body ]).to eq([ 422, { "error" => "cid10_not_allowed_for_cbo", "path" => "laudo.cid10" } ])
+      expect(RegulationRequest.where(consultation_id: general.id)).to be_empty
+    end
+  end
+
   describe "PATCH" do
     it "substitui o laudo e os procedimentos e sobe as versões" do
       sign_in_as(doctor)
@@ -671,6 +697,38 @@ RSpec.describe "Regulação — pedido por laudo na consulta (26b)", type: :requ
       sign_in_as(doctor)
       get path
       expect(json_body["requests"].sole).to include("id" => request.id, "laudo" => a_hash_including("clinical_summary" => summary))
+    end
+
+    # Um pedido `oci` devolvido, numa consulta nova da médica (cada um com o seu paciente).
+    def returned_laudo!
+      mine = started_consultation!(unit: unit, doctor: doctor, citizen: regulation_patient!(exam_seq!).last)
+      sign_in_as(doctor)
+      post_draft(oci_body, to: "/attendance/consultations/#{mine.id}/regulation_requests")
+      id = json_body.fetch("id")
+      finalize!(mine)
+      request = RegulationRequest.find(id)
+      expect(CareRegulation::Decide.call(request: request, decision: "return", reason: "Falta a mamografia anterior",
+                                         version: request.version, by: regulator)).to be_ok
+      request.reload
+    end
+
+    it "Q25: a resposta do complemento traz o laudo só a quem pediu; a colega da unidade recebe 200 sem o laudo" do
+      colleague_case = returned_laudo!
+      sign_in_as(doctor!(unit))
+      json_post "/regulation/requests/#{colleague_case.id}/complement", justification: "Mamografia anterior anexada ao prontuário",
+                                                                        version: colleague_case.version
+      expect(response).to have_http_status(:ok)
+      expect(json_body).to include("id" => colleague_case.id, "status" => "pending")
+      expect(json_body.keys).not_to include("laudo")
+      expect(json_body["procedures"].size).to eq(3)
+      expect(response.body).not_to include(summary)
+
+      own_case = returned_laudo!
+      sign_in_as(doctor)
+      json_post "/regulation/requests/#{own_case.id}/complement", justification: "Mamografia anterior anexada ao prontuário",
+                                                                  version: own_case.version
+      expect(response).to have_http_status(:ok)
+      expect(json_body["laudo"]).to include("clinical_summary" => summary, "version" => 1)
     end
 
     it "Q25: o devolvido traz o laudo a quem pediu; a colega da mesma unidade vê a linha sem o laudo" do
