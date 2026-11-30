@@ -5,7 +5,10 @@
 # bloqueio cobre TODO realizado do paciente (ligado ou não, em qualquer
 # estabelecimento) cujo código é de um secundário de OCI ativa, com a data na
 # validade da autorização vigente, até a quantidade solicitada — pela ordem
-# de realização (performed_on, created_at, id), somando as quantidades. OCI
+# de realização (performed_on, created_at, id), somando as quantidades. Duas
+# ou mais OCIs ativas do paciente com o mesmo secundário cuja validade cobre a
+# data somam as vagas (as quantidades), contra os realizados da união das
+# validades delas (todas cobrem a data, então a união é um intervalo). OCI
 # ativa:
 #   - pedido `oci` não encerrado `not_concluded` (art. 15: o feito segue em
 #     BPA-I); `concluded` mantém o bloqueio;
@@ -39,22 +42,27 @@ module Regulation
 
     # earlier: o recorte dos realizados que ocupam as vagas antes deste.
     def blocked?(patient_id, code, performed_on, &earlier)
-      rows = RegulationRequestedProcedure.secondary.joins(:regulation_request)
-                                         .where(sigtap_code: code, regulation_requests: { patient_id: patient_id, authorization_kind: "oci" })
-                                         .where("regulation_requests.oci_outcome IS DISTINCT FROM 'not_concluded'")
-                                         .preload(:regulation_request).to_a
-      rows.any? do |row|
+      covering = RegulationRequestedProcedure.secondary.joins(:regulation_request)
+                                             .where(sigtap_code: code, regulation_requests: { patient_id: patient_id, authorization_kind: "oci" })
+                                             .where("regulation_requests.oci_outcome IS DISTINCT FROM 'not_concluded'")
+                                             .preload(:regulation_request).to_a.filter_map do |row|
         current = row.regulation_request.current_authorization
-        next false unless current && current.stage != "review_denied" && within?(current, performed_on)
+        next unless current && current.stage != "review_denied"
 
-        used = earlier.call(PerformedProcedure.recorded.where(patient_id: patient_id, sigtap_code: code, performed_on: window(current)))
-        used.sum(:quantity) < row.quantity
+        range = window(current)
+        [ row.quantity, range ] if range&.cover?(performed_on)
       end
+      return false if covering.empty?
+
+      ends = covering.map { |_, range| range.end }
+      from = covering.map { |_, range| range.begin }.min
+      span = ends.include?(nil) ? (from..) : (from..ends.max)
+      used = earlier.call(PerformedProcedure.recorded.where(patient_id: patient_id, sigtap_code: code, performed_on: span))
+      used.sum(:quantity) < covering.sum(&:first)
     end
 
-    def within?(authorization, performed_on) = window(authorization)&.cover?(performed_on)
-
-    # As datas da validade (competências AAAAMM) | nil sem início.
+    # As datas da validade (competências AAAAMM) | nil sem início. Pública:
+    # a negativa da revisão recalcula os realizados nela.
     def window(authorization)
       from = authorization.valid_from_competence
       return nil unless from
@@ -64,6 +72,6 @@ module Regulation
       until_competence ? first..Date.strptime(until_competence, "%Y%m").end_of_month : first..
     end
 
-    private_class_method :blocked?, :within?, :window
+    private_class_method :blocked?
   end
 end

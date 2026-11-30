@@ -72,12 +72,13 @@ module RegulationApacHelpers
   # Pedido `pending` por laudo pelo caminho real: rascunho com o interruptor
   # (CareRegulation::SaveDraft, apac: true) e a finalização da consulta que o
   # promove. kind: apac | oci | aih; code: o principal (o alvo). Precisa de
-  # apac_city!. unit:/doctor: trocam os padrões.
+  # apac_city!. unit:/doctor:/citizen: trocam os padrões (citizen: o mesmo
+  # paciente em dois pedidos).
   def laudo_request!(kind: "apac", code: "0305010107", quantity: 1, procedures: nil, unit: nil, doctor: nil,
-                     suggested_color: "yellow")
+                     suggested_color: "yellow", citizen: nil)
     unit ||= create_unit("UBS Laudo #{SecureRandom.hex(3)}")
     doctor ||= doctor!(unit)
-    consultation = started_consultation!(unit: unit, doctor: doctor, citizen: regulation_patient!(exam_seq!).last)
+    consultation = started_consultation!(unit: unit, doctor: doctor, citizen: citizen || regulation_patient!(exam_seq!).last)
     laudo = { "clinical_summary" => LAUDO_SUMMARY }
     laudo = laudo.merge("character" => "elective", "clinic" => "01") if kind == "aih"
     procedures ||= [ { "sigtap_code" => code, "role" => "principal", "quantity" => quantity } ]
