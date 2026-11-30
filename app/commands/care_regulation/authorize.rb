@@ -117,12 +117,16 @@ module CareRegulation
           planned = apac!(request: request, offer: offer, by: by, billing: billing, step_up: step_up, today: today)
           next planned if planned.is_a?(Result)
 
-          apac_columns, reservation = planned
+          apac_columns, reservation, superseded = planned
         end
 
         authorization = RegulationAuthorization.create!(regulation_request: request, care_offer: offer, month: offer.month,
                                                         authorized_by_user: by, skip_reason: skip_reason, **apac_columns)
         reserve!(authorization, reservation) if reservation
+        # Fix round 1 (Q9): a reserva viva de outra linha só sai junto da
+        # reautorização que deu certo — nunca antes de uma recusa (o `next`
+        # com Result.fail COMMITA a transação).
+        Regulation::Reservations.release_one!(superseded) if superseded
         if authorization.number
           DomainEvents.publish("regulation_authorization.issued", regulation_authorization_id: authorization.id, user_id: by.id)
         end
@@ -150,7 +154,9 @@ module CareRegulation
     end
 
     # Módulo 26b, passos c–e (sob as travas da oferta e do pedido). ->
-    # [colunas da autorização, plano da reserva | nil] | Result de recusa.
+    # [colunas da autorização, plano da reserva | nil, reserva viva a devolver | nil]
+    # | Result de recusa. Nada é gravado aqui antes de uma recusa: a recusa sai
+    # por `next` e a transação commita (só o Exhausted levanta e desfaz).
     def apac!(request:, offer:, by:, billing:, step_up:, today:)
       terms = Regulation::AuthorizationTerms.call(request: request, offer: offer, moment: billing[:moment],
                                                   financing: billing[:financing], faec_program: billing[:faec_program],
@@ -161,10 +167,11 @@ module CareRegulation
       line = Regulation::AuthorizationTerms.line(terms, offer.care_provider, lock: true)
       live = Regulation::Reservations.live_for(request).lock.first
       override = nil
+      superseded = nil
       if live && line && live.fpo_line_id == line.id
         reservation = { transfer: live, line: line, cents: live.cents }
       else
-        Regulation::Reservations.release_one!(live) if live
+        superseded = live # outra linha (ou sem teto agora): devolvida só depois do create!
         cents = line && Regulation::AuthorizationTerms.cents(terms, line)
         if terms.ceiling_applies && !(line && Regulation::Reservations.balance(line) >= cents)
           return Result.fail(:ceiling_exhausted) unless billing[:ceiling_override_reason]
@@ -183,7 +190,7 @@ module CareRegulation
                   budget_source: terms.budget_source, fpo_line_id: reservation&.dig(:line)&.id,
                   reserved_cents: reservation&.dig(:cents), ceiling_override_reason: override,
                   authorizer_professional_id: laudo ? by.professional&.id : nil }
-      [ columns, reservation ]
+      [ columns, reservation, superseded ]
     end
 
     def reserve!(authorization, plan)

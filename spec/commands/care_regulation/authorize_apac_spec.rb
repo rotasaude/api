@@ -351,6 +351,49 @@ RSpec.describe CareRegulation::Authorize, type: :model do
       expect(Regulation::Reservations.balance(new_line)).to eq(30_000 - 25_157)
     end
 
+    # Fix round 1 (Q9): a recusa não pode devolver a reserva viva — o pedido segue aberto.
+    it "1ª falta → reautorizar noutra linha sem saldo → ceiling_exhausted; a reserva antiga segue viva, sem fpo_reservation.released" do
+      old_line = hemodialysis_line!
+      expect(authorize(request, offer: offer)).to be_ok
+      outcome!(request, "missed")
+      first = live(request).sole
+      other = external_provider!
+      hemodialysis_line!(provider: other, amount_cents: 10_000)
+      other_offer = laudo_offer!("0305010107", provider: other)
+      expect(authorize(request.reload, offer: other_offer).reason).to eq(:ceiling_exhausted)
+      expect(live(request)).to eq([ first ])
+      expect(first.reload).to have_attributes(released_at: nil, moved_to_reservation_id: nil)
+      expect(Regulation::Reservations.balance(old_line)).to eq(1_000_000 - 25_157)
+      expect(payloads("fpo_reservation.released")).to eq([])
+      expect(request.reload).to have_attributes(status: "pending", misses: 1)
+
+      # O mesmo com o motivo do teto sem step-up (mfa_required).
+      refused = authorize(request, offer: other_offer, ceiling_override_reason: "Paciente em diálise de urgência com vaga confirmada")
+      expect(refused.reason).to eq(:mfa_required)
+      expect(live(request)).to eq([ first ])
+      expect(Regulation::Reservations.balance(old_line)).to eq(1_000_000 - 25_157)
+      expect(payloads("fpo_reservation.released")).to eq([])
+
+      # Com step-up passa: só então a antiga é devolvida, junto da autorização nova.
+      expect(authorize(request, offer: other_offer, ceiling_override_reason: "Paciente em diálise de urgência com vaga confirmada",
+                                step_up: true)).to be_ok
+      expect(first.reload.released_at).to be_present
+      expect(payloads("fpo_reservation.released").map { |p| p["fpo_reservation_id"] }).to eq([ first.id ])
+    end
+
+    it "1ª falta → reautorizar noutra linha com faixa esgotada → number_range_exhausted; a reserva antiga segue viva" do
+      hemodialysis_line!
+      expect(authorize(request, offer: offer)).to be_ok
+      outcome!(request, "missed")
+      first = live(request).sole
+      other = external_provider!
+      hemodialysis_line!(provider: other)
+      AuthorizationNumberRange.update_all(active: false) # sem faixa utilizável
+      expect(authorize(request.reload, offer: laudo_offer!("0305010107", provider: other)).reason).to eq(:number_range_exhausted)
+      expect(first.reload).to have_attributes(released_at: nil, moved_to_reservation_id: nil)
+      expect(payloads("fpo_reservation.released")).to eq([])
+    end
+
     it "negar o pedido pending depois da 1ª falta devolve a reserva (A-n5)" do
       line = hemodialysis_line!
       expect(authorize(request, offer: offer)).to be_ok
