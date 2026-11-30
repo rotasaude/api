@@ -1,11 +1,17 @@
 # Formas do contrato do módulo 22 (§2): <performed_procedure> e o resumo do
 # atendimento/consulta. Rótulos SIGTAP memorizados por chamada (listas).
+# Módulo 26b (Task 10; pré-voo A-c8, A-c9): <performed_procedure> ganha
+# `regulation_authorization_id` (a autorização APAC/OCI/AIH ligada, ou null) e
+# `authorization_number` (PerformedProcedure#billing_authorization_number).
 module Billing
   module Json
     module_function
 
     def procedures(list)
       labels = {}
+      list = list.to_a
+      ActiveRecord::Associations::Preloader.new(records: list.select(&:regulation_authorization_id),
+                                                associations: :regulation_authorization).call
       list.map { |p| procedure(p, labels: labels) }
     end
 
@@ -16,7 +22,8 @@ module Billing
         performed_on: p.performed_on.iso8601, sigtap_code: p.sigtap_code, label: label(p, labels), sigtap_competence: p.sigtap_competence,
         quantity: p.quantity, cid10: p.cid10, character: p.character, source: p.source, source_ref: source_ref(p),
         instrument: p.instrument, billable: p.billable, blocking_reasons: p.blocking_reasons, status: p.status,
-        cancel_reason: p.cancel_reason, billing_competence: p.billing_competence, late: p.late, sigtap_fallback: p.sigtap_fallback }
+        cancel_reason: p.cancel_reason, billing_competence: p.billing_competence, late: p.late, sigtap_fallback: p.sigtap_fallback,
+        authorization_number: p.billing_authorization_number, regulation_authorization_id: p.regulation_authorization_id }
     end
 
     def summary(p, labels: {})

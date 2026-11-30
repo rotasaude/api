@@ -92,8 +92,10 @@ module CareRegulation
     # financiamento e a reserva VIVA da autorização (linha, valor e saldo lidos
     # de fpo_reservations, não do retrato gravado na autorização). O motivo de
     # passar do teto nunca sai: só `ceiling_overridden`. `reservation_mismatch`:
-    # a reserva viva ficou numa competência diferente da do principal realizado
-    # (Task 10). Autorização do 26a (sem financiamento) não lê reserva.
+    # a reserva viva ficou numa competência diferente da do realizado mais
+    # recente do pedido (Task 10: a reserva segue o último realizado — na OCI,
+    # o principal 09 não é realizado; sem linha ou saldo, o move! a deixa).
+    # Autorização do 26a (sem financiamento) não lê reserva.
     def apac_authorization(r, found)
       live = found.financing && FpoReservation.live.find_by(regulation_authorization_id: found.id)
       line = live&.fpo_line
@@ -110,8 +112,8 @@ module CareRegulation
     def mismatch?(r, live)
       return false unless live
 
-      performed = r.requested_procedures.find { |row| row.role == "principal" }&.performed_at
-      performed.present? && performed.in_time_zone.strftime("%Y%m") != live.competence
+      performed = r.requested_procedures.filter_map(&:performed_at).max
+      performed.present? && performed.strftime("%Y%m") != live.competence
     end
 
     def schedule(r)

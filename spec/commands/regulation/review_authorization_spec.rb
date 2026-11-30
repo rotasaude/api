@@ -204,4 +204,63 @@ RSpec.describe Regulation::ReviewAuthorization, type: :model do
     expect(DomainEvent.where(name: "regulation_authorization.issued")).to be_empty
     expect(live(request).size).to eq(1)
   end
+
+  # Task 10 (pré-voo A-n7, A-n8; §5 "deny: os procedimentos realizados viram
+  # BPA-I"): a negativa recalcula a crítica dos realizados ligados em
+  # competência aberta — o secundário da OCI negada deixa de ser
+  # oci_secondary_active; competência fechada fica para a reabertura.
+  describe "recálculo dos realizados ligados (Task 10)" do
+    let(:unit) { create_unit("Policlínica #{SecureRandom.hex(3)}", kind: "other", cnes: regulation_cnes) }
+    let(:own) { own_provider!(unit) }
+    let(:performer) { doctor!(unit) }
+
+    before do
+      fpo_line!(provider: own, code: "0901010014", financing: "faec", faec_program: "040086", amount_cents: 500_000)
+      number_range!(kind: "apac", fifth_digit: "7")
+    end
+
+    def oci_awaiting!
+      request = laudo_request!(kind: "oci", code: "0901010014")
+      offer = CareOffer.find_by(care_provider: own, target_code: "0901010014") ||
+              offer!(provider: own, target_type: "procedure", target_code: "0901010014", month: Date.new(2026, 11, 1), quantity: 10)
+      result = CareRegulation::Authorize.call(request: request, offer_id: offer.id, version: request.version, by: regulator, apac: true)
+      raise "autorização recusada: #{result.reason}" if result.failure?
+
+      request.patient.update!(BillingHelpers::DEMOGRAPHICS)
+      [ request.reload, result.payload.fetch(:authorization).reload ]
+    end
+
+    def record!(request, code, on: Date.new(2026, 11, 12))
+      Billing::Record.insert!(patient: request.patient, establishment: Billing::Establishment.for_unit(unit), professional: performer,
+                              cbo_code: "225125", source: "manual", performed_on: on, sigtap_code: code,
+                              quantity: 1, cid10: nil, character: "elective", recorded_by: performer).reload
+    end
+
+    it "OCI negada na revisão → secundário faturável (competência aberta); competência fechada não muda" do
+      request, authorization = oci_awaiting!
+      expect(authorization.stage).to eq("awaiting_review")
+      consultation = record!(request, "0301010072")
+      expect(consultation).to have_attributes(regulation_authorization_id: authorization.id, billable: false,
+                                              blocking_reasons: %w[oci_secondary_active])
+      # Outra competência (202612, ainda na validade), fechada.
+      exam = record!(request, "0204030030", on: Date.new(2026, 12, 2))
+      expect(exam.billing_competence).to eq("202612")
+      exam.billing_period.update_columns(status: "closed", closed_at: Time.current, closed_by_user_id: reviewer.id, version: 1)
+      exam_before = exam.reload.blocking_reasons
+      expect(exam_before).to include("oci_secondary_active")
+
+      expect(review(authorization, "deny", request: request, reason: reason)).to be_ok
+      expect(consultation.reload).to have_attributes(billable: true, blocking_reasons: [])
+      expect(exam.reload.blocking_reasons).to eq(exam_before)
+      expect(Regulation::OciBlock.active?(exam)).to be(false)
+    end
+
+    it "emitida (issue) não recalcula: o secundário segue em andamento" do
+      request, authorization = oci_awaiting!
+      consultation = record!(request, "0301010072")
+      expect(review(authorization, "issue", request: request)).to be_ok
+      expect(consultation.reload).to have_attributes(billable: false, blocking_reasons: %w[oci_secondary_active])
+      expect(Regulation::OciBlock.active?(consultation)).to be(true)
+    end
+  end
 end

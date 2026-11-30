@@ -11,10 +11,20 @@
 # CareRegulation::Transition (to cancelled/denied/closed); `completed` não
 # devolve (o valor foi usado). Na reautorização a viva passa à autorização nova
 # (transfer!), sem conferir saldo de novo, quando a linha escolhida é a mesma.
-# `move!` (migração de competência) nasce na Task 10.
+#
+# Migração de competência (move!, Task 10; Q9; contrato §4; pré-voo A-c14,
+# N-n10): quando o realizado cai noutra competência, a viva passa à linha
+# escolhida pela mesma regra (FpoPick: código do principal, prestador da
+# linha, financiamento e programa gravados na autorização) na competência
+# nova, se houver saldo — reserva nova com os MESMOS cents e quantidade (sem
+# recálculo), a antiga com moved_to_reservation_id. Sem linha ou sem saldo a
+# viva fica onde está (o Json.authorization mostra reservation_mismatch).
+# Trava: o chamador já travou o pedido (→ solicitado); aqui a reserva e a
+# linha, nessa ordem (pedido → solicitado → linha).
 #
 # Eventos só com ids: fpo_reservation.created e fpo_reservation.released
-# (fpo_reservation_id, regulation_authorization_id).
+# (fpo_reservation_id, regulation_authorization_id); fpo_reservation.moved
+# (fpo_reservation_id da nova, from_reservation_id, regulation_authorization_id).
 module Regulation
   module Reservations
     module_function
@@ -51,6 +61,27 @@ module Regulation
       from.update!(moved_to_reservation_id: fresh.id)
       publish("fpo_reservation.created", fresh)
       fresh
+    end
+
+    # -> :moved | :kept (sem linha ou saldo na competência nova) | :none (sem
+    # reserva viva, ou ela já está na competência).
+    def move!(authorization:, competence:)
+      live = FpoReservation.live.lock.find_by(regulation_authorization_id: authorization.id)
+      return :none unless live && live.competence != competence
+
+      request = authorization.regulation_request
+      code = RegulationRequestedProcedure.principal.find_by(regulation_request_id: request.id)&.sigtap_code || request.target_code
+      found = FpoPick.call(competence: competence, provider: live.fpo_line.care_provider, code: code,
+                           financing: authorization.financing, faec_program: authorization.faec_program)
+      line = found && FpoLine.lock.find(found.id)
+      return :kept unless line && balance(line) >= live.cents
+
+      fresh = FpoReservation.create!(regulation_authorization: authorization, fpo_line: line, cents: live.cents,
+                                     quantity: live.quantity, competence: competence)
+      live.update!(moved_to_reservation_id: fresh.id)
+      DomainEvents.publish("fpo_reservation.moved", fpo_reservation_id: fresh.id, from_reservation_id: live.id,
+                                                    regulation_authorization_id: authorization.id)
+      :moved
     end
 
     # As reservas vivas das autorizações do pedido (no máximo uma).

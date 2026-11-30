@@ -2,6 +2,8 @@
 # 7): CBO vazio é procurado de novo no vínculo; CNS, sexo, nascimento, nome e
 # CNES relidos. `call` grava (fechamento); `outcome` só lê (pendências).
 # `cache`: um Billing::SigtapCache por chamada de fechamento/recálculo (I2).
+# Módulo 26b (Task 10; pré-voo A-n6): oci_secondary_active pela ligação
+# gravada (Regulation::OciBlock.active?).
 module Billing
   module Recalculate
     module_function
@@ -20,7 +22,8 @@ module Billing
                 cache: SigtapCache.new)
       Critic.call(Critic::Facts.new(establishment: establishment, sigtap_code: procedure.sigtap_code, performed_on: procedure.performed_on,
                                     cbo_code: cbo, professional_cns: Staff.cns(procedure.professional_user), cid10: procedure.cid10,
-                                    patient: procedure.patient), closing: true, cache: cache)
+                                    patient: procedure.patient, oci_secondary_active: Regulation::OciBlock.active?(procedure)),
+                  closing: true, cache: cache)
     end
   end
 end

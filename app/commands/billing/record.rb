@@ -7,6 +7,15 @@
 # entrada (laboratório, Billing::FromLab; TFD, Billing::FromTfd; CAPS,
 # Billing::FromPsychosocial — a BPA-C da ação de equipe vem com patient: nil;
 # urgência, Billing::FromUrgency; bolsa de estomia, Billing::FromSupply).
+#
+# Módulo 26b (Task 10; Q10; pré-voo A-c7, A-c14, A-n6): `insert!` liga o
+# realizado à autorização por laudo (Regulation::PerformedLink). O candidato
+# é lido antes da crítica, que recebe oci_secondary_active pelo
+# Regulation::OciBlock; na transação, depois da competência (FOR SHARE), trava
+# pedido → solicitado, confere de novo e grava a ligação no INSERT
+# (regulation_authorization_id e o número, quando a autorização já o tem) e
+# marca o solicitado (a reserva migra; a AIH fecha a validade). Ligado por
+# outro no meio: grava sem ligar, com a crítica refeita sem o bloqueio.
 module Billing
   module Record
     CODE = /\A\d{10}\z/
@@ -42,10 +51,19 @@ module Billing
     def insert!(patient:, establishment:, professional:, cbo_code:, source:, performed_on:, sigtap_code:, quantity:, cid10:, character:,
                 recorded_by:, attendance: nil, consultation: nil, lab_report_item: nil, tfd_allowance: nil, tfd_leg: nil,
                 psychosocial_action: nil, urgency_encounter: nil, dispensation_item: nil)
-      outcome = Critic.call(Critic::Facts.new(establishment: establishment, sigtap_code: sigtap_code, performed_on: performed_on,
-                                              cbo_code: cbo_code, professional_cns: Staff.cns(professional), cid10: cid10, patient: patient))
+      candidate = Regulation::PerformedLink.for(patient: patient, establishment: establishment, sigtap_code: sigtap_code,
+                                                performed_on: performed_on)
+      facts = Critic::Facts.new(establishment: establishment, sigtap_code: sigtap_code, performed_on: performed_on, cbo_code: cbo_code,
+                                professional_cns: Staff.cns(professional), cid10: cid10, patient: patient,
+                                oci_secondary_active: Regulation::OciBlock.blocks?(candidate))
+      outcome = Critic.call(facts)
       ApplicationRecord.transaction(requires_new: true) do
         period, late = Periods.assign!(establishment, performed_on.strftime("%Y%m"))
+        authorization = candidate && Regulation::PerformedLink.lock(candidate, patient: patient, establishment: establishment,
+                                                                               sigtap_code: sigtap_code, performed_on: performed_on)
+        linked = authorization && candidate
+        blocked = Regulation::OciBlock.blocks?(linked)
+        outcome = Critic.call(Critic::Facts.new(**facts.to_h.merge(oci_secondary_active: blocked))) if blocked != facts.oci_secondary_active
         procedure = PerformedProcedure.create!(
           **establishment.key, patient: patient, professional_user: professional, cbo_code: cbo_code, performed_on: performed_on,
           sigtap_code: sigtap_code, quantity: quantity, cid10: cid10, character: character, source: source, attendance: attendance,
@@ -54,8 +72,10 @@ module Billing
           recorded_by_user: recorded_by,
           instrument: outcome.instrument, billable: outcome.billable, blocking_reasons: outcome.reasons,
           sigtap_competence: outcome.sigtap_competence, sigtap_fallback: outcome.fallback, billing_period: period,
-          billing_competence: period&.competence, late: late
+          billing_competence: period&.competence, late: late,
+          regulation_authorization_id: authorization&.id, authorization_number: authorization&.number
         )
+        Regulation::PerformedLink.mark!(linked, procedure: procedure, authorization: authorization) if linked
         DomainEvents.publish("performed_procedure.recorded", performed_procedure_id: procedure.id, source: source,
                                                               billable: outcome.billable)
         procedure
