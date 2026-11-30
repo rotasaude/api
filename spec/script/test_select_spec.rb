@@ -109,6 +109,25 @@ RSpec.describe TestSelect do
     end
   end
 
+  it "resolve o catálogo de jobs pelos specs que o leem" do
+    specs = %w[spec/architecture/job_catalog_spec.rb spec/services/job_catalog_spec.rb
+               spec/queries/admin/queues_query_spec.rb spec/requests/admin/api/queues_spec.rb]
+    specs.each do |f|
+      FileUtils.mkdir_p(File.dirname(File.join(@root, f)))
+      File.write(File.join(@root, f), "")
+    end
+
+    r = select_for("config/job_catalog.yml")
+
+    expect(r.full).to be false
+    expect(r.specs).to include(*specs)
+    expect(r.reasons).to include("config: config/job_catalog.yml → 4 specs")
+  end
+
+  it "pede suíte completa quando o catálogo de jobs não tem spec" do
+    expect(select_for("config/job_catalog.yml").full).to be true
+  end
+
   it "pede suíte completa e avisa para arquivo sem regra" do
     r = select_for("Procfile")
 

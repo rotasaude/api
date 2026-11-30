@@ -26,6 +26,13 @@ module TestSelect
   CORE_GLOBS = %w[spec/invariants/**/*_spec.rb spec/architecture/**/*_spec.rb
                   spec/security/**/*_spec.rb spec/support/*_spec.rb].freeze
 
+  # Arquivo de config lido por poucos specs conhecidos: entram esses specs.
+  CONFIG_SPECS = {
+    # Catálogo de jobs (J9): a guarda, o leitor e as telas de Filas e Saúde.
+    "config/job_catalog.yml" => %w[spec/architecture/job_catalog_spec.rb spec/services/job_catalog_spec.rb
+                                   spec/queries/admin/queues_query_spec.rb spec/requests/admin/api/queues_spec.rb]
+  }.freeze
+
   ROUTE_WORD = /\b(?:namespace|scope|resources?|get|post|patch|put|delete)\s+[:"']?(\w+)/.freeze
 
   module_function
@@ -78,6 +85,8 @@ module TestSelect
       spec_alterado(file, st)
     elsif file.end_with?(".rb") && file.start_with?("app/", "lib/") && !file.start_with?("app/views/", "lib/tasks/")
       ruby_source(file, st)
+    elsif CONFIG_SPECS.key?(file)
+      found(st, file, "config", existing(st, CONFIG_SPECS.fetch(file)))
     elsif file == "config/routes.rb"
       routes(file, st, routes_diff)
     elsif (m = file.match(%r{\Aapp/views/([^/]+)/}))
