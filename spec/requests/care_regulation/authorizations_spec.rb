@@ -146,6 +146,35 @@ RSpec.describe "Regulação — revisão das autorizações (26b)", type: :reque
       expect(DomainEvent.where("payload::text LIKE ?", "%comprovado%")).to be_empty
     end
 
+    # Fix round 1 (Q38): só a resposta do POST da revisão esconde o motivo; as
+    # decisões do regulador o mostram; o complemento (lado de quem pede) não.
+    it "Q38: a decisão do regulador mostra o motivo do review_denied; o complemento não" do
+      request_row, authorization = awaiting!
+      expect(Regulation::ReviewAuthorization.call(authorization: authorization, decision: "deny", reason: reason,
+                                                  version: request_row.version, by: regulator)).to be_ok
+      at = 2.days.from_now.change(hour: 14)
+      scheduled = CareRegulation::ScheduleExternal.call(request: request_row.reload, at: at.iso8601, place: "Clínica Contratada",
+                                                        notes: nil, version: request_row.version, by: regulator)
+      expect(scheduled).to be_ok
+      travel_to at
+      expect(CareRegulation::RecordOutcome.call(request: request_row.reload, result: "missed", version: request_row.version,
+                                                by: regulator)).to be_ok
+      expect(request_row.reload.status).to eq("pending")
+
+      sign_in_as(regulator)
+      json_post "/regulation/requests/#{request_row.id}/return", reason: "Falta o exame anterior do paciente", version: request_row.version
+      expect(response).to have_http_status(:ok)
+      expect(json_body["events"].find { |e| e["status"] == "review_denied" }).to include("reason" => reason)
+
+      sign_in_as(User.find(request_row.requester_user_id))
+      json_post "/regulation/requests/#{request_row.id}/complement", justification: "Exame anterior anexado ao prontuário",
+                                                                     version: request_row.reload.version
+      expect(response).to have_http_status(:ok)
+      expect(json_body["status"]).to eq("pending")
+      expect(json_body["events"].find { |e| e["status"] == "review_denied" }).to include("reason" => nil)
+      expect(response.body).not_to include("comprovado")
+    end
+
     it "chave desconhecida → 422 path; id desconhecido → 404; versão velha → 409; revisada → 409 invalid_transition" do
       request_row, authorization = awaiting!
       sign_in_as(regulator)

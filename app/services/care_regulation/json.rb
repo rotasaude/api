@@ -14,10 +14,11 @@ module CareRegulation
     # (nulo no BPA). `laudo: true` só na lista da consulta da autora, no
     # detalhe do regulador, na resposta das decisões e nos devolvidos de quem
     # pediu (Q25). A fila (list_item) nunca traz o laudo.
-    # Q38: `review_reason: true` só no detalhe do regulador (GET
-    # /regulation/requests/:id): o motivo do `review_denied` aparece como os do
-    # 26a. Fora dele (resposta do POST da revisão, decisões, listas da consulta
-    # e dos devolvidos) fica nulo.
+    # Q38: `review_reason: true` no detalhe do regulador (GET
+    # /regulation/requests/:id) e nas respostas das decisões do regulador: o
+    # motivo do `review_denied` aparece como os do 26a. Escondido (nulo) só na
+    # resposta do POST da revisão, no complemento (lado de quem pede) e nas
+    # listas (da consulta e dos devolvidos).
     def request(r, events: true, today: Time.zone.today, laudo: false, review_reason: false)
       json = list_item(r, today: today)
       return json unless events
@@ -96,9 +97,9 @@ module CareRegulation
     # financiamento e a reserva VIVA da autorização (linha, valor e saldo lidos
     # de fpo_reservations, não do retrato gravado na autorização). O motivo de
     # passar do teto nunca sai: só `ceiling_overridden`. `reservation_mismatch`:
-    # a reserva viva ficou numa competência diferente da do realizado mais
-    # recente do pedido (Task 10: a reserva segue o último realizado — na OCI,
-    # o principal 09 não é realizado; sem linha ou saldo, o move! a deixa).
+    # a reserva viva ficou numa competência diferente da que ela segue
+    # (Regulation::PerformedLink.reservation_competence, a mesma do move!: na
+    # AIH o principal realizado; senão o realizado mais recente — Q9, Q40).
     # Autorização do 26a (sem financiamento) não lê reserva.
     def apac_authorization(r, found)
       live = found.financing && FpoReservation.live.find_by(regulation_authorization_id: found.id)
@@ -116,8 +117,8 @@ module CareRegulation
     def mismatch?(r, live)
       return false unless live
 
-      performed = r.requested_procedures.filter_map(&:performed_at).max
-      performed.present? && performed.strftime("%Y%m") != live.competence
+      competence = Regulation::PerformedLink.reservation_competence(r.authorization_kind, r.requested_procedures)
+      competence.present? && competence != live.competence
     end
 
     def schedule(r)
@@ -170,8 +171,9 @@ module CareRegulation
 
     # `by` nulo quando o evento é do sistema (by_user_id nulo). Módulo 26b
     # (Task 9; B7; Q38): o motivo da negativa da revisão (`review_denied`) fica
-    # cifrado no andamento e só volta com `review_reason: true` (o detalhe do
-    # regulador); senão reason nulo. Nunca em lista, log, URL nem evento.
+    # cifrado no andamento e só volta com `review_reason: true` (detalhe e
+    # decisões do regulador); senão reason nulo. Nunca em lista, log, URL nem
+    # evento.
     HIDDEN_REASON_STATUSES = %w[review_denied].freeze
 
     def event(e, review_reason: false)

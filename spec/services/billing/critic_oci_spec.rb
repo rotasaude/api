@@ -94,6 +94,42 @@ RSpec.describe Billing::Critic, type: :model do
       expect(recalculated(kept).reasons).to include("oci_secondary_active")
     end
 
+    # Fix round 1 (Q41; Portaria 1.640/2024, art. 12): uma ligação por
+    # solicitado, mas o bloqueio do BPA-I cobre todo realizado do paciente com
+    # o código de um secundário de OCI ativa, na validade, ligado ou não, até
+    # a quantidade solicitada (pela ordem de realização).
+    it "Q41: secundário de quantidade 2 e dois realizados → os dois fora do BPA-I; o 3º, além da quantidade, não" do
+      procedures = [ { "sigtap_code" => "0901010014", "role" => "principal", "quantity" => 1 },
+                     { "sigtap_code" => "0204030030", "role" => "secondary", "quantity" => 2 },
+                     { "sigtap_code" => "0301010072", "role" => "secondary", "quantity" => 1 } ]
+      request = laudo_request!(kind: "oci", code: "0901010014", procedures: procedures)
+      offer = CareOffer.find_by(care_provider: provider, target_code: "0901010014") ||
+              offer!(provider: provider, target_type: "procedure", target_code: "0901010014", month: Date.new(2026, 11, 1), quantity: 10)
+      expect(CareRegulation::Authorize.call(request: request, offer_id: offer.id, version: request.version, by: regulator, apac: true)).to be_ok
+      request.patient.update!(BillingHelpers::DEMOGRAPHICS)
+
+      record = lambda do |day|
+        Billing::Record.insert!(patient: request.patient, establishment: Billing::Establishment.for_unit(unit), professional: performer,
+                                cbo_code: "225125", source: "manual", performed_on: Date.new(2026, 11, day), sigtap_code: "0204030030",
+                                quantity: 1, cid10: nil, character: "elective", recorded_by: performer).reload
+      end
+      first = record.call(12)
+      second = record.call(13)
+      third = record.call(14)
+      expect(first.regulation_authorization_id).to be_present
+      expect([ second.regulation_authorization_id, third.regulation_authorization_id ]).to eq([ nil, nil ])
+      expect([ first, second ].map(&:blocking_reasons)).to all(include("oci_secondary_active"))
+      expect(third.blocking_reasons).not_to include("oci_secondary_active")
+      expect([ first, second, third ].map { |p| Regulation::OciBlock.active?(p) }).to eq([ true, true, false ])
+      expect(recalculated(second).reasons).to include("oci_secondary_active")
+      expect(recalculated(third).reasons).not_to include("oci_secondary_active")
+      # Fora da validade (202611..202612) não bloqueia.
+      expect(Regulation::OciBlock.blocks_new?(patient: request.patient, sigtap_code: "0301010072", performed_on: Date.new(2027, 1, 4)))
+        .to be(false)
+      expect(Regulation::OciBlock.blocks_new?(patient: request.patient, sigtap_code: "0301010072", performed_on: Date.new(2026, 12, 4)))
+        .to be(true)
+    end
+
     it "procedimento sem ligação, principal ou de pedido não-OCI nunca bloqueia" do
       loose = Billing::Record.insert!(patient: regulation_patient!(exam_seq!).first, establishment: Billing::Establishment.for_unit(unit),
                                       professional: performer, cbo_code: "225125", source: "manual", performed_on: Date.new(2026, 11, 12),

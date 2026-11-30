@@ -115,7 +115,8 @@ module CareRegulation
                                .find(result.payload.fetch(:request).id)
       Trail.person_viewed!(user: Current.user, patient_id: saved.patient_id)
       laudo = action_name != "complement" || saved.requester_user_id == Current.user.id
-      render json: Json.request(saved, events: true, today: Time.zone.today, laudo: laudo)
+      # Q38: o regulador vê o motivo do review_denied; o complemento é do lado de quem pede.
+      render json: Json.request(saved, events: true, today: Time.zone.today, laudo: laudo, review_reason: action_name != "complement")
     end
   end
 end
