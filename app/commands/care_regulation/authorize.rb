@@ -39,7 +39,7 @@
 #      devolvida; teto: linha travada FOR UPDATE, saldo sob a trava; sem linha
 #      ou sem saldo → ceiling_exhausted, salvo ceiling_override_reason com
 #      step-up (sem step-up → mfa_required); `other`, `ppi` ou prestador sem
-#      FPO na competência → sem reserva;
+#      FPO na competência do financiamento escolhido (Q37) → sem reserva;
 #   e. número (momento `before`, fora de `ppi`): faixa FOR UPDATE por último
 #      (Regulation::AuthorizationNumber.next!); faixa esgotada →
 #      number_range_exhausted, resgatado FORA da transação (tudo desfeito);

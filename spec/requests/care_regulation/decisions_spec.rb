@@ -356,6 +356,25 @@ RSpec.describe "Regulação — authorize por laudo (26b)", type: :request do
     expect(RegulationAuthorization.sole.ceiling_override_reason).to eq(reason)
   end
 
+  it "Q37: prestador só com linha FAEC → MAC autorizado sem reserva; com linha MAC sem saldo → 409 ceiling_exhausted" do
+    line!(1_000_000)
+    request_row
+    # Promovido depois (relógio parado: o mesmo requested_at desempataria pelo uuid).
+    travel_to(now + 1.minute)
+    second = laudo_request!(kind: "apac", code: "0305010107")
+    travel_to now
+    sign_in_as(regulator)
+    authorize(financing: "mac")
+    expect(response).to have_http_status(:ok)
+    expect(json_body["authorization"]).to include("financing" => "mac", "reserved_cents" => nil, "fpo_line" => nil)
+    expect(FpoReservation.count).to eq(0)
+
+    fpo_line!(provider: provider, code: "03", level: "group", financing: "mac", amount_cents: 10_000)
+    json_post "/regulation/requests/#{second.id}/authorize", offer_id: offer.id, version: second.version, financing: "mac"
+    expect([ response.status, json_body ]).to eq([ 409, { "error" => "ceiling_exhausted" } ])
+    expect([ RegulationAuthorization.count, FpoReservation.count ]).to eq([ 1, 0 ])
+  end
+
   it "403 authorizer_not_allowed (regulador sem vínculo de nível superior); 409 settings_missing sem IBGE (Q36)" do
     line!(1_000_000)
     sign_in_as(care_regulator!)

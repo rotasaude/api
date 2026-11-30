@@ -200,9 +200,38 @@ RSpec.describe CareRegulation::Authorize, type: :model do
       expect(DomainEvent.where(name: %w[fpo_reservation.created regulation_authorization.issued])).to be_empty
     end
 
-    it "linha de outro financiamento só (nenhuma que case) → ceiling_exhausted" do
+    # Q37: o teto vale só com linha da FPO do financiamento ESCOLHIDO (MAC; FAEC
+    # do programa; créditos) na competência; sem ela, fora do teto e sem reserva.
+    it "Q37: só linha MAC (grupo) e o pedido FAEC → fora do teto, sem reserva, com número" do
       fpo_line!(provider: contracted, code: "03", level: "group", financing: "mac", amount_cents: 1_000_000)
-      expect(authorize(request, offer: offer).reason).to eq(:ceiling_exhausted)
+      result = authorize(request, offer: offer)
+      expect(result).to be_ok
+      expect(result.payload.fetch(:authorization).reload)
+        .to have_attributes(financing: "faec", fpo_line_id: nil, reserved_cents: nil, number: number("2", 1))
+      expect(FpoReservation.count).to eq(0)
+    end
+
+    it "Q37: só linha FAEC → o pedido MAC é autorizado sem reserva" do
+      hemodialysis_line!
+      result = authorize(request, offer: offer, financing: "mac")
+      expect(result).to be_ok
+      expect(result.payload.fetch(:authorization).reload).to have_attributes(financing: "mac", fpo_line_id: nil, reserved_cents: nil)
+      expect(FpoReservation.count).to eq(0)
+    end
+
+    it "Q37: linha FAEC de outro programa → fora do teto" do
+      fpo_line!(provider: contracted, code: "0305010107", financing: "faec", faec_program: "040086", amount_cents: 1)
+      result = authorize(request, offer: offer)
+      expect(result).to be_ok
+      expect(result.payload.fetch(:authorization).reload).to have_attributes(faec_program: "040017", fpo_line_id: nil)
+    end
+
+    it "Q37: linha MAC sem saldo e o pedido MAC → ceiling_exhausted; linha MAC de outro grupo também (há programação MAC)" do
+      fpo_line!(provider: contracted, code: "02", level: "group", financing: "mac", amount_cents: 1_000_000)
+      expect(authorize(request, offer: offer, financing: "mac").reason).to eq(:ceiling_exhausted)
+      fpo_line!(provider: contracted, code: "03", level: "group", financing: "mac", amount_cents: 25_156)
+      expect(authorize(request, offer: offer, financing: "mac").reason).to eq(:ceiling_exhausted)
+      expect([ RegulationAuthorization.count, FpoReservation.count, range.reload.next_number ]).to eq([ 0, 0, 1 ])
     end
 
     it "com motivo e step-up passa e marca ceiling_overridden (o motivo nunca sai); sem step-up → mfa_required" do
