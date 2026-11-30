@@ -487,6 +487,8 @@ Rails.application.routes.draw do
   # dashboard. Prefixo único (uma entrada no proxy de dev do dashboard).
   scope "/regulation", module: :care_regulation, as: :regulation do
     get    "targets",              to: "targets#index"
+    # Módulo 26b (Q28): secundários compatíveis com o principal (mesmo acesso da busca).
+    get    "targets/compatible",   to: "targets#compatible"
     # A fila do regulador (contrato §4): a rota literal `count` vem antes de `:id`.
     get    "requests",             to: "requests#index"
     get    "requests/count",       to: "requests#count"

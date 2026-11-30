@@ -27,6 +27,10 @@ module Regulation
     AIH_AFTER_DISCHARGE_MONTHS = 3
     OFFER_MONTHS_AHEAD = 2
     OCI_OUTCOMES = %w[concluded not_concluded].freeze
+    # Q24: TP_COMPATIBILIDADE que conta como compatível — o 1; e também o 5 quando o
+    # principal é do grupo 09 (OCI). Regulation::LaudoTargets.compatible_types escolhe.
+    COMPATIBLE_TYPES = %w[1].freeze
+    OCI_COMPATIBLE_TYPES = %w[1 5].freeze
     DOMAIN_EVENTS = %w[regulation_authorization.issued regulation_authorization.review_denied
                        fpo_reservation.created fpo_reservation.released fpo_reservation.moved
                        oci.closed apac_export.generated oci_queue_export.generated].freeze

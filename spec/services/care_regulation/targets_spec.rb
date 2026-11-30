@@ -157,3 +157,108 @@ RSpec.describe CareRegulation::Targets do
     end
   end
 end
+
+# Módulo 26b, Task 4 (Valor 5; contrato Q6): o alvo por laudo (G11, segundo
+# caminho). `kind` ausente = `bpa`: o 26a não muda.
+RSpec.describe CareRegulation::Targets, "por laudo (26b)", type: :model do
+  before { apac_city! }
+
+  def resolve(code, kind = "bpa", type: "procedure") = described_class.resolve(type: type, code: code, kind: kind)
+  def codes(query, kind, **over) = described_class.search(type: "procedure", query: query, kind: kind, **over).map(&:code)
+
+  describe ".resolve(kind:)" do
+    it "só APAC, só AIH, AIH + APAC e a OCI resolvem no kind do laudo, com o authorization_kind" do
+      expect(resolve("0305010107", "apac").payload.fetch(:target))
+        .to have_attributes(type: "procedure", code: "0305010107", name: "HEMODIALISE (MAXIMO 3 SESSOES POR SEMANA)",
+                            group: "procedure", authorization_kind: "apac")
+      expect(resolve("0407030026", "aih").payload.fetch(:target).authorization_kind).to eq("aih")
+      expect(resolve("0409050083", "apac")).to be_ok
+      expect(resolve("0409050083", "aih")).to be_ok
+      expect(resolve("0901010014", "oci").payload.fetch(:target))
+        .to have_attributes(name: "OCI AVALIACAO DIAGNOSTICA INICIAL DE CANCER DE MAMA", authorization_kind: "oci")
+    end
+
+    it "o caminho errado → invalid_target path target_code" do
+      [ %w[0305010107 bpa], %w[0305010107 aih], %w[0407030026 apac], %w[0901010014 apac], %w[0901010014 bpa],
+        %w[0209010037 apac], %w[0301010072 oci], %w[0409050083 oci] ].each do |code, kind|
+        result = resolve(code, kind)
+        expect([ result.failure?, result.reason, result.details ]).to eq([ true, :invalid_target, { path: "target_code" } ]), "#{code} #{kind}"
+      end
+    end
+
+    it "kind fora de KINDS ou laudo com type specialty → invalid_target" do
+      [ "xyz", nil, 1 ].each { |kind| expect(resolve("0305010107", kind).reason).to eq(:invalid_target) }
+      expect(resolve("225120", "apac", type: "specialty").reason).to eq(:invalid_target)
+      expect(resolve("225120", "bpa", type: "specialty")).to be_ok
+    end
+
+    it "sem kind é o 26a (bpa), com authorization_kind bpa" do
+      target = described_class.resolve(type: "procedure", code: "0209010037").payload.fetch(:target)
+      expect(target.authorization_kind).to eq("bpa")
+      expect(described_class.resolve(type: "procedure", code: "0305010107").reason).to eq(:invalid_target)
+    end
+  end
+
+  describe ".search(kind:)" do
+    it "cada kind lista só os seus, com o authorization_kind pedido" do
+      found = described_class.search(type: "procedure", query: "0901", kind: "oci")
+      expect(found.map { |t| [ t.code, t.authorization_kind ] }).to eq([ %w[0901010014 oci] ])
+      expect(codes("hemodialise", "apac")).to eq(%w[0305010107])
+      expect(codes("hemodialise", "bpa")).to be_empty
+      expect(codes("04", "aih")).to be_empty # q curta
+      expect(codes("040", "aih")).to eq(%w[0407030026 0409050083])
+      expect(codes("040", "apac")).to eq(%w[0409050083])
+      expect(codes("mamografia", "apac")).to be_empty # secundário com BPA
+      expect(codes("0901", "bpa")).to be_empty
+    end
+
+    it "sem kind é o 26a (bpa); kind desconhecido ou laudo na especialidade → vazio" do
+      expect(described_class.search(type: "procedure", query: "esofago").map { |t| [ t.code, t.authorization_kind ] })
+        .to eq([ %w[0209010037 bpa] ])
+      expect(codes("hemodialise", "xyz")).to eq([])
+      expect(described_class.search(type: "specialty", query: "cardio", kind: "apac")).to eq([])
+      expect(described_class.search(type: "specialty", query: "cardio", kind: "bpa").map(&:code)).to include("225120")
+    end
+  end
+
+  describe ".compatible (Q24, Q28)" do
+    it "o principal da OCI: os secundários compatíveis da release, por nome" do
+      result = described_class.compatible(principal: "0901010014")
+      # CONSULTA…, MAMOGRAFIA, TELECONSULTA…, ULTRASSONOGRAFIA… (todos de tipo 1 no recorte da 202611).
+      expect(result.payload.fetch(:targets).map(&:code)).to eq(%w[0301010072 0204030030 0301010307 0205020097])
+      expect(result.payload.fetch(:targets).first).to have_attributes(type: "procedure", group: "procedure")
+    end
+
+    it "tipo 1 sempre; tipo 5 só com o principal do grupo 09; o resto fica de fora; limit corta" do
+      on = Date.new(2098, 2, 15)
+      apac_release!("209802", procedures: {
+        "0901010014" => [ "OCI DE TESTE", %w[06] ], "0409050083" => [ "POSTECTOMIA", %w[03 06] ],
+        "0204030030" => [ "A MAMOGRAFIA", %w[02 07] ], "0205020097" => [ "B ULTRASSONOGRAFIA", %w[02 07] ],
+        "0301010072" => [ "C CONSULTA", %w[01 02 07] ]
+      }, compatibilities: [
+        %w[0901010014 06 0204030030 07 1], %w[0901010014 06 0205020097 07 5], %w[0901010014 06 0301010072 07 2],
+        %w[0409050083 06 0204030030 07 1], %w[0409050083 06 0205020097 07 5], %w[0409050083 06 0301010072 07 3]
+      ])
+      expect(described_class.compatible(principal: "0901010014", on: on).payload.fetch(:targets).map(&:code)).to eq(%w[0204030030 0205020097])
+      expect(described_class.compatible(principal: "0409050083", on: on).payload.fetch(:targets).map(&:code)).to eq(%w[0204030030])
+      expect(described_class.compatible(principal: "0901010014", on: on, limit: 1).payload.fetch(:targets).map(&:code)).to eq(%w[0204030030])
+    end
+
+    it "query filtra por prefixo do código ou nome dobrado; em branco = todos (Q33)" do
+      codes = ->(query) { described_class.compatible(principal: "0901010014", query: query).payload.fetch(:targets).map(&:code) }
+      expect(codes.("0204")).to eq(%w[0204030030])
+      expect(codes.("ultrassonografía")).to eq(%w[0205020097])
+      expect(codes.("teleconsulta especializada")).to eq(%w[0301010307])
+      expect(codes.("  ").size).to eq(4)
+      expect(codes.("xyz")).to eq([])
+    end
+
+    it "principal fora da release, malformado ou sem release → invalid_request path principal" do
+      [ "0301019999", "090101001", nil, 901_010_014 ].each do |code|
+        result = described_class.compatible(principal: code)
+        expect([ result.failure?, result.reason, result.details ]).to eq([ true, :invalid_request, { path: "principal" } ])
+      end
+      expect(described_class.compatible(principal: "0901010014", on: Date.new(1999, 1, 1)).details).to eq(path: "principal")
+    end
+  end
+end
