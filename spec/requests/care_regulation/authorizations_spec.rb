@@ -134,9 +134,16 @@ RSpec.describe "Regulação — revisão das autorizações (26b)", type: :reque
       expect(log.string).not_to include("comprovado")
       expect(FpoReservation.live.count).to eq(0)
 
+      # Q38: o detalhe do regulador mostra o motivo, como os do 26a; a lista da
+      # revisão não (nem a autorização negada aparece nela).
       get "/regulation/requests/#{request_row.id}"
       expect(response).to have_http_status(:ok)
+      expect(json_body["events"].find { |e| e["status"] == "review_denied" }).to include("reason" => reason)
+
+      list
+      expect(response).to have_http_status(:ok)
       expect(response.body).not_to include("comprovado")
+      expect(DomainEvent.where("payload::text LIKE ?", "%comprovado%")).to be_empty
     end
 
     it "chave desconhecida → 422 path; id desconhecido → 404; versão velha → 409; revisada → 409 invalid_transition" do

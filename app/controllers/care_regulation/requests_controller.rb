@@ -43,7 +43,8 @@ module CareRegulation
       return not_found unless found
 
       Trail.person_viewed!(user: Current.user, patient_id: found.patient_id)
-      render json: Json.request(found, events: true, today: Time.zone.today, laudo: true)
+      # Q38: o detalhe do regulador mostra o motivo do review_denied.
+      render json: Json.request(found, events: true, today: Time.zone.today, laudo: true, review_reason: true)
     end
   end
 end

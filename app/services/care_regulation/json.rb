@@ -14,13 +14,17 @@ module CareRegulation
     # (nulo no BPA). `laudo: true` só na lista da consulta da autora, no
     # detalhe do regulador, na resposta das decisões e nos devolvidos de quem
     # pediu (Q25). A fila (list_item) nunca traz o laudo.
-    def request(r, events: true, today: Time.zone.today, laudo: false)
+    # Q38: `review_reason: true` só no detalhe do regulador (GET
+    # /regulation/requests/:id): o motivo do `review_denied` aparece como os do
+    # 26a. Fora dele (resposta do POST da revisão, decisões, listas da consulta
+    # e dos devolvidos) fica nulo.
+    def request(r, events: true, today: Time.zone.today, laudo: false, review_reason: false)
       json = list_item(r, today: today)
       return json unless events
 
       json = json.merge(procedures: procedures(r, today))
       json = json.merge(laudo: laudo_json(r)) if laudo
-      json.merge(events: r.events.map { |e| event(e) })
+      json.merge(events: r.events.map { |e| event(e, review_reason: review_reason) })
     end
 
     def list_item(r, today: Time.zone.today)
@@ -165,13 +169,15 @@ module CareRegulation
     end
 
     # `by` nulo quando o evento é do sistema (by_user_id nulo). Módulo 26b
-    # (Task 9; B7): o motivo da negativa da revisão (`review_denied`) fica só
-    # cifrado no andamento — nunca volta em resposta (reason nulo).
+    # (Task 9; B7; Q38): o motivo da negativa da revisão (`review_denied`) fica
+    # cifrado no andamento e só volta com `review_reason: true` (o detalhe do
+    # regulador); senão reason nulo. Nunca em lista, log, URL nem evento.
     HIDDEN_REASON_STATUSES = %w[review_denied].freeze
 
-    def event(e)
+    def event(e, review_reason: false)
+      hidden = HIDDEN_REASON_STATUSES.include?(e.status) && !review_reason
       { status: e.status, at: e.created_at.iso8601, by: e.by_user_id ? { name: Screenings::Json.staff_name(e.by_user) } : nil,
-        reason: HIDDEN_REASON_STATUSES.include?(e.status) ? nil : e.reason }
+        reason: hidden ? nil : e.reason }
     end
   end
 end
