@@ -1,0 +1,6 @@
+# Fonte: SIGTAP 202611 (tb_procedimento; rl_procedimento_compativel), ZIP em vendor/regulation/2026-11-30/.
+# Regra (contrato 26b Q7): a OCI exige ao menos um secundário desta lista. Nomes como na SIGTAP.
+source: "SIGTAP competência 202611 — vendor/regulation/2026-11-30/TabelaUnificada_202611_v2611051737.zip (tb_procedimento, rl_procedimento_compativel)"
+codes:
+  - { code: "0301010072", name: "CONSULTA MEDICA EM ATENÇÃO ESPECIALIZADA" }
+  - { code: "0301010307", name: "TELECONSULTA MÉDICA NA ATENÇÃO ESPECIALIZADA" }
