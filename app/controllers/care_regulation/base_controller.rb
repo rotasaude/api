@@ -19,6 +19,8 @@ module CareRegulation
                        duplicate_offer: :conflict, cnes_taken: :conflict, unit_taken: :conflict,
                        duplicate_item: :conflict, rnds_settings_changed: :conflict, not_retryable: :conflict,
                        number_range_overlap: :conflict, number_range_exhausted: :conflict,
+                       duplicate_fpo_line: :conflict, fpo_line_changed: :conflict, fpo_import_changed: :conflict,
+                       file_too_large: :content_too_large,
                        cbo_not_allowed: :forbidden, not_author: :forbidden, missing_role: :forbidden,
                        not_found: :not_found }.freeze
     DEFAULT_LIMIT = 50

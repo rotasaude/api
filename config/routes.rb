@@ -530,6 +530,16 @@ Rails.application.routes.draw do
     get    "admin/number_ranges",     to: "admin/number_ranges#index"
     post   "admin/number_ranges",     to: "admin/number_ranges#create"
     patch  "admin/number_ranges/:id", to: "admin/number_ranges#update"
+    # Módulo 26b (Q2, Q9, Q10): espelho da FPO e a importação conferida (gate
+    # care_regulation_apac). `template.csv` antes de `:id`, com `format: false`.
+    get    "admin/fpo_lines",         to: "admin/fpo_lines#index"
+    post   "admin/fpo_lines",         to: "admin/fpo_lines#create"
+    patch  "admin/fpo_lines/:id",     to: "admin/fpo_lines#update"
+    get    "admin/fpo_imports/template.csv", to: "admin/fpo_imports#template", format: false
+    post   "admin/fpo_imports",       to: "admin/fpo_imports#create"
+    get    "admin/fpo_imports/:id",   to: "admin/fpo_imports#show"
+    post   "admin/fpo_imports/:id/apply",   to: "admin/fpo_imports#apply"
+    post   "admin/fpo_imports/:id/discard", to: "admin/fpo_imports#discard"
   end
 
   # Módulo 28 (ADR 0046; contrato §16 O1): saúde bucal, sessão do dashboard.
