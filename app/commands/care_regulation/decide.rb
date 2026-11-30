@@ -21,6 +21,10 @@
 # (remarcada antes do job e depois expirada, de volta a `authorized`):
 # Misses.consumed? — a mesma regra do AppointmentSync (Ruling, fix round 3).
 #
+# Módulo 26b (Q9; pré-voo A-n5): a reserva de teto da FPO do pedido sai na
+# Transition para cancelled/denied (o ponto único), com ou sem vaga consumida
+# e com o interruptor em qualquer estado; nada a fazer aqui.
+#
 # Motivo nunca em log, evento nem Result de recusa.
 module CareRegulation
   module Decide

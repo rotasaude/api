@@ -320,6 +320,22 @@ RSpec.describe "care regulation bindings (ADR 0044)" do
   end
 end
 
+# Módulo 26b (pré-voo A-c13; Task 8): os oito eventos da regulação por laudo
+# (número, revisão, reservas de teto, OCI e remessas), só ids, sem consumidor —
+# nenhum vai ao Regulation::RndsSyncJob.
+RSpec.describe "regulation apac bindings (26b)" do
+  it "declares the eight 26b events with no consumer" do
+    expect(Regulation::ApacCatalog::DOMAIN_EVENTS).to match_array(
+      %w[regulation_authorization.issued regulation_authorization.review_denied fpo_reservation.created fpo_reservation.released
+         fpo_reservation.moved oci.closed apac_export.generated oci_queue_export.generated]
+    )
+    Regulation::ApacCatalog::DOMAIN_EVENTS.each do |name|
+      expect(DomainEvents.registry.keys).to include(name)
+      expect(DomainEvents.registry[name]).to be_empty, name
+    end
+  end
+end
+
 # Módulo 28 (ADR 0046): administração da saúde bucal, consulta odontológica
 # finalizada e plano concluído/cancelado; só trilha, só ids, sem consumidor.
 RSpec.describe "dental bindings (ADR 0046)" do

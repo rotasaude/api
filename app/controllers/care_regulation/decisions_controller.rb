@@ -1,6 +1,7 @@
 # Decisões do regulador sobre o pedido de regulação (contrato §4, §13 G5;
 # papel `care_regulator`):
-#   POST /regulation/requests/:id/authorize  { offer_id, color?, color_reason?, skip_reason?, version }
+#   POST /regulation/requests/:id/authorize  { offer_id, color?, color_reason?, skip_reason?, version,
+#                                              financing?, faec_program?, budget_source?, ceiling_override_reason? }
 #   POST /regulation/requests/:id/return     { reason, version }
 #   POST /regulation/requests/:id/deny       { reason, version }
 #   POST /regulation/requests/:id/cancel     { reason, version }
@@ -16,7 +17,10 @@
 # colega da unidade que complementa recebe a linha sem ele, como nos devolvidos.
 module CareRegulation
   class DecisionsController < BaseController
-    AUTHORIZE_KEYS = %w[offer_id color color_reason skip_reason version].freeze
+    # Módulo 26b (Q9, Q13; Valor 11): financiamento, programa FAEC, fonte
+    # orçamentária e o motivo de passar do teto (cifrado; nunca na resposta).
+    AUTHORIZE_KEYS = %w[offer_id color color_reason skip_reason version financing faec_program budget_source
+                        ceiling_override_reason].freeze
     DECISION_KEYS = %w[reason version].freeze
     COMPLEMENT_KEYS = (Complement::KEYS + %w[version]).freeze
     EXTERNAL_KEYS = %w[system number version].freeze
@@ -33,9 +37,13 @@ module CareRegulation
     def authorize
       return if unknown_key!(AUTHORIZE_KEYS)
 
+      # O interruptor do 26b e o step-up lidos aqui, fora da transação.
       respond Authorize.call(request: @regulation_request, offer_id: body_param("offer_id"), version: body_param("version"),
                              by: Current.user, color: body_param("color"), color_reason: body_param("color_reason"),
-                             skip_reason: body_param("skip_reason"))
+                             skip_reason: body_param("skip_reason"), financing: body_param("financing"),
+                             faec_program: body_param("faec_program"), budget_source: body_param("budget_source"),
+                             ceiling_override_reason: body_param("ceiling_override_reason"),
+                             step_up: reauthenticated_recently?, apac: Regulation::ApacGate.usable?(Current.city))
     end
 
     def return_request = decide("return")

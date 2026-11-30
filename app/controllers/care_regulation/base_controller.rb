@@ -20,8 +20,10 @@ module CareRegulation
                        duplicate_item: :conflict, rnds_settings_changed: :conflict, not_retryable: :conflict,
                        number_range_overlap: :conflict, number_range_exhausted: :conflict,
                        duplicate_fpo_line: :conflict, fpo_line_changed: :conflict, fpo_import_changed: :conflict,
-                       file_too_large: :content_too_large,
+                       ceiling_exhausted: :conflict, apac_settings_changed: :conflict, settings_missing: :conflict,
+                       file_too_large: :content_too_large, mfa_required: :unauthorized,
                        cbo_not_allowed: :forbidden, not_author: :forbidden, missing_role: :forbidden,
+                       authorizer_not_allowed: :forbidden,
                        not_found: :not_found }.freeze
     DEFAULT_LIMIT = 50
     MAX_LIMIT = 100

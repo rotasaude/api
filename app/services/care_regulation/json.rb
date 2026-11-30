@@ -85,7 +85,33 @@ module CareRegulation
       provider = offer.care_provider
       { offer_id: offer.id, provider: { id: provider.id, name: provider.name, kind: provider.kind }, month: offer.month_label,
         skip_reason: found.skip_reason, at: found.created_at.iso8601,
-        by: { name: Screenings::Json.staff_name(found.authorized_by_user) } }
+        by: { name: Screenings::Json.staff_name(found.authorized_by_user) } }.merge(apac_authorization(r, found))
+    end
+
+    # Módulo 26b (contrato §4; Q9; pré-voo B2): número, estágio, validade,
+    # financiamento e a reserva VIVA da autorização (linha, valor e saldo lidos
+    # de fpo_reservations, não do retrato gravado na autorização). O motivo de
+    # passar do teto nunca sai: só `ceiling_overridden`. `reservation_mismatch`:
+    # a reserva viva ficou numa competência diferente da do principal realizado
+    # (Task 10). Autorização do 26a (sem financiamento) não lê reserva.
+    def apac_authorization(r, found)
+      live = found.financing && FpoReservation.live.find_by(regulation_authorization_id: found.id)
+      line = live&.fpo_line
+      { authorization_kind: found.authorization_kind, number: found.number, stage: found.stage,
+        valid_from_competence: found.valid_from_competence, valid_until_competence: found.valid_until_competence,
+        financing: found.financing, faec_program: found.faec_program, reserved_cents: live&.cents,
+        fpo_line: line && { id: line.id, level: line.level, code: line.code, amount_cents: line.amount_cents,
+                            complement_cents_per_unit: line.complement_cents_per_unit,
+                            balance_cents: Regulation::Reservations.balance(line) },
+        ceiling_overridden: found.read_attribute_before_type_cast("ceiling_override_reason").present?,
+        reservation_mismatch: mismatch?(r, live) }
+    end
+
+    def mismatch?(r, live)
+      return false unless live
+
+      performed = r.requested_procedures.find { |row| row.role == "principal" }&.performed_at
+      performed.present? && performed.in_time_zone.strftime("%Y%m") != live.competence
     end
 
     def schedule(r)
