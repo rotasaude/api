@@ -84,7 +84,7 @@ class Admin::QueuesQuery
     SolidQueue::RecurringTask.order(:key).map do |task|
       last_run = SolidQueue::RecurringExecution.where(task_key: task.key).order(run_at: :desc).first
       last_ago = last_run ? "há #{((Time.current - last_run.run_at) / 60).to_i} min" : "—"
-      delayed_min = last_run ? ((Time.current - last_run.run_at) / 60).to_i : 0
+      delayed_min = delayed_minutes(task, last_run)
       fields = catalog_fields(catalog_entry(task), fallback: task.description.presence || task.key)
       fields.merge(
         key: task.key,
@@ -97,6 +97,17 @@ class Admin::QueuesQuery
         adr: nil
       )
     end
+  end
+
+  # Minutos desde a execução que a agenda previa e que ainda não aconteceu; 0
+  # quando a última execução é a prevista ou quando a tarefa nunca rodou.
+  def self.delayed_minutes(task, last_run)
+    return 0 unless last_run
+
+    expected = task.previous_time
+    return 0 if last_run.run_at >= expected
+
+    ((Time.current - expected) / 60).to_i
   end
 
   # Classe e primeira linha da mensagem. O Solid Queue guarda o erro como hash
