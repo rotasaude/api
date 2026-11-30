@@ -150,4 +150,17 @@ RSpec.describe "Sessão do cidadão com os interruptores", type: :request do
     get "/citizen/session"
     expect(JSON.parse(response.body)["features"]).not_to include("pharmacy_supplies", "supply_programs")
   end
+  # Módulo 26b (CITIZEN_HIDDEN; A-c15): a sessão nunca traz care_regulation_apac.
+  it "GET /citizen/session nunca traz care_regulation_apac" do
+    city = home_visit_city!
+    sign_in_citizen
+    Platform::Features.set!(city: city, key: "care_regulation_apac", enabled: true, maintainer: ledi_maintainer!)
+    allow(Platform::Features).to receive(:missing).and_wrap_original do |original, *args, **kwargs|
+      args[1].to_s == "care_regulation_apac" ? [] : original.call(*args, **kwargs)
+    end
+    expect(Platform::Features.usable?(city, "care_regulation_apac")).to be(true)
+    get "/citizen/session"
+    expect(JSON.parse(response.body)["features"]).not_to include("care_regulation_apac")
+  end
+
 end
