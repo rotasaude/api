@@ -5,6 +5,8 @@
 # Escopo: a cidade toda. Municipal_admin e health_professional não leem a fila.
 # Filtros e cursor só da query (o `target_code` é o único alvo em URL e não leva
 # paciente); dado do paciente só no corpo JSON da resposta.
+# Módulo 26b (A-n12): a fila traz só o `authorization_kind`; o detalhe traz o
+# laudo e os procedimentos.
 module CareRegulation
   class RequestsController < BaseController
     QUEUE_PARAMS = (Queue::FILTERS + %w[before limit]).freeze
@@ -36,11 +38,12 @@ module CareRegulation
     def show
       found = uuid?(params[:id]) &&
               RegulationRequest.where(status: Catalog::QUEUE_STATUSES)
-                               .preload(Queue::PRELOAD, events: { by_user: :professional }).find_by(id: params[:id])
+                               .preload(Queue::PRELOAD, :laudo, :requested_procedures, events: { by_user: :professional })
+                               .find_by(id: params[:id])
       return not_found unless found
 
       Trail.person_viewed!(user: Current.user, patient_id: found.patient_id)
-      render json: Json.request(found, events: true, today: Time.zone.today)
+      render json: Json.request(found, events: true, today: Time.zone.today, laudo: true)
     end
   end
 end

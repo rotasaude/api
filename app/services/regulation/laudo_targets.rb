@@ -31,8 +31,11 @@ module Regulation
 
     # Q24: tipo 1; e também o 5 quando o principal é do grupo 09.
     def compatible_types(principal_code)
-      principal_code.to_s[0, 2] == rules.fetch("oci_group") ? ApacCatalog::OCI_COMPATIBLE_TYPES : ApacCatalog::COMPATIBLE_TYPES
+      principal_code.to_s[0, 2] == oci_group ? ApacCatalog::OCI_COMPATIBLE_TYPES : ApacCatalog::COMPATIBLE_TYPES
     end
+
+    # O grupo SIGTAP da OCI (procedures.yml `oci_group`).
+    def oci_group = rules.fetch("oci_group")
 
     def accepts_instruments?(kind, code, instruments)
       return false if instruments.empty?

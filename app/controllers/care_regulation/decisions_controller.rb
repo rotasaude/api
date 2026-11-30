@@ -5,11 +5,13 @@
 #   POST /regulation/requests/:id/deny       { reason, version }
 #   POST /regulation/requests/:id/cancel     { reason, version }
 # e, da unidade solicitante (`health_professional`, contrato §5):
-#   POST /regulation/requests/:id/complement { justification, cid10?, ciap2?, suggested_color?, version }
+#   POST /regulation/requests/:id/complement { justification, cid10?, ciap2?, suggested_color?, laudo?, procedures?, version }
 # Tudo só do corpo JSON (motivos nunca na URL nem no log). 200 com o
 # <regulation_request> completo, com `events` (o dashboard aplica a resposta
 # sem reler), e a trilha por pessoa, como o detalhe. Recusas `{ error, path? }`
 # sem dado de outros pedidos (G5).
+# Módulo 26b (Q13; A-n12): o complemento aceita `laudo` e `procedures` (pedido
+# por laudo); a resposta traz o laudo e os procedimentos, como o detalhe.
 module CareRegulation
   class DecisionsController < BaseController
     AUTHORIZE_KEYS = %w[offer_id color color_reason skip_reason version].freeze
@@ -99,9 +101,10 @@ module CareRegulation
     def respond(result)
       return render_failure(result) if result.failure?
 
-      saved = RegulationRequest.preload(Queue::PRELOAD, events: { by_user: :professional }).find(result.payload.fetch(:request).id)
+      saved = RegulationRequest.preload(Queue::PRELOAD, :laudo, :requested_procedures, events: { by_user: :professional })
+                               .find(result.payload.fetch(:request).id)
       Trail.person_viewed!(user: Current.user, patient_id: saved.patient_id)
-      render json: Json.request(saved, events: true, today: Time.zone.today)
+      render json: Json.request(saved, events: true, today: Time.zone.today, laudo: true)
     end
   end
 end

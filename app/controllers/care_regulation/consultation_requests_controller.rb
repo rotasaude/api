@@ -2,13 +2,18 @@
 # o pedido de regulação em rascunho na consulta. Só a autora (rascunho ou
 # finalizada, para o adendo); profissional de saúde. A lista traz rascunhos e
 # promovidos, sem trilha (a consulta já deixa). Dado do paciente só do corpo.
+# Módulo 26b (contrato §3; Q13): `authorization_kind`, `laudo` e `procedures`
+# no corpo; o interruptor care_regulation_apac é lido aqui, fora da transação, e
+# o SaveDraft recusa o tipo por laudo sem ele (422 invalid_target, path
+# authorization_kind: o BPA segue sem o interruptor). Esta lista é da autora:
+# traz o laudo (A-n12).
 module CareRegulation
   class ConsultationRequestsController < BaseController
     before_action { forbid unless Current.user.has_role?("health_professional") }
     before_action :load_consultation
     before_action :load_request, only: %i[update destroy]
 
-    PRELOAD = [ :patient, { requester_user: :professional }, :requester_unit,
+    PRELOAD = [ :patient, { requester_user: :professional }, :requester_unit, :laudo, :requested_procedures,
                 { authorizations: [ { care_offer: :care_provider }, { authorized_by_user: :professional } ] },
                 { events: { by_user: :professional } } ].freeze
 
@@ -17,21 +22,21 @@ module CareRegulation
 
       today = Time.zone.today
       rows = RegulationRequest.where(consultation_id: @consultation.id).includes(*PRELOAD).order(:created_at, :id)
-      render json: { requests: rows.map { |row| Json.request(row, today: today) } }
+      render json: { requests: rows.map { |row| Json.request(row, today: today, laudo: true) } }
     end
 
     def create
-      result = SaveDraft.call(consultation: @consultation, attrs: body, by: Current.user)
+      result = SaveDraft.call(consultation: @consultation, attrs: body, by: Current.user, apac: apac_usable?)
       return render_failure(result) if result.failure?
 
-      render json: Json.request(result.payload.fetch(:request)), status: :created
+      render json: Json.request(result.payload.fetch(:request), laudo: true), status: :created
     end
 
     def update
-      result = SaveDraft.call(consultation: @consultation, attrs: body, by: Current.user, request: @request_row)
+      result = SaveDraft.call(consultation: @consultation, attrs: body, by: Current.user, request: @request_row, apac: apac_usable?)
       return render_failure(result) if result.failure?
 
-      render json: Json.request(result.payload.fetch(:request)), status: :ok
+      render json: Json.request(result.payload.fetch(:request), laudo: true), status: :ok
     end
 
     def destroy
@@ -42,6 +47,8 @@ module CareRegulation
     end
 
     private
+
+    def apac_usable? = Regulation::ApacGate.usable?(Current.city)
 
     def load_consultation
       @consultation = uuid?(params[:id]) && Consultation.where.not(status: "discarded").find_by(id: params[:id])

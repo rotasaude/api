@@ -202,3 +202,144 @@ RSpec.describe "Promoção dos pedidos de regulação (consulta e adendo)" do
     end
   end
 end
+
+# Módulo 26b, Task 5 (contrato §3; Q6, Q13; pré-voo A-c17, A-n11, A13): o
+# rascunho por laudo vale na finalização com o interruptor (lido fora da
+# transação); o complemento troca o laudo e os procedimentos.
+RSpec.describe "Pedido por laudo: promoção e complemento (26b)" do
+  let!(:city) { apac_city! }
+  let(:unit) { HealthUnit.create!(name: "UBS Laudo #{SecureRandom.hex(2)}", kind: "ubs") }
+  let(:doctor) { doctor!(unit) }
+  let(:regulator) { care_regulator! }
+
+  def principal(code) = { "sigtap_code" => code, "role" => "principal", "quantity" => 1 }
+  def secondary(code) = { "sigtap_code" => code, "role" => "secondary", "quantity" => 1 }
+
+  let(:aih_attrs) do
+    { "type" => "procedure", "target_code" => "0407030026", "authorization_kind" => "aih", "cid10" => "I10",
+      "justification" => "Colelitíase sintomática com cólicas de repetição", "suggested_color" => "yellow",
+      "laudo" => { "clinical_summary" => "Colelitíase com três episódios de cólica biliar", "character" => "elective", "clinic" => "01" },
+      "procedures" => [ principal("0407030026") ] }
+  end
+  let(:oci_attrs) do
+    { "type" => "procedure", "target_code" => "0901010014", "authorization_kind" => "oci", "cid10" => "I10",
+      "justification" => "Nódulo palpável em mama esquerda", "suggested_color" => "yellow",
+      "laudo" => { "clinical_summary" => "Nódulo de 2 cm no quadrante superior externo" },
+      "procedures" => [ principal("0901010014"), secondary("0204030030"), secondary("0301010072") ] }
+  end
+
+  def draft!(attrs, consultation)
+    result = CareRegulation::SaveDraft.call(consultation: consultation, attrs: attrs, by: doctor, apac: true)
+    raise "rascunho recusado: #{result.reason} #{result.details}" if result.failure?
+
+    result.payload.fetch(:request)
+  end
+
+  def finalize!(consultation)
+    Consultations::SaveDraft.call(consultation: consultation, params: draft_body, by: doctor)
+    Consultations::Finalize.call(consultation: consultation.reload, outcome_params: { "outcome" => "discharged" }, by: doctor)
+  end
+
+  def consultation! = started_consultation!(unit: unit, doctor: doctor, citizen: regulation_patient!(exam_seq!).last)
+
+  def returned!(attrs = oci_attrs)
+    consultation = consultation!
+    request = draft!(attrs, consultation)
+    expect(finalize!(consultation)).to be_ok
+    request.reload
+    result = CareRegulation::Decide.call(request: request, decision: "return", reason: "Falta a mamografia anterior",
+                                         version: request.version, by: regulator)
+    raise "devolução recusada: #{result.reason}" if result.failure?
+
+    request.reload
+  end
+
+  def complement(request, **attrs)
+    CareRegulation::Complement.call(request: request, attrs: { "justification" => "Mamografia anterior anexada ao prontuário" }
+                                      .merge(attrs.transform_keys(&:to_s)), version: request.version, by: doctor)
+  end
+
+  def switch!(enabled) = Platform::Features.set!(city: city, key: Regulation::ApacGate::KEY, enabled: enabled, maintainer: ledi_maintainer!)
+
+  it "finalizar promove o rascunho `aih` a `pending` com o laudo" do
+    consultation = consultation!
+    request = draft!(aih_attrs, consultation)
+    result = finalize!(consultation)
+    expect(result).to be_ok
+    expect(result.payload[:regulation_not_sent]).to eq([])
+    expect(request.reload).to have_attributes(status: "pending", authorization_kind: "aih")
+    expect(request.laudo).to have_attributes(version: 1, character: "elective", clinic: "01", cid_principal: "I10")
+    expect(request.requested_procedures.map(&:sigtap_code)).to eq(%w[0407030026])
+    expect(DomainEvent.where(name: "regulation_request.created").last.payload).to eq("regulation_request_id" => request.id, "user_id" => doctor.id)
+  end
+
+  it "interruptor desligado entre o rascunho e a finalização → not_sent invalid_target, rascunho intocado (Review Focus 5)" do
+    consultation = consultation!
+    request = draft!(aih_attrs, consultation)
+    switch!(false)
+    result = finalize!(consultation)
+    expect(result).to be_ok
+    expect(result.payload[:regulation_not_sent]).to eq([ { index: 0, id: request.id, error: "invalid_target", path: "authorization_kind" } ])
+    expect(request.reload).to have_attributes(status: "draft", version: 1)
+    expect(request.laudo.version).to eq(1)
+    expect(request.events).to be_empty
+  end
+
+  it "o laudo que deixou de valer na finalização volta no not_sent com o path do laudo (sem o texto)" do
+    consultation = consultation!
+    request = draft!(oci_attrs, consultation)
+    request.laudo.update!(clinical_summary: "curto")
+    result = finalize!(consultation)
+    expect(result.payload[:regulation_not_sent]).to eq([ { index: 0, id: request.id, error: "invalid_request", path: "laudo.clinical_summary" } ])
+    expect(request.reload.status).to eq("draft")
+  end
+
+  describe "complemento (Q13, A13, A-n11)" do
+    it "complemento de pedido `oci` devolvido troca laudo e procedimentos" do
+      request = returned!
+      result = complement(request, laudo: { "clinical_summary" => "Nódulo de 2 cm, mamografia BI-RADS 4 anexada" },
+                                   procedures: [ principal("0901010014"), secondary("0205020097"), secondary("0301010307") ])
+      expect(result).to be_ok
+      expect(request.reload.status).to eq("pending")
+      expect(request.laudo).to have_attributes(version: 2, clinical_summary: "Nódulo de 2 cm, mamografia BI-RADS 4 anexada")
+      expect(request.requested_procedures.map(&:sigtap_code)).to eq(%w[0901010014 0205020097 0301010307])
+    end
+
+    it "sem laudo nem procedimentos no corpo, mantém os guardados (A13)" do
+      request = returned!
+      expect(complement(request)).to be_ok
+      expect(request.reload.laudo).to have_attributes(version: 1, clinical_summary: "Nódulo de 2 cm no quadrante superior externo")
+      expect(request.requested_procedures.map(&:sigtap_code)).to eq(%w[0901010014 0204030030 0301010072])
+    end
+
+    it "recusa do LaudoRules no complemento volta com o path; nada muda" do
+      request = returned!
+      result = complement(request, procedures: [ principal("0901010014"), secondary("0301010072") ])
+      expect([ result.reason, result.details ]).to eq([ :oci_needs_two_secondaries, { path: "procedures" } ])
+      expect(request.reload).to have_attributes(status: "returned")
+      expect(request.requested_procedures.size).to eq(3)
+    end
+
+    it "complemento de laudo assinado com outro cid10 → invalid_request path cid10; sem assinatura, troca" do
+      request = returned!
+      SignatureRequest.create!(document_type: "RegulationLaudo", document_id: request.laudo.id, author_user_id: doctor.id,
+                               consultation_id: request.consultation_id, status: "signed", resolved_at: Time.current)
+      result = complement(request, cid10: "E119")
+      expect([ result.reason, result.details ]).to eq([ :invalid_request, { path: "cid10" } ])
+      expect(complement(request.reload, cid10: "I10")).to be_ok
+
+      other = returned!
+      expect(complement(other, cid10: "E119")).to be_ok
+      expect(other.reload).to have_attributes(cid10: "E119")
+      expect(other.laudo).to have_attributes(cid_principal: "E119", version: 2)
+    end
+
+    it "interruptor desligado → invalid_target path authorization_kind (A-n11)" do
+      request = returned!
+      switch!(false)
+      result = complement(request)
+      expect([ result.reason, result.details ]).to eq([ :invalid_target, { path: "authorization_kind" } ])
+      expect(request.reload.status).to eq("returned")
+    end
+  end
+end

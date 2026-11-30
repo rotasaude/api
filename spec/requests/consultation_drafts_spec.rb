@@ -162,3 +162,33 @@ RSpec.describe "Rascunhos de consulta órfãos", type: :request do
     end
   end
 end
+
+# Módulo 26b, Task 5 (Q16; pré-voo B1): descartar a consulta com rascunho de
+# regulação por laudo apaga, na mesma transação e antes do pedido, o laudo e os
+# procedimentos (as FKs não têm cascade): sem erro de FK e sem sobra.
+RSpec.describe "Rascunhos de consulta órfãos — rascunho por laudo (26b)", type: :request do
+  before { apac_city! }
+
+  let(:unit) { create_unit }
+  let(:doctor) { doctor!(unit) }
+  let(:admin) { staff_with("admin-#{SecureRandom.hex(3)}@cidade.gov.br", "municipal_admin") }
+
+  it "descarte da consulta com rascunho `oci` com laudo → 200, sem sobra nas duas tabelas" do
+    consultation = started_consultation!(unit: unit, doctor: doctor, citizen: regulation_patient!(exam_seq!).last)
+    attrs = { "type" => "procedure", "target_code" => "0901010014", "authorization_kind" => "oci", "cid10" => "I10",
+              "justification" => "Nódulo palpável em mama esquerda", "suggested_color" => "yellow",
+              "laudo" => { "clinical_summary" => "Nódulo de 2 cm no quadrante superior externo" },
+              "procedures" => [ { "sigtap_code" => "0901010014", "role" => "principal", "quantity" => 1 },
+                                { "sigtap_code" => "0204030030", "role" => "secondary", "quantity" => 1 },
+                                { "sigtap_code" => "0301010072", "role" => "secondary", "quantity" => 1 } ] }
+    saved = CareRegulation::SaveDraft.call(consultation: consultation, attrs: attrs, by: doctor, apac: true)
+    expect(saved).to be_ok
+    id = saved.payload.fetch(:request).id
+    stepped_up!(admin)
+    json_post "/clinical_record/consultation_drafts/#{consultation.id}/discard", reason: "Profissional desligada da unidade"
+    expect([ response.status, json_body ]).to eq([ 200, { "consultation_id" => consultation.id, "status" => "discarded" } ])
+    expect(RegulationRequest.where(id: id)).to be_empty
+    expect(RegulationLaudo.where(regulation_request_id: id)).to be_empty
+    expect(RegulationRequestedProcedure.where(regulation_request_id: id)).to be_empty
+  end
+end

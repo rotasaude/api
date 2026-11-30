@@ -16,16 +16,31 @@
 #   mudar, contando da data original do pedido (Desvio 5).
 #
 # Justificativa, diagnóstico e cor nunca em log, evento nem Result de recusa.
+#
+# Módulo 26b (Q6, Q13, Q34; pré-voo A-n11, A13): o pedido por laudo
+# (authorization_kind apac, oci ou aih) aceita também `laudo` e `procedures`.
+# - sem o interruptor care_regulation_apac (lido fora da transação, como o
+#   dental_care) → invalid_target path authorization_kind; no BPA, `laudo` e
+#   `procedures` com valor → invalid_request no path da chave;
+# - o CBO do vínculo é o primeiro que registra CID-10 na consulta
+#   (LaudoRequest, Q34; nenhum → cid10_not_allowed_for_cbo path laudo.cid10);
+# - chave ausente mantém o guardado (A13); o resultado (enviado ou guardado,
+#   com o cid10 resultante) passa pelo LaudoRules; com laudo, procedimentos ou
+#   cid10 novos, o Regulation::SaveLaudo substitui os dois (laudo.version + 1);
+# - laudo já assinado (SignatureRequest `signed` do RegulationLaudo) não troca
+#   o cid10 → invalid_request path cid10: a assinatura guarda o canônico do ato.
 module CareRegulation
   module Complement
-    KEYS = %w[justification cid10 ciap2 suggested_color].freeze
+    KEYS = %w[justification cid10 ciap2 suggested_color laudo procedures].freeze
+    LAUDO_ONLY = %w[laudo procedures].freeze
     KEY_PATH_MAX = 64
 
     module_function
 
     # -> Result.ok(request:) | fail(:invalid_request, details: { path: }) |
     # fail(:missing_role | :not_found | :cbo_not_allowed | :stale_version | :invalid_transition |
-    # :invalid_cid10 | :invalid_ciap2 | :diagnosis_required | :cid10_not_allowed_for_cbo)
+    # :invalid_cid10 | :invalid_ciap2 | :diagnosis_required | :cid10_not_allowed_for_cbo | :invalid_target |
+    # :incompatible_secondary | :oci_principal_not_group_09 | :oci_needs_two_secondaries | :oci_needs_consultation)
     def call(request:, attrs:, version:, by:)
       attrs = shape(attrs)
       return attrs if attrs.is_a?(Result)
@@ -33,14 +48,21 @@ module CareRegulation
       return invalid("justification") unless attrs["justification"].is_a?(String)
       return Result.fail(:missing_role) unless by&.has_role?("health_professional")
 
+      laudo = LaudoRequest.laudo_kind?(request.authorization_kind)
+      unless laudo
+        extra = LAUDO_ONLY.find { |key| !attrs[key].nil? }
+        return invalid(extra) if extra
+      end
+      # A-n11: o interruptor é lido fora da transação.
+      return Result.fail(:invalid_target, details: { path: "authorization_kind" }) if laudo && !Regulation::ApacGate.usable?(Current.city)
+
       links = ProfessionalLink.active.joins(:professional)
                               .where(professionals: { user_id: by.id }, health_unit_id: request.requester_unit_id)
                               .order(:started_at, :id).to_a
       return Result.fail(:not_found) if links.empty?
 
-      target = target_of(request)
-      cbo = links.map(&:cbo_code).find { |code| Requesters.check(cbo: code, target: target) == :ok }
-      return Result.fail(:cbo_not_allowed) unless cbo
+      cbo = requester_cbo(request, links, laudo)
+      return cbo if cbo.is_a?(Result)
 
       # O40: o interruptor é lido fora da transação.
       dental_care = DentalCare::Gate.usable?(Current.city)
@@ -52,6 +74,9 @@ module CareRegulation
         changes = values(request, attrs, cbo, dental_care)
         next changes if changes.is_a?(Result)
 
+        laudo_change = laudo ? laudo_values(request, attrs, changes.fetch(:cid10)) : nil
+        next laudo_change if laudo_change.is_a?(Result)
+
         resulting = request.color || changes.fetch(:suggested_color)
         if resulting != request.effective_color
           changes[:due_on] = Deadlines.due_on(requested_at: request.requested_at, color: resulting)
@@ -62,6 +87,7 @@ module CareRegulation
         # A versão já foi conferida sob a trava: só falha por erro de programação.
         raise ArgumentError, "complemento recusado: #{transitioned.reason}" unless transitioned.ok?
 
+        Regulation::SaveLaudo.call(request: request, values: laudo_change) if laudo_change
         Result.ok(request: request)
       end
     end
@@ -94,6 +120,37 @@ module CareRegulation
       { justification: text, cid10: diagnosis.payload[:cid10], ciap2: diagnosis.payload[:ciap2], suggested_color: color }
     end
 
+    # O CBO do vínculo: o primeiro que passa no Requesters.check do alvo; no
+    # pedido por laudo, o primeiro que registra CID-10 na consulta (Q34).
+    def requester_cbo(request, links, laudo)
+      codes = links.map(&:cbo_code)
+      if laudo
+        kind = Consultation.where(id: request.consultation_id).pick(:kind)
+        cbo = codes.find { |code| LaudoRequest.requester_refusal(cbo: code, consultation_kind: kind).nil? }
+        return cbo || Result.fail(:cid10_not_allowed_for_cbo, details: { path: "laudo.cid10" })
+      end
+
+      target = target_of(request)
+      codes.find { |code| Requesters.check(cbo: code, target: target) == :ok } || Result.fail(:cbo_not_allowed)
+    end
+
+    # -> nil (nada muda no laudo: A13) | payload do LaudoRules a gravar | Result (recusa).
+    def laudo_values(request, attrs, cid10)
+      sent = LAUDO_ONLY.any? { |key| attrs.key?(key) }
+      changed_cid = cid10 != request.cid10
+      if changed_cid && request.laudo && SignatureRequest.exists?(document_type: "RegulationLaudo", document_id: request.laudo.id,
+                                                                  status: "signed")
+        return invalid("cid10")
+      end
+
+      rules = LaudoRequest.check(kind: request.authorization_kind, target_code: request.target_code, cid10: cid10,
+                                 laudo: attrs.fetch("laudo") { LaudoRequest.stored_laudo(request) },
+                                 procedures: attrs.fetch("procedures") { LaudoRequest.stored_procedures(request) })
+      return rules if rules.failure?
+
+      sent || changed_cid ? rules.payload : nil
+    end
+
     # O alvo do pedido para o Requesters.check (tipo, código e grupo), sem
     # revalidar a regulabilidade: o pedido já foi aceito e o alvo nunca muda.
     def target_of(request)
@@ -106,6 +163,6 @@ module CareRegulation
     end
 
     def invalid(path) = Result.fail(:invalid_request, details: { path: path })
-    private_class_method :shape, :values, :target_of, :invalid
+    private_class_method :shape, :values, :requester_cbo, :laudo_values, :target_of, :invalid
   end
 end
