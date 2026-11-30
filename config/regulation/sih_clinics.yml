@@ -1,0 +1,49 @@
+# Clínica (2 dígitos) do laudo de AIH — contrato 26b Q12 e Q26 (b).
+# Fonte: SIGTAP competência 202611, tabela tb_tipo_leito (layout do próprio ZIP: CO_TIPO_LEITO 2 (1–2), NO_TIPO_LEITO 60
+# (3–62), DT_COMPETENCIA 6 (63–68)), ZIP em vendor/regulation/2026-11-30/. Todas as 41 linhas, nomes como na SIGTAP.
+# GATE DE GO-LIVE (Q26): a equivalência entre tb_tipo_leito e o campo "clínica" do laudo de AIH ainda não foi conferida
+# no manual do SIH (só em PDF, sem download autorizado). Conferir antes do primeiro laudo de AIH em produção.
+source: "SIGTAP competência 202611 — vendor/regulation/2026-11-30/TabelaUnificada_202611_v2611051737.zip (tb_tipo_leito)"
+competence: "202611"
+clinics:
+  - { code: "01", name: "Cirúrgico" }
+  - { code: "02", name: "Obstétricos" }
+  - { code: "03", name: "Clínico" }
+  - { code: "04", name: "Crônicos" }
+  - { code: "05", name: "Psiquiatria" }
+  - { code: "06", name: "Pneumologia Sanitária (Tisiologia)" }
+  - { code: "07", name: "Pediátricos" }
+  - { code: "08", name: "Reabilitação" }
+  - { code: "09", name: "Leito Dia / Cirúrgicos" }
+  - { code: "10", name: "Leito Dia / Aids" }
+  - { code: "11", name: "Leito Dia / Fibrose Cística" }
+  - { code: "12", name: "Leito Dia / Intercorrência Pós-Transplante" }
+  - { code: "13", name: "Leito Dia / Geriatria" }
+  - { code: "14", name: "Leito Dia / Saúde Mental" }
+  - { code: "17", name: "Estabelecimento Exclusivo UTI SUS" }
+  - { code: "51", name: "UTI II ADULTO-SINDROME RESP. AGUDA GRAVE (SRAG)-COVID-19" }
+  - { code: "52", name: "UTI II PEDIATRICO-SINDROME RESP. AGUDA GRAVE (SRAG)-COVID-19" }
+  - { code: "65", name: "Unidade Intermediária Neonatal" }
+  - { code: "74", name: "UTI-PED TIPO II" }
+  - { code: "75", name: "UTI-A TIPO II" }
+  - { code: "76", name: "UTI-A TIPO III" }
+  - { code: "77", name: "UTI Infantil I" }
+  - { code: "78", name: "UTI Infantil II" }
+  - { code: "79", name: "UTI-PED TIPO III" }
+  - { code: "80", name: "UTI Neonatal I" }
+  - { code: "81", name: "UTI Neonatal II" }
+  - { code: "82", name: "UTI Neonatal III" }
+  - { code: "83", name: "UTI-Q" }
+  - { code: "84", name: "Acolhimento Noturno" }
+  - { code: "85", name: "UCO TIPO II" }
+  - { code: "86", name: "UCO TIPO III" }
+  - { code: "87", name: "Saúde Mental (Clínico)" }
+  - { code: "88", name: "Queimado Adulto (Clínico)" }
+  - { code: "89", name: "Queimado Pediátrico (Clínico)" }
+  - { code: "90", name: "Queimado Adulto (Cirúrgico)" }
+  - { code: "91", name: "Queimado Pediátrico (Cirúrgico)" }
+  - { code: "92", name: "UCI Unidade de Cuidados Intermediarios Neonatal Convencional" }
+  - { code: "93", name: "UCI Unidade de Cuidados Intermediarios Neonatal Canguru" }
+  - { code: "94", name: "UCI-PED" }
+  - { code: "95", name: "UCI-A" }
+  - { code: "96", name: "Suporte Ventilatório Pulmonar" }
