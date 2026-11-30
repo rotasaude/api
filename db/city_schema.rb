@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_27_900006) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_30_900001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "citext"
@@ -93,6 +93,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900006) do
     t.check_constraint "status::text = ANY (ARRAY['active'::text, 'deceased'::text, 'missing'::text, 'transferred'::text])", name: "ck_animals_status"
     t.check_constraint "tutor_patient_id IS NULL OR community = false", name: "ck_animals_tutor"
     t.check_constraint "version >= 1", name: "ck_animals_version"
+  end
+
+  create_table "apac_exports", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.integer "apacs", null: false
+    t.string "competence", limit: 6, null: false
+    t.text "file", null: false
+    t.datetime "generated_at", null: false
+    t.uuid "generated_by_user_id", null: false
+    t.uuid "health_unit_id", null: false
+    t.string "layout_version", limit: 20, null: false
+    t.string "sha256", limit: 64, null: false
+    t.integer "version", null: false
+    t.index ["health_unit_id", "competence", "version"], name: "idx_apac_exports_version", unique: true
+    t.check_constraint "competence::text ~ '^[0-9]{4}(0[1-9]|1[0-2])$'::text AND sha256::text ~ '^[0-9a-f]{64}$'::text", name: "ck_apac_exports_format"
+    t.check_constraint "version >= 1 AND apacs >= 0", name: "ck_apac_exports_numbers"
   end
 
   create_table "appointment_notices", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -302,6 +317,24 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900006) do
     t.check_constraint "outcome IS NULL OR outcome::text = ANY (ARRAY['discharged'::text, 'referred'::text, 'return'::text, 'left'::text, 'scheduled_from_screening'::text, 'oriented'::text])", name: "ck_attendances_outcome"
     t.check_constraint "((outcome IS NULL OR outcome::text = ANY (ARRAY['discharged'::text, 'left'::text, 'scheduled_from_screening'::text, 'oriented'::text])) AND referral_unit_id IS NULL AND referral_note IS NULL AND NOT referral_regulated) OR (outcome = 'referred' AND (referral_unit_id IS NOT NULL OR (referral_note IS NOT NULL AND length(btrim(referral_note)) > 0) OR referral_regulated) AND NOT (referral_regulated AND referral_unit_id IS NOT NULL)) OR (outcome = 'return' AND referral_unit_id IS NULL AND NOT referral_regulated)", name: "ck_attendances_referral"
     t.check_constraint "status::text = ANY (ARRAY['waiting', 'in_care', 'closed']::text[])", name: "ck_attendances_status"
+  end
+
+  create_table "authorization_number_ranges", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.boolean "active", default: true, null: false
+    t.datetime "created_at", null: false
+    t.uuid "created_by_user_id", null: false
+    t.string "fifth_digit", limit: 1, null: false
+    t.integer "first_number", null: false
+    t.string "kind", null: false
+    t.integer "last_number", null: false
+    t.integer "next_number", null: false
+    t.datetime "updated_at", null: false
+    t.integer "year", null: false
+
+    t.check_constraint "first_number >= 1 AND first_number <= last_number AND last_number <= 9999999 AND next_number >= first_number AND next_number <= (last_number + 1)", name: "ck_authorization_number_ranges_numbers"
+    t.check_constraint "kind::text = 'apac'::text AND (fifth_digit::text = ANY (ARRAY['2'::text, '7'::text, '6'::text, '9'::text])) OR kind::text = 'aih'::text AND (fifth_digit::text = ANY (ARRAY['1'::text, '5'::text, '8'::text]))", name: "ck_authorization_number_ranges_fifth_digit"
+    t.check_constraint "year >= 2000 AND year <= 2099", name: "ck_authorization_number_ranges_year"
+    t.exclusion_constraint "kind WITH =, fifth_digit WITH =, year WITH =, int4range(first_number, last_number, '[]'::text) WITH &&", using: :gist, name: "excl_authorization_number_ranges_overlap"
   end
 
   create_table "authors", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -1873,6 +1906,64 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900006) do
     t.check_constraint "reason::text = ANY (ARRAY['moved'::character varying::text, 'erased'::character varying::text, 'out_of_scope'::character varying::text])", name: "ck_field_sync_tombstones_reason"
   end
 
+  create_table "fpo_imports", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.datetime "applied_at"
+    t.uuid "applied_by_user_id"
+    t.datetime "created_at", null: false
+    t.string "file_sha256", limit: 64, null: false
+    t.jsonb "report", default: {}, null: false
+    t.jsonb "rows", default: [], null: false
+    t.string "status", default: "validated", null: false
+    t.datetime "updated_at", null: false
+    t.uuid "uploaded_by_user_id", null: false
+    t.integer "version", default: 1, null: false
+    t.check_constraint "(applied_at IS NOT NULL) = (status::text = 'applied'::text) AND (applied_by_user_id IS NOT NULL) = (applied_at IS NOT NULL)", name: "ck_fpo_imports_applied"
+    t.check_constraint "file_sha256::text ~ '^[0-9a-f]{64}$'::text", name: "ck_fpo_imports_sha256"
+    t.check_constraint "status::text = ANY (ARRAY['validated'::text, 'applied'::text, 'discarded'::text])", name: "ck_fpo_imports_status"
+    t.check_constraint "version >= 1", name: "ck_fpo_imports_version"
+  end
+
+  create_table "fpo_lines", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.bigint "amount_cents", null: false
+    t.uuid "care_provider_id", null: false
+    t.string "code", limit: 10, null: false
+    t.string "competence", limit: 6, null: false
+    t.bigint "complement_cents_per_unit", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.uuid "created_by_user_id", null: false
+    t.string "faec_program", limit: 6
+    t.string "financing", null: false
+    t.string "level", null: false
+    t.integer "quantity", null: false
+    t.datetime "updated_at", null: false
+    t.uuid "updated_by_user_id", null: false
+    t.integer "version", default: 1, null: false
+    t.index "competence, care_provider_id, level, code, financing, COALESCE(faec_program, ''::character varying)", name: "idx_fpo_lines_unique", unique: true
+    t.check_constraint "(financing::text = 'faec'::text) = (faec_program IS NOT NULL)", name: "ck_fpo_lines_faec_program"
+    t.check_constraint "code::text ~ '^[0-9]+$'::text AND length(code::text) =\nCASE level::text\n    WHEN 'procedure'::text THEN 10\n    WHEN 'organization_form'::text THEN 6\n    WHEN 'subgroup'::text THEN 4\n    WHEN 'group'::text THEN 2\n    ELSE NULL::integer\nEND", name: "ck_fpo_lines_code"
+    t.check_constraint "competence::text ~ '^[0-9]{4}(0[1-9]|1[0-2])$'::text", name: "ck_fpo_lines_competence"
+    t.check_constraint "financing::text <> 'faec'::text OR level::text = 'procedure'::text", name: "ck_fpo_lines_faec_level"
+    t.check_constraint "financing::text = ANY (ARRAY['mac'::text, 'faec'::text, 'credits'::text])", name: "ck_fpo_lines_financing"
+    t.check_constraint "level::text = ANY (ARRAY['procedure'::text, 'organization_form'::text, 'subgroup'::text, 'group'::text])", name: "ck_fpo_lines_level"
+    t.check_constraint "quantity >= 0 AND amount_cents >= 0 AND complement_cents_per_unit >= 0", name: "ck_fpo_lines_amounts"
+    t.check_constraint "version >= 1", name: "ck_fpo_lines_version"
+  end
+
+  create_table "fpo_reservations", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.bigint "cents", null: false
+    t.string "competence", limit: 6, null: false
+    t.datetime "created_at", null: false
+    t.uuid "fpo_line_id", null: false
+    t.uuid "moved_to_reservation_id"
+    t.integer "quantity", null: false
+    t.uuid "regulation_authorization_id", null: false
+    t.datetime "released_at"
+    t.index ["fpo_line_id"], name: "idx_fpo_reservations_live", where: "((released_at IS NULL) AND (moved_to_reservation_id IS NULL))"
+    t.index ["regulation_authorization_id"], name: "index_fpo_reservations_on_regulation_authorization_id"
+    t.check_constraint "cents >= 0 AND quantity >= 1", name: "ck_fpo_reservations_values"
+    t.check_constraint "competence::text ~ '^[0-9]{4}(0[1-9]|1[0-2])$'::text", name: "ck_fpo_reservations_competence"
+  end
+
   create_table "health_team_members", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.string "cbo_code", null: false
     t.datetime "created_at", null: false
@@ -3058,6 +3149,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900006) do
     t.check_constraint "year >= 1990 AND year <= 2100", name: "ck_nursing_protocols_year"
   end
 
+  create_table "oci_queue_exports", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.string "competence", limit: 6, null: false
+    t.text "file", null: false
+    t.datetime "generated_at", null: false
+    t.uuid "generated_by_user_id"
+    t.integer "rows", null: false
+    t.string "sha256", limit: 64, null: false
+    t.integer "version", null: false
+    t.index ["competence", "version"], name: "idx_oci_queue_exports_version", unique: true
+    t.check_constraint "competence::text ~ '^[0-9]{4}(0[1-9]|1[0-2])$'::text AND sha256::text ~ '^[0-9a-f]{64}$'::text", name: "ck_oci_queue_exports_format"
+    t.check_constraint "version >= 1 AND rows >= 0", name: "ck_oci_queue_exports_numbers"
+  end
+
   create_table "ombudsman_annual_reports", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.text "actions_taken"
     t.datetime "created_at", null: false
@@ -3595,6 +3699,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900006) do
     t.uuid "psychosocial_action_id"
     t.integer "quantity", null: false
     t.uuid "recorded_by_user_id"
+    t.uuid "regulation_authorization_id"
     t.string "sigtap_code", limit: 10, null: false
     t.string "sigtap_competence", limit: 6
     t.boolean "sigtap_fallback", default: false, null: false
@@ -3613,6 +3718,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900006) do
     t.index ["patient_id", "created_at"], name: "idx_performed_procedures_patient"
     t.index ["professional_user_id"], name: "index_performed_procedures_on_professional_user_id"
     t.index ["psychosocial_action_id"], name: "idx_performed_procedures_psychosocial_action", unique: true, where: "(psychosocial_action_id IS NOT NULL)"
+    t.index ["regulation_authorization_id"], name: "index_performed_procedures_on_regulation_authorization_id"
     t.index ["tfd_allowance_id"], name: "idx_performed_procedures_tfd_allowance", unique: true, where: "(tfd_allowance_id IS NOT NULL)"
     t.index ["tfd_leg_id"], name: "idx_performed_procedures_tfd_leg", where: "(tfd_leg_id IS NOT NULL)"
     t.index ["urgency_encounter_id", "sigtap_code"], name: "idx_performed_procedures_urgency", unique: true, where: "(urgency_encounter_id IS NOT NULL)"
@@ -4142,19 +4248,66 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900006) do
     t.check_constraint "species::text = ANY (ARRAY['dog'::text, 'cat'::text])", name: "ck_rabies_vaccinations_species"
   end
 
+  create_table "regulation_apac_settings", id: { type: :integer, limit: 2, default: nil }, force: :cascade do |t|
+    t.string "authorization_moment", default: "before", null: false
+    t.datetime "updated_at", null: false
+    t.uuid "updated_by_user_id"
+    t.integer "version", default: 1, null: false
+    t.check_constraint "authorization_moment::text = ANY (ARRAY['before'::text, 'after'::text])", name: "ck_regulation_apac_settings_moment"
+    t.check_constraint "id = 1", name: "ck_regulation_apac_settings_singleton"
+  end
+
   create_table "regulation_authorizations", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.string "authorization_kind", default: "bpa", null: false
     t.uuid "authorized_by_user_id", null: false
+    t.uuid "authorizer_professional_id"
+    t.string "budget_source", limit: 2
     t.uuid "care_offer_id", null: false
+    t.text "ceiling_override_reason"
     t.datetime "created_at", null: false
+    t.string "faec_program", limit: 6
+    t.string "financing"
+    t.uuid "fpo_line_id"
     t.date "month", null: false
+    t.string "number", limit: 13
     t.uuid "regulation_request_id", null: false
     t.string "release_reason"
     t.datetime "released_at"
+    t.bigint "reserved_cents"
     t.text "skip_reason"
+    t.string "stage"
+    t.string "valid_from_competence", limit: 6
+    t.string "valid_until_competence", limit: 6
     t.index ["care_offer_id"], name: "idx_regulation_authorizations_used", where: "(released_at IS NULL)"
+    t.index ["number"], name: "idx_regulation_authorizations_number", unique: true, where: "(number IS NOT NULL)"
     t.index ["regulation_request_id"], name: "index_regulation_authorizations_on_regulation_request_id"
+    t.check_constraint "(financing IS NOT NULL AND financing::text = 'credits'::text) = (budget_source IS NOT NULL) AND (budget_source IS NULL OR (budget_source::text = ANY (ARRAY['01'::text, '02'::text, '03'::text, '04'::text])))", name: "ck_regulation_authorizations_budget_source"
+    t.check_constraint "(fpo_line_id IS NULL) = (reserved_cents IS NULL) AND (reserved_cents IS NULL OR reserved_cents >= 0)", name: "ck_regulation_authorizations_reservation"
     t.check_constraint "(released_at IS NULL) = (release_reason IS NULL)", name: "ck_regulation_authorizations_released"
-    t.check_constraint "release_reason IS NULL OR release_reason::text = ANY (ARRAY['cancelled'::text, 'citizen_cancelled'::text, 'unit_dismissed'::text, 'consent_revoked'::text])", name: "ck_regulation_authorizations_release_reason"
+    t.check_constraint "(valid_from_competence IS NULL OR valid_from_competence::text ~ '^[0-9]{4}(0[1-9]|1[0-2])$'::text) AND (valid_until_competence IS NULL OR valid_until_competence::text ~ '^[0-9]{4}(0[1-9]|1[0-2])$'::text)", name: "ck_regulation_authorizations_competences"
+    t.check_constraint "authorization_kind::text <> 'bpa'::text OR stage IS NULL AND number IS NULL", name: "ck_regulation_authorizations_bpa"
+    t.check_constraint "authorization_kind::text = ANY (ARRAY['bpa'::text, 'apac'::text, 'oci'::text, 'aih'::text])", name: "ck_regulation_authorizations_authorization_kind"
+    t.check_constraint "financing IS NULL OR (financing::text = ANY (ARRAY['mac'::text, 'faec'::text, 'credits'::text, 'other'::text]))", name: "ck_regulation_authorizations_financing"
+    t.check_constraint "financing IS NULL OR financing::text <> 'faec'::text OR faec_program IS NOT NULL", name: "ck_regulation_authorizations_faec_program"
+    t.check_constraint "number IS NULL OR number::text ~ '^[0-9]{13}$'::text", name: "ck_regulation_authorizations_number"
+    t.check_constraint "number IS NULL OR stage::text = 'issued'::text", name: "ck_regulation_authorizations_issued"
+    t.check_constraint "release_reason IS NULL OR (release_reason::text = ANY (ARRAY['cancelled'::text, 'citizen_cancelled'::text, 'unit_dismissed'::text, 'consent_revoked'::text]))", name: "ck_regulation_authorizations_release_reason"
+    t.check_constraint "stage IS NULL OR (stage::text = ANY (ARRAY['issued'::text, 'awaiting_review'::text, 'review_denied'::text]))", name: "ck_regulation_authorizations_stage"
+  end
+
+  create_table "regulation_laudos", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.text "character"
+    t.text "cid_principal", null: false
+    t.text "cid_secondary"
+    t.text "clinic"
+    t.text "clinical_summary", null: false
+    t.datetime "created_at", null: false
+    t.text "findings"
+    t.uuid "regulation_request_id", null: false
+    t.datetime "updated_at", null: false
+    t.integer "version", default: 1, null: false
+    t.index ["regulation_request_id"], name: "idx_regulation_laudos_request", unique: true
+    t.check_constraint "version >= 1", name: "ck_regulation_laudos_version"
   end
 
   create_table "regulation_request_events", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -4167,12 +4320,32 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900006) do
     t.timestamptz "scheduled_at"
     t.string "status", null: false
     t.index ["regulation_request_id"], name: "index_regulation_request_events_on_regulation_request_id"
-    t.check_constraint "status::text = ANY (ARRAY['pending'::text, 'returned'::text, 'authorized'::text, 'scheduled'::text, 'completed'::text, 'missed'::text, 'denied'::text, 'cancelled'::text, 'closed'::text, 'external'::text])", name: "ck_regulation_request_events_status"
+    t.check_constraint "status::text = ANY (ARRAY['pending'::text, 'returned'::text, 'authorized'::text, 'scheduled'::text, 'completed'::text, 'missed'::text, 'denied'::text, 'cancelled'::text, 'closed'::text, 'external'::text, 'review_denied'::text])", name: "ck_regulation_request_events_status"
+  end
+
+  create_table "regulation_requested_procedures", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.date "performed_at"
+    t.uuid "performed_by_user_id"
+    t.uuid "performed_procedure_id"
+    t.string "performed_source"
+    t.integer "quantity", null: false
+    t.uuid "regulation_request_id", null: false
+    t.string "role", null: false
+    t.string "sigtap_code", limit: 10, null: false
+    t.datetime "updated_at", null: false
+    t.index ["performed_procedure_id"], name: "idx_regulation_requested_procedures_performed", unique: true, where: "(performed_procedure_id IS NOT NULL)"
+    t.index ["regulation_request_id", "sigtap_code"], name: "idx_regulation_requested_procedures_code", unique: true
+    t.index ["regulation_request_id"], name: "idx_regulation_requested_procedures_principal", unique: true, where: "((role)::text = 'principal'::text)"
+    t.check_constraint "(performed_source IS NULL OR (performed_source::text = ANY (ARRAY['performed_procedure'::text, 'manual'::text]))) AND (performed_at IS NULL) = (performed_source IS NULL) AND (performed_source IS NOT NULL AND performed_source::text = 'performed_procedure'::text) = (performed_procedure_id IS NOT NULL)", name: "ck_regulation_requested_procedures_performed"
+    t.check_constraint "quantity >= 1 AND quantity <= 999", name: "ck_regulation_requested_procedures_quantity"
+    t.check_constraint "role::text = ANY (ARRAY['principal'::text, 'secondary'::text])", name: "ck_regulation_requested_procedures_role"
   end
 
   create_table "regulation_requests", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.uuid "addendum_id"
     t.uuid "appointment_request_id"
+    t.string "authorization_kind", default: "bpa", null: false
     t.uuid "care_provider_id"
     t.text "ciap2"
     t.text "cid10"
@@ -4185,6 +4358,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900006) do
     t.string "external_system"
     t.text "justification", null: false
     t.integer "misses", default: 0, null: false
+    t.timestamptz "oci_closed_at"
+    t.string "oci_exit_reason", limit: 3
+    t.string "oci_outcome"
     t.uuid "patient_id", null: false
     t.timestamptz "requested_at"
     t.string "requester_cbo", limit: 6, null: false
@@ -4210,9 +4386,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900006) do
     t.check_constraint "(external_system IS NULL) = (external_number IS NULL)", name: "ck_regulation_requests_external_number"
     t.check_constraint "(status::text = 'draft'::text) = (due_on IS NULL)", name: "ck_regulation_requests_due_on"
     t.check_constraint "(status::text = 'draft'::text) = (requested_at IS NULL)", name: "ck_regulation_requests_requested_at"
+    t.check_constraint "(oci_outcome IS NULL) = (oci_exit_reason IS NULL) AND (oci_outcome IS NULL) = (oci_closed_at IS NULL) AND (oci_outcome IS NULL OR authorization_kind::text = 'oci'::text)", name: "ck_regulation_requests_oci_close"
+    t.check_constraint "authorization_kind::text = 'bpa'::text OR target_type::text = 'procedure'::text", name: "ck_regulation_requests_kind_target"
+    t.check_constraint "authorization_kind::text = ANY (ARRAY['bpa'::text, 'apac'::text, 'oci'::text, 'aih'::text])", name: "ck_regulation_requests_authorization_kind"
     t.check_constraint "color IS NULL OR color::text = ANY (ARRAY['red'::text, 'yellow'::text, 'green'::text, 'blue'::text])", name: "ck_regulation_requests_color"
     t.check_constraint "external_system IS NULL OR external_system::text = ANY (ARRAY['sisreg'::text, 'care'::text, 'cross'::text, 'other'::text])", name: "ck_regulation_requests_external_system"
     t.check_constraint "misses >= 0 AND misses <= 2", name: "ck_regulation_requests_misses"
+    t.check_constraint "oci_outcome IS NULL OR (oci_outcome::text = ANY (ARRAY['concluded'::text, 'not_concluded'::text]))", name: "ck_regulation_requests_oci_outcome"
     t.check_constraint "status::text = ANY (ARRAY['draft'::text, 'pending'::text, 'returned'::text, 'authorized'::text, 'scheduled'::text, 'completed'::text, 'denied'::text, 'cancelled'::text, 'closed'::text, 'external'::text])", name: "ck_regulation_requests_status"
     t.check_constraint "suggested_color::text = ANY (ARRAY['red'::text, 'yellow'::text, 'green'::text, 'blue'::text])", name: "ck_regulation_requests_suggested_color"
     t.check_constraint "target_type::text = ANY (ARRAY['specialty'::text, 'procedure'::text])", name: "ck_regulation_requests_target_type"
@@ -4483,9 +4663,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900006) do
     t.index ["author_user_id", "status", "created_at"], name: "idx_signature_requests_queue"
     t.index ["consultation_id"], name: "index_signature_requests_on_consultation_id"
     t.index ["document_type", "document_id"], name: "idx_signature_requests_document", unique: true
-    t.check_constraint "document_type::text = 'LabReport'::text AND consultation_id IS NULL OR (document_type::text = ANY (ARRAY['Consultation'::text, 'ConsultationAddendum'::text])) AND consultation_id IS NOT NULL OR document_type::text = 'ClinicalDocument'::text", name: "ck_signature_requests_consultation"
+    t.check_constraint "document_type::text = 'LabReport'::text AND consultation_id IS NULL OR (document_type::text = ANY (ARRAY['Consultation'::text, 'ConsultationAddendum'::text, 'RegulationLaudo'::text])) AND consultation_id IS NOT NULL OR document_type::text = 'ClinicalDocument'::text", name: "ck_signature_requests_consultation"
     t.check_constraint "attempts >= 0", name: "ck_signature_requests_attempts"
-    t.check_constraint "document_type::text = ANY (ARRAY['Consultation'::text, 'ConsultationAddendum'::text, 'ClinicalDocument'::text, 'LabReport'::text])", name: "ck_signature_requests_document_type"
+    t.check_constraint "document_type::text = ANY (ARRAY['Consultation'::text, 'ConsultationAddendum'::text, 'ClinicalDocument'::text, 'LabReport'::text, 'RegulationLaudo'::text])", name: "ck_signature_requests_document_type"
     t.check_constraint "reason_code IS NULL OR reason_code::text = ANY (ARRAY['no_session'::text, 'session_expired'::text, 'provider_unavailable'::text, 'provider_rejected'::text, 'signer_unavailable'::text, 'verification_failed'::text, 'certificate_expired'::text, 'certificate_revoked'::text, 'certificate_cpf_mismatch'::text, 'feature_disabled'::text, 'user_request'::text, 'document_cancelled'::text])", name: "ck_signature_requests_reason"
     t.check_constraint "(status::text = ANY (ARRAY['signed'::text, 'returned_to_paper'::text])) = (resolved_at IS NOT NULL)", name: "ck_signature_requests_resolution"
     t.check_constraint "(status)::text = 'returned_to_paper'::text OR return_note IS NULL", name: "ck_signature_requests_return_note"
@@ -6086,6 +6266,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900006) do
   add_foreign_key "animals", "households"
   add_foreign_key "animals", "patients", column: "tutor_patient_id"
   add_foreign_key "animals", "users", column: "created_by_user_id"
+  add_foreign_key "apac_exports", "health_units"
+  add_foreign_key "apac_exports", "users", column: "generated_by_user_id"
   add_foreign_key "appointment_notices", "appointments"
   add_foreign_key "appointment_notices", "citizens"
   add_foreign_key "appointment_reminders", "appointments"
@@ -6121,6 +6303,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900006) do
   add_foreign_key "attendances", "users", column: "called_by_user_id"
   add_foreign_key "attendances", "users", column: "checked_in_by_user_id"
   add_foreign_key "attendances", "users", column: "closed_by_user_id"
+  add_foreign_key "authorization_number_ranges", "users", column: "created_by_user_id"
   add_foreign_key "billing_exports", "billing_periods"
   add_foreign_key "billing_exports", "users", column: "generated_by_user_id"
   add_foreign_key "billing_periods", "exam_providers"
@@ -6343,6 +6526,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900006) do
   add_foreign_key "field_sync_receipts", "field_devices"
   add_foreign_key "field_sync_receipts", "users"
   add_foreign_key "field_sync_tombstones", "micro_areas"
+  add_foreign_key "fpo_imports", "users", column: "applied_by_user_id"
+  add_foreign_key "fpo_imports", "users", column: "uploaded_by_user_id"
+  add_foreign_key "fpo_lines", "care_providers"
+  add_foreign_key "fpo_lines", "users", column: "created_by_user_id"
+  add_foreign_key "fpo_lines", "users", column: "updated_by_user_id"
+  add_foreign_key "fpo_reservations", "fpo_lines"
+  add_foreign_key "fpo_reservations", "fpo_reservations", column: "moved_to_reservation_id"
+  add_foreign_key "fpo_reservations", "regulation_authorizations"
   add_foreign_key "health_team_members", "health_teams"
   add_foreign_key "health_team_members", "professionals"
   add_foreign_key "health_teams", "health_teams", column: "associated_team_id"
@@ -6529,6 +6720,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900006) do
   add_foreign_key "nursing_protocol_versions", "nursing_protocols"
   add_foreign_key "nursing_protocol_versions", "users", column: "created_by_user_id"
   add_foreign_key "nursing_protocols", "users", column: "created_by_user_id"
+  add_foreign_key "oci_queue_exports", "users", column: "generated_by_user_id"
   add_foreign_key "ombudsman_annual_reports", "users", column: "published_by_user_id"
   add_foreign_key "ombudsman_attachments", "exam_files", on_delete: :cascade
   add_foreign_key "ombudsman_attachments", "ombudsman_events", column: "event_id"
@@ -6600,6 +6792,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900006) do
   add_foreign_key "performed_procedures", "users", column: "cancelled_by_user_id"
   add_foreign_key "performed_procedures", "users", column: "professional_user_id"
   add_foreign_key "performed_procedures", "users", column: "recorded_by_user_id"
+  add_foreign_key "performed_procedures", "regulation_authorizations"
   add_foreign_key "performed_procedures", "tfd_allowances"
   add_foreign_key "performed_procedures", "tfd_legs"
   add_foreign_key "performed_procedures", "urgency_encounters"
@@ -6686,12 +6879,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_900006) do
   add_foreign_key "rabies_vaccinations", "stock_lots"
   add_foreign_key "rabies_vaccinations", "users", column: "recorded_by_user_id"
   add_foreign_key "rabies_vaccinations", "vector_products"
+  add_foreign_key "regulation_apac_settings", "users", column: "updated_by_user_id"
   add_foreign_key "regulation_authorizations", "care_offers"
+  add_foreign_key "regulation_authorizations", "fpo_lines"
+  add_foreign_key "regulation_authorizations", "professionals", column: "authorizer_professional_id"
   add_foreign_key "regulation_authorizations", "regulation_requests"
   add_foreign_key "regulation_authorizations", "users", column: "authorized_by_user_id"
   add_foreign_key "regulation_request_events", "regulation_requests"
   add_foreign_key "regulation_request_events", "users", column: "by_user_id"
+  add_foreign_key "regulation_laudos", "regulation_requests"
   add_foreign_key "regulation_request_events", "care_providers"
+  add_foreign_key "regulation_requested_procedures", "performed_procedures"
+  add_foreign_key "regulation_requested_procedures", "regulation_requests"
+  add_foreign_key "regulation_requested_procedures", "users", column: "performed_by_user_id"
   add_foreign_key "regulation_requests", "appointment_requests"
   add_foreign_key "regulation_requests", "consultation_addenda", column: "addendum_id"
   add_foreign_key "regulation_requests", "consultations"
