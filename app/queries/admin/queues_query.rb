@@ -100,11 +100,14 @@ class Admin::QueuesQuery
   end
 
   # Minutos desde a execução que a agenda previa e que ainda não aconteceu; 0
-  # quando a última execução é a prevista. Sem execução nenhuma, conta só se
-  # a tarefa já estava cadastrada quando a execução era esperada.
+  # quando a última execução é a prevista. Sem execução registrada também é 0:
+  # a execução cai junto com o job (FK com cascade) na limpeza dos concluídos
+  # e no descarte de falhas, então a ausência não prova atraso (M7).
   def self.delayed_minutes(task, last_run)
+    return 0 unless last_run
+
     expected = task.previous_time
-    return 0 if (last_run&.run_at || task.created_at) >= expected
+    return 0 if last_run.run_at >= expected
 
     ((Time.current - expected) / 60).to_i
   end
