@@ -78,6 +78,6 @@ RSpec.describe Regulation::Reservations, type: :model do
     reservation = reserve!(authorization!)
     CareRegulation::Transition.call(request: request.reload, to: "denied", by: nil)
     expect(reservation.reload.released_at).to eq(now)
-    expect(CareRegulation::Transition::RELEASING).to eq(%w[cancelled denied closed])
+    expect(CareRegulation::Transition::RELEASING).to eq(%w[cancelled denied closed external])
   end
 end
