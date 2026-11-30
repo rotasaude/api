@@ -1,10 +1,10 @@
 # Fonte: SIGTAP competência 202611 (tb_procedimento, rl_procedimento_compativel, tb_forma_organizacao),
-# ZIP em vendor/regulation/2026-11-30/. Decisão do coordenador: contrato 26b Q20.
-# Critério de extração: todo procedimento que (a) é secundário (CO_PROCEDIMENTO_COMPATIVEL) de ao menos um principal do
-# grupo 09 em rl_procedimento_compativel e (b) tem "consulta" no nome (sem caixa nem acento, o que inclui "teleconsulta").
-# Na 202611, os quatro que passam são todos da forma 030101 ("Consultas médicas/outros profissionais de nivel superior").
-# Nenhum secundário de OCI fora da 030101 tem "consulta" no nome. A contagem de OCIs é a de principais do grupo 09 que
-# aceitam o código como secundário (52 OCIs no total).
+# ZIP em vendor/regulation/2026-11-30/. Decisões do coordenador: contrato 26b Q20 e Q24.
+# Critério de extração (Q24): todo procedimento que (a) é CO_PROCEDIMENTO_COMPATIVEL de um principal do grupo 09 em
+# rl_procedimento_compativel com TP_COMPATIBILIDADE 1 ou 5 (o tipo 5 conta só para principal do grupo 09), (b) é da forma
+# 030101 ("Consultas médicas/outros profissionais de nivel superior") e (c) tem "consulta" no nome, sem caixa nem acento,
+# o que inclui "teleconsulta". Na 202611, os quatro códigos abaixo só aparecem com o tipo 1. Nenhum secundário de OCI fora
+# da 030101 tem "consulta" no nome. A contagem de OCIs é o número de principais do grupo 09 (52 no total) que aceitam o código.
 # Regra em execução (Tasks 5/11, Q20): ao menos um secundário está nesta lista E é secundário daquela OCI na SIGTAP.
 source: "SIGTAP competência 202611 — vendor/regulation/2026-11-30/TabelaUnificada_202611_v2611051737.zip (rl_procedimento_compativel, tb_procedimento)"
 competence: "202611"

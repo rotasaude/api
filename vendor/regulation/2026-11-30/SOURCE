@@ -83,7 +83,7 @@ sigtap_tables:
   tb_tipo_leito:
     rows: 41
     layout: "CO_TIPO_LEITO 2 (1–2), NO_TIPO_LEITO 60 (3–62), DT_COMPETENCIA 6 (63–68)"
-    note: "Candidata ao domínio da clínica do laudo de AIH (01 Cirúrgico … 14 Leito Dia / Saúde Mental, 87 Saúde Mental (Clínico) …), mas a equivalência com o campo 'clínica' do laudo NÃO foi confirmada no manual do SIH (só em PDF, sem autorização de download). sih_clinics.yml não foi criado."
+    note: "Candidata ao domínio da clínica do laudo de AIH (01 Cirúrgico … 14 Leito Dia / Saúde Mental, 87 Saúde Mental (Clínico) …), mas a equivalência com o campo 'clínica' do laudo NÃO foi confirmada no manual do SIH (só em PDF, sem autorização de download). Depois do Q26 (b), sih_clinics.yml foi criado a partir desta tabela, com o gate de go-live."
 # Recontagem dos reguláveis por laudo (Valor 5; groups 02–04, bpa 01/02, apac 06, aih 03, oci_group 09), SIGTAP 202611,
 # universo = tb_procedimento, instrumentos = rl_procedimento_registro:
 regulable_by_laudo:
@@ -101,10 +101,13 @@ regulable_by_group_g11:
 # OCI (grupo 09) nesta competência: 52 principais, todos FAEC (04), rubrica 040086, instrumento 06, detalhe 053 (PMAE).
 # Secundários de consulta compatíveis: 0301010072 em 50/52, 0301010307 em 39/52; as duas OCI de saúde bucal
 # (0907010016, 0907010024) só têm 0301010048 (consulta de nível superior, exceto médico) — ver relato da Task 0.
-oci_consultation_codes:  # contrato 26b Q20 -> config/regulation/oci_consultation_codes.yml
+oci_consultation_codes:  # contrato 26b Q20 e Q24 -> config/regulation/oci_consultation_codes.yml
   competence: "202611"
-  criterion: "secundário (CO_PROCEDIMENTO_COMPATIVEL) de ao menos um principal do grupo 09 em rl_procedimento_compativel E 'consulta' no NO_PROCEDIMENTO, sem caixa nem acento (inclui 'teleconsulta'); 210 secundários distintos de OCI, 589 linhas de compatibilidade"
-  result: "4 códigos, todos da forma 030101: 0301010048 (7 OCIs), 0301010072 (50), 0301010307 (39), 0301010315 (5); nenhum secundário de OCI fora da 030101 tem 'consulta' no nome"
+  criterion: "Q24: CO_PROCEDIMENTO_COMPATIVEL de principal do grupo 09 em rl_procedimento_compativel com TP_COMPATIBILIDADE 1 ou 5 (5 só com principal do grupo 09), da forma 030101 e com 'consulta' no NO_PROCEDIMENTO, sem caixa nem acento (inclui 'teleconsulta'); 210 secundários distintos, 589 linhas"
+  result: "4 códigos, todos só com o tipo 1: 0301010048 (7 OCIs), 0301010072 (50), 0301010307 (39), 0301010315 (5); igual à extração do Q20; nenhum secundário de OCI fora da 030101 tem 'consulta' no nome"
+  compat_rows_by_type_group_09: { "1": 497, "2": 0, "3": 0, "4": 0, "5": 92, total: 589 }
+  compat_rows_by_type_all: { "1": 8157, "2": 1628, "3": 2435, "4": 425, "5": 120, total: 12765 }
+sih_clinics: "Q26 (b): config/regulation/sih_clinics.yml = as 41 linhas da tb_tipo_leito 202611 (código de 2 dígitos + nome). Gate de go-live: conferir a equivalência com o campo 'clínica' do laudo de AIH no manual do SIH."
 oci_oncology:  # contrato 26b Q21 -> config/regulation/oci_oncology.yml
   codes: "subgrupo 0901 inteiro (10) + 0905010051"
   name_search: "OCIs (grupo 09) com 'oncolog' ou 'neoplasi' no nome, sem caixa nem acento: só 0901010138 (já no 0901) e 0905010051 (já incluída); nenhuma outra"
