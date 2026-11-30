@@ -95,10 +95,14 @@ RSpec.describe Admin::QueuesQuery do
       expect(delay_of("fresh")).to include(delayedMin: 0, status: "ok", lastAgo: "—")
     end
 
-    it "flags a task that never ran although it was registered before the expected run" do
-      task!("never", "every day at 6am America/Sao_Paulo", created_at: 2.days.ago)
+    # M7 (docs/pesquisa/2026-11-30-jobs-e-workers-evolucao.md): a execução
+    # recorrente cai junto com o job (FK com cascade) quando a limpeza apaga
+    # o job concluído (1 dia depois) ou a falha descartada. Sem execução não
+    # prova atraso: a semanal ficaria em warn 6 dias por semana.
+    it "does not flag a task without any recorded run, even one registered long ago" do
+      task!("weekly", "every monday at 7:30am America/Sao_Paulo", created_at: 30.days.ago)
 
-      expect(delay_of("never")).to include(delayedMin: 574, status: "warn", lastAgo: "—")
+      expect(delay_of("weekly")).to include(delayedMin: 0, status: "ok", lastAgo: "—")
     end
   end
 
