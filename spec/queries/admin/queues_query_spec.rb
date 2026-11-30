@@ -55,8 +55,9 @@ RSpec.describe Admin::QueuesQuery do
   describe "recurring delay" do
     include ActiveSupport::Testing::TimeHelpers
 
-    def task!(key, schedule, ran_at: nil)
-      SolidQueue::RecurringTask.create!(key: key, static: true, class_name: "CareLines::SuggestJob", schedule: schedule)
+    def task!(key, schedule, ran_at: nil, created_at: Time.current)
+      SolidQueue::RecurringTask.create!(key: key, static: true, class_name: "CareLines::SuggestJob", schedule: schedule,
+                                        created_at: created_at)
       return unless ran_at
 
       job = SolidQueue::Job.create!(class_name: "CareLines::SuggestJob", queue_name: "housekeeping", arguments: {},
@@ -88,10 +89,16 @@ RSpec.describe Admin::QueuesQuery do
       expect(delay_of("daily")).to include(delayedMin: 574, status: "warn") # desde as 6h (9h UTC) de hoje
     end
 
-    it "does not flag a task that never ran" do
+    it "does not flag a task registered after the run the schedule expected" do
       task!("fresh", "every 5 minutes")
 
       expect(delay_of("fresh")).to include(delayedMin: 0, status: "ok", lastAgo: "—")
+    end
+
+    it "flags a task that never ran although it was registered before the expected run" do
+      task!("never", "every day at 6am America/Sao_Paulo", created_at: 2.days.ago)
+
+      expect(delay_of("never")).to include(delayedMin: 574, status: "warn", lastAgo: "—")
     end
   end
 
