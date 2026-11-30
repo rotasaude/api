@@ -72,7 +72,7 @@ class Admin::QueuesQuery
         catalog_fields(JobCatalog.for_class(job.class_name), fallback: job.class_name).merge(
           jobClass: job.class_name,
           queue: job.queue_name,
-          error: fe.error.to_s.lines.first&.strip,
+          error: error_summary(fe.error),
           attempts: nil,
           at: fe.created_at.strftime("%H:%M"),
           ref: nil
@@ -97,6 +97,13 @@ class Admin::QueuesQuery
         adr: nil
       )
     end
+  end
+
+  # Classe e primeira linha da mensagem. O Solid Queue guarda o erro como hash
+  # (exception_class, message, backtrace); o backtrace nunca vai para a tela.
+  def self.error_summary(error)
+    text = error.is_a?(Hash) ? [ error["exception_class"], error["message"] ].compact_blank.join(": ") : error.to_s
+    text.lines.first&.strip
   end
 
   # J9: tarefa de classe pela class_name; tarefa command: pela chave.
