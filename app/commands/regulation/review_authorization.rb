@@ -11,7 +11,11 @@
 #     (Regulation::Reservations.release!: só a fpo_reservation — a autorização
 #     não ganha released_at, cujo motivo só aceita os quatro do 26a, e a vaga
 #     da oferta segue usada); publica regulation_authorization.review_denied.
-#     O recálculo dos procedimentos realizados ligados é da Task 10 (A-n8).
+#     Task 10 (A-n7, A-n8; §5 "deny: os realizados viram BPA-I"): a crítica
+#     dos realizados ligados ao pedido em competência aberta é recalculada
+#     (Billing::Recalculate) — o secundário da OCI deixa de ser
+#     oci_secondary_active; competência fechada fica para a reabertura (o
+#     fechamento recalcula tudo).
 #
 # Revisável: a autorização vigente do pedido (a última não liberada), em
 # `awaiting_review`, com o pedido `authorized`, `scheduled` ou `completed`
@@ -66,6 +70,7 @@ module Regulation
           Reservations.release!(request: request, now: now)
           authorization.update!(stage: "review_denied")
           CareRegulation::Transition.record_event!(request: request, status: "review_denied", by: by, reason: text, publish: false)
+          recalculate_linked!(request)
           request.update!(version: request.version + 1)
           DomainEvents.publish("regulation_authorization.review_denied", regulation_authorization_id: authorization.id, user_id: by.id)
         else
@@ -107,6 +112,16 @@ module Regulation
       request.current_authorization&.id == authorization.id
     end
 
+    # Os realizados ligados aos solicitados do pedido, em competência aberta.
+    def recalculate_linked!(request)
+      cache = Billing::SigtapCache.new
+      PerformedProcedure.recorded.joins(:billing_period).where(billing_periods: { status: "open" })
+                        .where(id: RegulationRequestedProcedure.where(regulation_request_id: request.id).select(:performed_procedure_id))
+                        .order(:id).each do |procedure|
+        Billing::Recalculate.call(procedure, establishment: Billing::Establishment.of(procedure), cache: cache)
+      end
+    end
+
     # Valor 7 pelo financiamento GRAVADO na autorização e os atributos do
     # principal na release de valid_from_competence (A-c6).
     def fifth_digit(request, authorization)
@@ -124,6 +139,6 @@ module Regulation
     end
 
     def invalid(path) = Result.fail(:invalid_request, details: { path: path })
-    private_class_method :reviewable?, :fifth_digit, :reason_text, :invalid
+    private_class_method :reviewable?, :recalculate_linked!, :fifth_digit, :reason_text, :invalid
   end
 end

@@ -8,6 +8,9 @@
 # Paciente: CPF (339–349, prd_sem_cpf "N") ou, sem CPF, CNS (60–74, prd_sem_cpf
 # "S"; módulo 24a); sem os dois a linha não nasce (ArgumentError — a crítica
 # missing_patient_id já a deixa fora do arquivo).
+# Módulo 26b (Task 10; contrato §7): Prd-naut (97–109, NUM 13) leva o número
+# da autorização APAC/OCI/AIH ligada (ILine#authorization_number, padrão nil);
+# sem número, brancos.
 module Billing
   module BpaFile
     SHEET_LINES = 20
@@ -30,7 +33,9 @@ module Billing
     CLine = Data.define(:cnes, :competence, :cbo, :procedure, :age, :quantity)
     ILine = Data.define(:key, :cnes, :competence, :professional_cns, :cbo, :performed_on, :procedure, :sex, :ibge, :cid10, :age, :quantity,
                         :character, :name, :birth_date, :race_color, :ethnicity, :zip, :street, :number, :complement, :district, :phone,
-                        :cpf, :cns) do
+                        :cpf, :cns, :authorization_number) do
+      def initialize(authorization_number: nil, **rest) = super(authorization_number: authorization_number, **rest)
+
       # LGPD: nunca CPF, CNS, nome ou endereço em inspect/log.
       def inspect = "#<Billing::BpaFile::ILine key=#{key} competence=#{competence} procedure=#{procedure}>"
       alias_method :to_s, :inspect
@@ -76,7 +81,7 @@ module Billing
                   l.performed_on.strftime("%Y%m%d") + num(sheet, 3) + num(seq, 2) + num(l.procedure, 10) +
                   (l.cpf ? blank(15) : num(l.cns, 15)) +                   # CNS do paciente: só sem CPF, nunca os dois
                   alfa(l.sex, 1) + opt_num(l.ibge, 6) + alfa(l.cid10, 4) + num(l.age, 3) + num(l.quantity, 6) +
-                  num(l.character, 2) + blank(13) + alfa(ORIGIN, 3) +       # caráter, autorização, origem
+                  num(l.character, 2) + opt_num(l.authorization_number, 13) + alfa(ORIGIN, 3) + # caráter, autorização, origem
                   text(l.name, 30) + l.birth_date.strftime("%Y%m%d") + num(l.race_color, 2) + opt_num(l.ethnicity, 4) +
                   blank(3) + blank(3) + blank(3) + blank(8) + blank(4) + blank(14) +   # nac., serviço, classif., equipe, CNPJ OPM
                   num(l.zip, 8) + blank(3) + address(l.street, 30) + address(l.complement, 10) + address(l.number, 5) +

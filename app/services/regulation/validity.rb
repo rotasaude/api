@@ -4,6 +4,11 @@
 # config/regulation/procedures.yml (2 para toda OCI, Q22: from + 1); AIH:
 # `until` nulo até o principal realizado (Validity.close_aih!, Task 10). O
 # BPA não tem validade.
+#
+# close_aih! (Task 10; Valor 9; Q9; guarda da autorização, regra 4): o
+# principal da AIH realizado fecha `valid_until_competence` na competência do
+# realizado (a internação, tomada como a da alta) + AIH_AFTER_DISCHARGE_MONTHS,
+# uma vez (de nulo para valor). O chamador já travou o pedido.
 module Regulation
   module Validity
     PROCEDURES_PATH = Rails.root.join("config/regulation/procedures.yml")
@@ -16,6 +21,14 @@ module Regulation
       return [ competence, nil ] if kind == "aih"
 
       [ competence, shift(competence, extra_months(kind)) ]
+    end
+
+    # -> true quando fechou; false (não é AIH ou já fechada).
+    def close_aih!(authorization:, performed_on:)
+      return false unless authorization.authorization_kind == "aih" && authorization.valid_until_competence.nil?
+
+      authorization.update!(valid_until_competence: shift(performed_on.strftime("%Y%m"), ApacCatalog::AIH_AFTER_DISCHARGE_MONTHS))
+      true
     end
 
     def extra_months(kind)

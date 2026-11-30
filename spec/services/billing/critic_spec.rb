@@ -132,6 +132,14 @@ RSpec.describe Billing::Critic do
     expect(described_class::REASONS.first(3)).to eq(%w[establishment_is_aps missing_establishment_cnes not_in_sigtap])
   end
 
+  # Módulo 26b, Task 10: oci_secondary_active entra no fim (a ordem dos anteriores não muda).
+  it "a ordem de REASONS: a do contrato, com oci_secondary_active no fim" do
+    expect(described_class::REASONS).to eq(%w[establishment_is_aps missing_establishment_cnes not_in_sigtap not_bpa_instrument
+                                              missing_professional_cbo cbo_not_allowed missing_professional_cns age_out_of_range
+                                              sex_not_allowed cid_required cid_not_allowed missing_patient_id
+                                              missing_required_patient_field missing_race_color missing_address oci_secondary_active])
+  end
+
   it "sem a release da competência vale a última ativa anterior, com aviso; sem nenhuma, fora da SIGTAP" do
     expect(check(performed_on: today.next_month)).to have_attributes(billable: true, sigtap_competence: today.strftime("%Y%m"), fallback: true)
     expect(check(performed_on: Date.new(1999, 1, 1))).to have_attributes(reasons: %w[not_in_sigtap], sigtap_competence: nil, fallback: false)

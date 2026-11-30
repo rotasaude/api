@@ -10,14 +10,26 @@
 # (o banco só aceita linha sem paciente com a ação) e nada se cobra do
 # paciente; se o código virou BPA-I, falta a identificação (missing_patient_id)
 # e a linha fica fora do arquivo.
+#
+# Módulo 26b (Task 10; contrato §6–§7; Q23; pré-voo A-n6, A-n7):
+# `oci_secondary_active` ("secundário de OCI ainda em andamento") — o realizado
+# ligado a um secundário de OCI que segue em andamento vai na APAC da OCI, não
+# no BPA-I. O fato vem de quem monta os Facts (Regulation::OciBlock): o
+# Billing::Record pelo candidato à ligação, o Billing::Recalculate pela ligação
+# gravada. Padrão false.
 module Billing
   module Critic
     REASONS = %w[establishment_is_aps missing_establishment_cnes not_in_sigtap not_bpa_instrument missing_professional_cbo
                  cbo_not_allowed missing_professional_cns age_out_of_range sex_not_allowed cid_required cid_not_allowed
-                 missing_patient_id missing_required_patient_field missing_race_color missing_address].freeze
+                 missing_patient_id missing_required_patient_field missing_race_color missing_address
+                 oci_secondary_active].freeze
     SEX = { "female" => "F", "male" => "M" }.freeze
 
-    Facts = Data.define(:establishment, :sigtap_code, :performed_on, :cbo_code, :professional_cns, :cid10, :patient) do
+    Facts = Data.define(:establishment, :sigtap_code, :performed_on, :cbo_code, :professional_cns, :cid10, :patient,
+                        :oci_secondary_active) do
+      # Módulo 26b: padrão false (os chamadores do 22 não mudam).
+      def initialize(oci_secondary_active: false, **rest) = super(oci_secondary_active: oci_secondary_active, **rest)
+
       # LGPD: o inspect padrão do Data imprimiria CNS e paciente (CPF, nome).
       def inspect = "#<#{self.class.name} sigtap_code=#{sigtap_code} performed_on=#{performed_on}>"
       alias_method :to_s, :inspect
@@ -36,6 +48,7 @@ module Billing
       reasons = []
       reasons << "establishment_is_aps" if facts.establishment.aps?
       reasons << "missing_establishment_cnes" if facts.establishment.cnes.blank?
+      reasons << "oci_secondary_active" if facts.oci_secondary_active
       procedure = release && cache.procedure(release, facts.sigtap_code)
       return outcome("not_bpa", reasons + %w[not_in_sigtap], release, competence, nil) unless procedure
 
