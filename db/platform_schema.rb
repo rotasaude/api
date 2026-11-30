@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_27_600001) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_30_600001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -507,6 +507,20 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_600001) do
     t.check_constraint "provider::text = ANY (ARRAY['vidaas'::text, 'birdid'::text, 'safeid'::text, 'neoid'::text, 'remoteid'::text, 'simulated'::text])", name: "ck_signature_provider_checks_provider"
   end
 
+  create_table "sigtap_attributes", force: :cascade do |t|
+    t.string "code", limit: 3, null: false
+    t.text "name", null: false
+    t.uuid "release_id", null: false
+    t.index ["release_id", "code"], name: "idx_sigtap_attributes_unique", unique: true
+  end
+
+  create_table "sigtap_financings", force: :cascade do |t|
+    t.string "code", limit: 2, null: false
+    t.text "name", null: false
+    t.uuid "release_id", null: false
+    t.index ["release_id", "code"], name: "idx_sigtap_financings_unique", unique: true
+  end
+
   create_table "sigtap_procedure_attributes", force: :cascade do |t|
     t.string "attribute_code", limit: 3, null: false
     t.string "procedure_code", limit: 10, null: false
@@ -529,6 +543,25 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_600001) do
     t.index ["release_id", "procedure_code", "cid_code"], name: "idx_sigtap_procedure_cids_unique", unique: true
   end
 
+  create_table "sigtap_procedure_compatibilities", force: :cascade do |t|
+    t.string "compatibility_type", limit: 1, null: false
+    t.integer "max_quantity"
+    t.string "principal_code", limit: 10, null: false
+    t.string "principal_instrument_code", limit: 2, null: false
+    t.uuid "release_id", null: false
+    t.string "secondary_code", limit: 10, null: false
+    t.string "secondary_instrument_code", limit: 2, null: false
+    t.index ["release_id", "principal_code", "principal_instrument_code", "secondary_code", "secondary_instrument_code", "compatibility_type"], name: "idx_sigtap_procedure_compatibilities_unique", unique: true
+  end
+
+  create_table "sigtap_procedure_habilitations", force: :cascade do |t|
+    t.string "habilitation_code", limit: 4, null: false
+    t.string "habilitation_group", limit: 4
+    t.string "procedure_code", limit: 10, null: false
+    t.uuid "release_id", null: false
+    t.index "release_id, procedure_code, habilitation_code, COALESCE(habilitation_group, ''::character varying)", name: "idx_sigtap_procedure_habilitations_unique", unique: true
+  end
+
   create_table "sigtap_procedure_instruments", force: :cascade do |t|
     t.string "instrument_code", limit: 2, null: false
     t.string "instrument_name", null: false
@@ -541,12 +574,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_600001) do
     t.integer "age_max_months"
     t.integer "age_min_months"
     t.integer "amount_sa_cents"
+    t.integer "amount_sh_cents"
+    t.integer "amount_sp_cents"
     t.string "code", limit: 10, null: false
     t.string "complexity", limit: 1
+    t.string "financing_code", limit: 2
     t.integer "max_quantity"
     t.integer "max_stay_days"
     t.text "name", null: false
     t.uuid "release_id", null: false
+    t.string "rubric_code", limit: 6
     t.string "sex", limit: 1
     t.index ["release_id", "code"], name: "index_sigtap_procedures_on_release_id_and_code", unique: true
     t.check_constraint "((max_quantity IS NULL) OR (max_quantity > 0)) AND ((max_stay_days IS NULL) OR (max_stay_days > 0))", name: "ck_sigtap_procedures_limits"
@@ -787,9 +824,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_600001) do
   add_foreign_key "medication_catalog_items", "medication_catalog_releases", column: "last_release_id"
   add_foreign_key "notifiable_diseases", "notifiable_disease_versions", column: "list_version_id"
   add_foreign_key "operator_sessions", "operators"
+  add_foreign_key "sigtap_attributes", "terminology_releases", column: "release_id"
+  add_foreign_key "sigtap_financings", "terminology_releases", column: "release_id"
   add_foreign_key "sigtap_procedure_attributes", "terminology_releases", column: "release_id"
   add_foreign_key "sigtap_procedure_cbos", "terminology_releases", column: "release_id"
   add_foreign_key "sigtap_procedure_cids", "terminology_releases", column: "release_id"
+  add_foreign_key "sigtap_procedure_compatibilities", "terminology_releases", column: "release_id"
+  add_foreign_key "sigtap_procedure_habilitations", "terminology_releases", column: "release_id"
   add_foreign_key "sigtap_procedure_instruments", "terminology_releases", column: "release_id"
   add_foreign_key "sigtap_procedures", "terminology_releases", column: "release_id"
   add_foreign_key "solid_queue_blocked_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade

@@ -17,8 +17,10 @@ RSpec.describe Terminology::SigtapReader do
     result = import("202610")
 
     expect(result).to be_ok
-    expect(result.payload[:counts]).to eq(sigtap_procedures: 62, sigtap_procedure_cbos: 171, sigtap_procedure_cids: 4,
-                                          sigtap_procedure_instruments: 80, sigtap_procedure_attributes: 1)
+    expect(result.payload[:counts]).to eq(sigtap_procedures: 69, sigtap_procedure_cbos: 171, sigtap_procedure_cids: 4,
+                                          sigtap_procedure_instruments: 93, sigtap_procedure_attributes: 35,
+                                          sigtap_financings: 7, sigtap_procedure_compatibilities: 4,
+                                          sigtap_procedure_habilitations: 17, sigtap_attributes: 18)
     release = result.payload[:release]
     coleta = SigtapProcedure.find_by!(release: release, code: "0201020033")
     expect(coleta).to have_attributes(sex: "F", age_min_months: 120, age_max_months: 1560, complexity: "1",
