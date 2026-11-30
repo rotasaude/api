@@ -7,6 +7,8 @@ module CareRegulation
     include Authentication
     include MfaStepUp
     include ::CareRegulationGate
+    # Módulo 26b: as rotas só do laudo declaram `before_action :require_care_regulation_apac!`.
+    include ::RegulationApacGate
 
     wrap_parameters false
 
@@ -16,6 +18,7 @@ module CareRegulation
                        quota_exhausted: :conflict, citizen_not_verified: :conflict,
                        duplicate_offer: :conflict, cnes_taken: :conflict, unit_taken: :conflict,
                        duplicate_item: :conflict, rnds_settings_changed: :conflict, not_retryable: :conflict,
+                       number_range_overlap: :conflict, number_range_exhausted: :conflict,
                        cbo_not_allowed: :forbidden, not_author: :forbidden, missing_role: :forbidden,
                        not_found: :not_found }.freeze
     DEFAULT_LIMIT = 50
