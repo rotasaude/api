@@ -49,6 +49,52 @@ RSpec.describe Admin::QueuesQuery do
     expect(names).not_to include("housekeeping")
   end
 
+  # Atraso da tarefa recorrente: contra a última execução que a agenda previa,
+  # não contra a hora em que ela rodou por último (diária que rodou às 6h não
+  # está atrasada às 15h).
+  describe "recurring delay" do
+    include ActiveSupport::Testing::TimeHelpers
+
+    def task!(key, schedule, ran_at: nil)
+      SolidQueue::RecurringTask.create!(key: key, static: true, class_name: "CareLines::SuggestJob", schedule: schedule)
+      return unless ran_at
+
+      job = SolidQueue::Job.create!(class_name: "CareLines::SuggestJob", queue_name: "housekeeping", arguments: {},
+                                    active_job_id: SecureRandom.uuid)
+      SolidQueue::RecurringExecution.create!(job_id: job.id, task_key: key, run_at: ran_at)
+    end
+
+    def delay_of(key) = described_class.recurring_tasks.find { |t| t[:key] == key }
+
+    around { |ex| travel_to(Time.utc(2026, 11, 30, 18, 34, 0)) { ex.run } } # 15h34 em São Paulo
+
+    it "is on time when the last run is the one the schedule expected" do
+      task!("five_min", "every 5 minutes", ran_at: Time.utc(2026, 11, 30, 18, 30, 0))
+      task!("daily", "every day at 6am America/Sao_Paulo", ran_at: Time.utc(2026, 11, 30, 9, 0, 0))
+
+      expect(delay_of("five_min")).to include(delayedMin: 0, status: "ok", lastAgo: "há 4 min")
+      expect(delay_of("daily")).to include(delayedMin: 0, status: "ok")
+    end
+
+    it "counts the minutes since the run it missed" do
+      task!("five_min", "every 5 minutes", ran_at: Time.utc(2026, 11, 30, 18, 20, 0))
+
+      expect(delay_of("five_min")).to include(delayedMin: 4, status: "ok")
+    end
+
+    it "warns after an hour without the expected run" do
+      task!("daily", "every day at 6am America/Sao_Paulo", ran_at: Time.utc(2026, 11, 29, 9, 0, 0))
+
+      expect(delay_of("daily")).to include(delayedMin: 574, status: "warn") # desde as 6h (9h UTC) de hoje
+    end
+
+    it "does not flag a task that never ran" do
+      task!("fresh", "every 5 minutes")
+
+      expect(delay_of("fresh")).to include(delayedMin: 0, status: "ok", lastAgo: "—")
+    end
+  end
+
   # J9: código, nome humano e grupo do config/job_catalog.yml, e a agenda em
   # português. key, jobClass e schedule ficam crus, para quem depura.
   describe "job catalog fields" do
