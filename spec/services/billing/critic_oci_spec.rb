@@ -152,6 +152,75 @@ RSpec.describe Billing::Critic, type: :model do
       expect(done.map { |p| Regulation::OciBlock.active?(p) }).to eq([ true, true, false ])
     end
 
+    # Fix round 3: alocação simulada — cada realizado, pela ordem de
+    # realização, ocupa uma vaga livre de uma OCI ativa cuja validade cobre a
+    # data, preferindo a validade que termina antes. Validades só em parte
+    # sobrepostas: A (202611..202612) e B (202612..202701), qtd 1 cada.
+    def overlapping_ocis!
+      first_oci = oci!
+      citizen = Citizen.find_by!(patient_id: first_oci.patient_id)
+      second_oci = laudo_request!(kind: "oci", code: "0901010014", citizen: citizen)
+      december = offer!(provider: provider, target_type: "procedure", target_code: "0901010014", month: Date.new(2026, 12, 1), quantity: 10)
+      authorized = CareRegulation::Authorize.call(request: second_oci, offer_id: december.id, version: second_oci.version, by: regulator,
+                                                  apac: true)
+      expect(authorized).to be_ok
+      expect(authorized.payload.fetch(:authorization).reload)
+        .to have_attributes(valid_from_competence: "202612", valid_until_competence: "202701")
+      first_oci
+    end
+
+    def consult!(request, on, quantity: 1)
+      Billing::Record.insert!(patient: request.patient, establishment: Billing::Establishment.for_unit(unit), professional: performer,
+                              cbo_code: "225125", source: "manual", performed_on: on, sigtap_code: "0301010072", quantity: quantity,
+                              cid10: nil, character: "elective", recorded_by: performer).reload
+    end
+
+    def blocked(list) = list.map { |p| p.blocking_reasons.include?("oci_secondary_active") }
+
+    it "validades em parte sobrepostas (A nov–dez, B dez–jan): 3/11, 20/11, 5/12 → [bloqueado, não, bloqueado]" do
+      request = overlapping_ocis!
+      done = [ Date.new(2026, 11, 3), Date.new(2026, 11, 20), Date.new(2026, 12, 5) ].map { |on| consult!(request, on) }
+      expect(blocked(done)).to eq([ true, false, true ])
+      expect(done.map { |p| Regulation::OciBlock.active?(p) }).to eq([ true, false, true ])
+    end
+
+    it "validades em parte sobrepostas: 5/12 ocupa A (termina antes) e 5/1 cabe em B → [bloqueado, bloqueado]" do
+      request = overlapping_ocis!
+      done = [ Date.new(2026, 12, 5), Date.new(2027, 1, 5) ].map { |on| consult!(request, on) }
+      expect(blocked(done)).to eq([ true, true ])
+      expect(done.map { |p| Regulation::OciBlock.active?(p) }).to eq([ true, true ])
+    end
+
+    # Escolha documentada: o realizado de quantidade n ocupa até n vagas; se só
+    # parte cabe, fica fora do BPA-I inteiro (a APAC é única: o excedente não
+    # pode ir ao BPA-I em dobro).
+    it "quantidade 2 contra uma vaga livre → bloqueado (parte cabe); o seguinte não" do
+      request = oci!
+      double = consult!(request, Date.new(2026, 11, 12), quantity: 2)
+      after = consult!(request, Date.new(2026, 11, 13))
+      expect(blocked([ double, after ])).to eq([ true, false ])
+      expect([ double, after ].map { |p| Regulation::OciBlock.active?(p) }).to eq([ true, false ])
+    end
+
+    # Q42: o ligado a OCI encerrada not_concluded segue em BPA-I e não ocupa a vaga de outra OCI ativa.
+    it "Q42: OCI A not_concluded com o secundário ligado + OCI B ativa → o de A faturável; a vaga de B fica para o seguinte" do
+      first_oci = oci!
+      citizen = Citizen.find_by!(patient_id: first_oci.patient_id)
+      second_oci = laudo_request!(kind: "oci", code: "0901010014", citizen: citizen)
+      offer = CareOffer.find_by!(care_provider: provider, target_code: "0901010014")
+      expect(CareRegulation::Authorize.call(request: second_oci, offer_id: offer.id, version: second_oci.version, by: regulator,
+                                            apac: true)).to be_ok
+      linked = consult!(first_oci, Date.new(2026, 11, 12))
+      expect(first_oci.requested_procedures.reload.find { |r| r.sigtap_code == "0301010072" }.performed_procedure_id).to eq(linked.id)
+
+      close!(first_oci, "not_concluded")
+      expect(Regulation::OciBlock.active?(linked)).to be(false)
+      expect(recalculated(linked)).to have_attributes(billable: true, reasons: [])
+      later = consult!(first_oci, Date.new(2026, 11, 20))
+      expect(later.blocking_reasons).to include("oci_secondary_active")
+      expect(Regulation::OciBlock.active?(later)).to be(true)
+    end
+
     it "procedimento sem ligação, principal ou de pedido não-OCI nunca bloqueia" do
       loose = Billing::Record.insert!(patient: regulation_patient!(exam_seq!).first, establishment: Billing::Establishment.for_unit(unit),
                                       professional: performer, cbo_code: "225125", source: "manual", performed_on: Date.new(2026, 11, 12),
