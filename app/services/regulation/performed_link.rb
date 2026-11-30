@@ -16,10 +16,12 @@
 # `lock` trava pedido → solicitado (A-c14), relê e confere de novo — ligado
 # por outro no meio, grava sem ligar. `mark!` marca o solicitado
 # (`performed_source` `performed_procedure`) e segue com `performed!`: a
-# reserva viva migra para a competência do realizado mais recente do pedido
-# (Reservations.move!, Q9; nunca volta para trás) e o principal da AIH fecha a
-# validade (Validity.close_aih!). `performed!` serve também à marca à mão
-# (Task 11).
+# reserva viva migra para a competência de `reservation_competence` (Q9, Q40:
+# na AIH a do principal realizado; sem ele, e fora da AIH, a do realizado mais
+# recente do pedido — nunca volta para trás) por Reservations.move!, e o
+# principal da AIH fecha a validade (Validity.close_aih!). `performed!` serve
+# também à marca à mão (Task 11); o CareRegulation::Json usa
+# `reservation_competence` no reservation_mismatch (os dois concordam).
 #
 # N-n7: cancelar o realizado no faturamento não desmarca o solicitado (o
 # cuidado aconteceu). Sem interruptor: só existem pedidos por laudo com ele
@@ -69,13 +71,23 @@ module Regulation
     # recente; o principal da AIH fecha a validade. -> o resultado do move!.
     def performed!(requested, authorization:)
       Validity.close_aih!(authorization: authorization, performed_on: requested.performed_at) if requested.role == "principal"
-      latest = RegulationRequestedProcedure.where(regulation_request_id: requested.regulation_request_id).maximum(:performed_at)
-      Reservations.move!(authorization: authorization, competence: latest.strftime("%Y%m"))
+      rows = RegulationRequestedProcedure.where(regulation_request_id: requested.regulation_request_id).to_a
+      Reservations.move!(authorization: authorization, competence: reservation_competence(authorization.authorization_kind, rows))
+    end
+
+    # A competência que a reserva viva segue (Q9, Q40) | nil sem realizado.
+    # rows: os RegulationRequestedProcedure do pedido.
+    def reservation_competence(kind, rows)
+      performed = rows.select(&:performed_at)
+      return nil if performed.empty?
+
+      principal = kind == "aih" ? performed.find { |row| row.role == "principal" } : nil
+      (principal&.performed_at || performed.map(&:performed_at).max).strftime("%Y%m")
     end
 
     # A autorização vigente do pedido, se ela casa com o estabelecimento e a data.
     def authorization_for(request, establishment, performed_on)
-      current = RegulationAuthorization.unreleased.where(regulation_request_id: request.id).order(:created_at, :id).last
+      current = request.current_authorization
       return nil unless current && LINKABLE_STAGES.include?(current.stage) && current.valid_from_competence
 
       provider = current.care_offer.care_provider

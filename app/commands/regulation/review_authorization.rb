@@ -13,7 +13,8 @@
 #     da oferta segue usada); publica regulation_authorization.review_denied.
 #     Task 10 (A-n7, A-n8; §5 "deny: os realizados viram BPA-I"): a crítica
 #     dos realizados ligados ao pedido em competência aberta é recalculada
-#     (Billing::Recalculate) — o secundário da OCI deixa de ser
+#     (Billing::Recalculate, closing: false — a crítica da gravação, sem os
+#     motivos só do fechamento) — o secundário da OCI deixa de ser
 #     oci_secondary_active; competência fechada fica para a reabertura (o
 #     fechamento recalcula tudo).
 #
@@ -118,7 +119,7 @@ module Regulation
       PerformedProcedure.recorded.joins(:billing_period).where(billing_periods: { status: "open" })
                         .where(id: RegulationRequestedProcedure.where(regulation_request_id: request.id).select(:performed_procedure_id))
                         .order(:id).each do |procedure|
-        Billing::Recalculate.call(procedure, establishment: Billing::Establishment.of(procedure), cache: cache)
+        Billing::Recalculate.call(procedure, establishment: Billing::Establishment.of(procedure), cache: cache, closing: false)
       end
     end
 

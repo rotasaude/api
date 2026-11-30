@@ -255,6 +255,17 @@ RSpec.describe Regulation::ReviewAuthorization, type: :model do
       expect(Regulation::OciBlock.active?(exam)).to be(false)
     end
 
+    # Fix round 1 (Minor 1): competência aberta = a crítica da gravação
+    # (closing: false) — raça/cor e endereço só entram no fechamento (D-U1).
+    it "o recálculo da negativa não acrescenta os motivos só do fechamento (raça/cor, endereço)" do
+      request, authorization = oci_awaiting!
+      request.patient.update_columns(race_color: nil, address_zip: nil, address_street: nil, address_district: nil)
+      consultation = record!(request, "0301010072")
+      expect(consultation.blocking_reasons).to eq(%w[oci_secondary_active])
+      expect(review(authorization, "deny", request: request, reason: reason)).to be_ok
+      expect(consultation.reload).to have_attributes(billable: true, blocking_reasons: [])
+    end
+
     it "emitida (issue) não recalcula: o secundário segue em andamento" do
       request, authorization = oci_awaiting!
       consultation = record!(request, "0301010072")

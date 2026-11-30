@@ -175,6 +175,32 @@ RSpec.describe "Regulation::PerformedLink", type: :model do
     expect(authorization.reload).to have_attributes(valid_from_competence: "202611", valid_until_competence: "202703")
   end
 
+  # Fix round 1 (Q40): na AIH a reserva segue o PRINCIPAL realizado; só sem
+  # ele, o realizado mais recente. O Json (reservation_mismatch) concorda.
+  it "Q40 AIH: principal realizado e secundário na competência seguinte → a reserva fica na competência do principal" do
+    number_range!(kind: "aih", fifth_digit: "5")
+    %w[202611 202612 202701].each do |competence|
+      fpo_line!(provider: provider, code: "0407030026", financing: "mac", amount_cents: 1_000_000, competence: competence)
+    end
+    request = laudo_request!(kind: "aih", code: "0407030026")
+    # Secundário gravado direto (o recorte SIGTAP não tem compatível da AIH): o que se prova é a regra da reserva.
+    RegulationRequestedProcedure.create!(regulation_request: request, role: "secondary", sigtap_code: "0204030030", quantity: 1)
+    offer = offer!(provider: provider, target_type: "procedure", target_code: "0407030026", month: Date.new(2026, 11, 1), quantity: 10)
+    authorized = CareRegulation::Authorize.call(request: request, offer_id: offer.id, version: request.version, by: regulator, apac: true)
+    expect(authorized).to be_ok
+    authorization = authorized.payload.fetch(:authorization).reload
+    expect(live(request).sole.competence).to eq("202611")
+
+    travel_to Time.zone.local(2027, 1, 12, 10, 0)
+    record!(request, code: "0407030026", on: Date.new(2026, 12, 18))
+    expect(live(request).sole.competence).to eq("202612")
+    secondary = record!(request, code: "0204030030", on: Date.new(2027, 1, 10))
+    expect(secondary.reload.regulation_authorization_id).to eq(authorization.id)
+    expect(live(request).sole.competence).to eq("202612")
+    expect(payloads("fpo_reservation.moved").size).to eq(1)
+    expect(json_authorization(request)).to include(reservation_mismatch: false)
+  end
+
   # A-c8 (A8): no modo "depois" o realizado liga-se à autorização ainda sem
   # número (awaiting_review); o número da revisão é lido pela ligação — o
   # performed_procedures não muda depois do INSERT (a guarda fica intacta).
