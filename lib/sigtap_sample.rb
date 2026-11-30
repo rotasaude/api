@@ -130,11 +130,17 @@ module SigtapSample
     [ "0901010014", "OCI AVALIACAO DIAGNOSTICA INICIAL DE CANCER DE MAMA", "2", "I", 0, 9999 ],
     [ "0204030030", "MAMOGRAFIA", "2", "I", 0, 9999 ],
     [ "0205020097", "ULTRASSONOGRAFIA MAMARIA BILATERAL", "2", "I", 0, 9999 ],
-    [ "0301010307", "TELECONSULTA MEDICA NA ATENCAO ESPECIALIZADA", "2", "I", 0, 9999 ]
+    [ "0301010307", "TELECONSULTA MEDICA NA ATENCAO ESPECIALIZADA", "2", "I", 0, 9999 ],
+    # Módulo 26b, Task 5 (Q20): a OCI de saúde bucal e dois secundários reais dela na 202611 — a consulta de nível
+    # superior (exceto médico) e uma radiografia. A 0301010072 NÃO é secundária dela.
+    [ "0907010016", "OCI - ATENCAO EM SAUDE BUCAL NA ATENCAO ESPECIALIZADA PARA MULHERES EM SITUACAO DE VIOLENCIA", "2", "I", 0, 9999 ],
+    [ "0204010039", "RADIOGRAFIA BILATERAL DE ORBITAS (PA + OBLIQUAS + HIRTZ)", "2", "I", 0, 9999 ],
+    [ "0301010048", "CONSULTA DE PROFISSIONAIS DE NIVEL SUPERIOR NA ATENCAO ESPECIALIZADA (EXCETO MEDICO)", "2", "I", 0, 9999 ]
   ].freeze
 
   # Módulo 26b: os códigos do 26b no recorte (apac_city! e RegulationApacCrew).
-  APAC_CODES = %w[0305010107 0407030026 0409050083 0901010014 0204030030 0205020097 0301010307 0301010072].freeze
+  APAC_CODES = %w[0305010107 0407030026 0409050083 0901010014 0204030030 0205020097 0301010307 0301010072
+                  0907010016 0204010039 0301010048].freeze
 
   # Módulo 27: as bolsas de estomia do recorte (BPA-I "02"; teto fictício de 30 por competência).
   OSTOMY_CODES = %w[0701050047 0701050012 0701050020 0701060026].freeze
@@ -176,17 +182,21 @@ module SigtapSample
   # CO_FINANCIAMENTO real dos códigos do recorte (202611); o resto é 06 (MAC), como na tabela real.
   PROCEDURE_FINANCINGS = %w[0301010064 0301010030 0201020033 0301100039 0301040079 0214010015 0101020066 0307010031
                             0307010120].to_h { |code| [ code, "01" ] }
-                                       .merge("0305010107" => "04", "0901010014" => "04").freeze
+                                       .merge("0305010107" => "04", "0901010014" => "04", "0907010016" => "04").freeze
   # CO_RUBRICA (programa FAEC, A-n3): só os procedimentos FAEC têm.
-  RUBRICS = { "0305010107" => "040017", "0901010014" => "040086" }.freeze
+  RUBRICS = { "0305010107" => "040017", "0901010014" => "040086", "0907010016" => "040086" }.freeze
   # VL_SA, VL_SH e VL_SP reais (centavos) dos códigos novos do 26b; os demais seguem AMOUNTS (só SA).
   BILLING_AMOUNTS = { "0305010107" => [ 25_157, 0, 0 ], "0407030026" => [ 0, 64_033, 35_601 ],
                       "0409050083" => [ 21_912, 9_772, 12_140 ], "0901010014" => [ 22_245, 0, 0 ],
                       "0204030030" => [ 2_250, 0, 0 ], "0205020097" => [ 2_420, 2_420, 0 ],
-                      "0301010307" => [ 1_000, 0, 0 ] }.freeze
-  # rl_procedimento_compativel real da OCI: principal, registro, secundário, registro, tipo, quantidade permitida.
+                      "0301010307" => [ 1_000, 0, 0 ], "0907010016" => [ 40_000, 0, 0 ], "0204010039" => [ 838, 0, 0 ],
+                      "0301010048" => [ 630, 0, 0 ] }.freeze
+  # rl_procedimento_compativel real (OCIs e uma APAC): principal, registro, secundário, registro, tipo, quantidade permitida.
   COMPATIBILITIES = [ [ "0901010014", "06", "0204030030", "07", "1", 2 ], [ "0901010014", "06", "0205020097", "07", "1", 1 ],
-                      [ "0901010014", "06", "0301010072", "07", "1", 2 ], [ "0901010014", "06", "0301010307", "07", "1", 2 ] ].freeze
+                      [ "0901010014", "06", "0301010072", "07", "1", 2 ], [ "0901010014", "06", "0301010307", "07", "1", 2 ],
+                      [ "0907010016", "06", "0204010039", "07", "1", 1 ], [ "0907010016", "06", "0301010048", "07", "1", 2 ],
+                      # Módulo 26b, Task 5 (Q32): um secundário real da APAC só-APAC (hemodiálise → hemoglobina glicada).
+                      [ "0305010107", "06", "0202010503", "07", "1", 1 ] ].freeze
   # rl_procedimento_habilitacao real (202611: todos com NU_GRUPO_HABILITACAO em branco).
   HABILITATIONS = { "0305010107" => %w[1504], "0407030026" => %w[3802 3805 3806], "0409050083" => %w[3802 3803 3805 3806],
                     "0901010014" => %w[3801 3802 3803 3804 3805 3806], "0205020097" => %w[3801 3805 3806] }.freeze
@@ -241,13 +251,15 @@ module SigtapSample
     "0301010072" => %w[01 02 07], "0209010037" => %w[02 04 06 07], "0401010074" => %w[01 02],
     # Módulo 26b: só APAC (06), só AIH (03), AIH + APAC, a OCI (06) e os secundários dela (07).
     "0305010107" => %w[06], "0407030026" => %w[03], "0409050083" => %w[03 06], "0901010014" => %w[06],
-    "0204030030" => %w[02 07], "0205020097" => %w[02 04 06 07], "0301010307" => %w[02 07]
+    "0204030030" => %w[02 07], "0205020097" => %w[02 04 06 07], "0301010307" => %w[02 07],
+    # Módulo 26b, Task 5: a OCI de saúde bucal (06) e os secundários dela (BPA, AIH secundário e APAC secundário).
+    "0907010016" => %w[06], "0204010039" => %w[01 02 05 07], "0301010048" => %w[01 02 05 07]
   }.merge(AMOUNTS.keys.to_h { |code| [ code, %w[01] ] })
    .merge(ORAL_HEALTH_CODES.to_h { |code| [ code, %w[01 02] ] })
    .merge(PSYCHOSOCIAL_INSTRUMENTS).merge(OSTOMY_CODES.to_h { |code| [ code, %w[02] ] }).freeze
 
   REGISTRIES = { "01" => "BPA (CONSOLIDADO)", "02" => "BPA (INDIVIDUALIZADO)", "03" => "AIH (PROC. PRINCIPAL)",
-                 "04" => "AIH (PROC. ESPECIAL)",
+                 "04" => "AIH (PROC. ESPECIAL)", "05" => "AIH (PROC. SECUNDARIO)",
                  "06" => "APAC (PROC. PRINCIPAL)", "07" => "APAC (PROC. SECUNDARIO)",
                  "09" => "RAAS (PSICOSSOCIAL)" }.freeze
 

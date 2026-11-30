@@ -32,7 +32,7 @@ RSpec.describe Terminology::SigtapReader, type: :model do
     expect(SigtapFinancing.where(release_id: release.id).pluck(:code, :name)).to include(
       [ "06", "MEDIA E ALTA COMPLEXIDADE (MAC)" ], [ "04", "FUNDO DE ACOES ESTRATEGICAS E COMPENSACOES (FAEC)" ]
     )
-    expect(result.payload[:counts]).to include(sigtap_financings: 7, sigtap_procedure_compatibilities: 4,
+    expect(result.payload[:counts]).to include(sigtap_financings: 7, sigtap_procedure_compatibilities: 7,
                                                sigtap_procedure_habilitations: 17, sigtap_attributes: 18)
   end
 

@@ -8,20 +8,48 @@ module CareRegulation
 
     # events: true traz o andamento (detalhe, 201 e a lista da consulta);
     # list_item é a mesma forma sem `events`.
-    def request(r, events: true, today: Time.zone.today)
+    # Módulo 26b (contrato §3, §11; pré-voo A-n12; Q13, Q25): o list_item ganha
+    # só o `authorization_kind`; a forma com `events` ganha os `procedures`
+    # (código SIGTAP, sem dado clínico) e, só com `laudo: true`, o `laudo`
+    # (nulo no BPA). `laudo: true` só na lista da consulta da autora, no
+    # detalhe do regulador, na resposta das decisões e nos devolvidos de quem
+    # pediu (Q25). A fila (list_item) nunca traz o laudo.
+    def request(r, events: true, today: Time.zone.today, laudo: false)
       json = list_item(r, today: today)
       return json unless events
 
+      json = json.merge(procedures: procedures(r, today))
+      json = json.merge(laudo: laudo_json(r)) if laudo
       json.merge(events: r.events.map { |e| event(e) })
     end
 
     def list_item(r, today: Time.zone.today)
-      { id: r.id, patient: patient(r.patient), type: r.target_type, target: { code: r.target_code, name: r.target_name },
+      { id: r.id, patient: patient(r.patient), type: r.target_type, authorization_kind: r.authorization_kind,
+        target: { code: r.target_code, name: r.target_name },
         cid10: r.cid10, ciap2: r.ciap2, justification: r.justification, suggested_color: r.suggested_color,
         color: r.color, color_reason: r.color_reason, status: r.status, requested_at: r.requested_at&.iso8601,
         due_on: r.due_on&.iso8601, overdue: r.overdue?(today), requester: requester(r), consultation_id: r.consultation_id,
         authorization: authorization(r), appointment_request_id: r.appointment_request_id, schedule: schedule(r),
         outcome: outcome(r), misses: r.misses, external: external(r), state_regulated: r.state_regulated, version: r.version }
+    end
+
+    # O laudo do pedido por laudo (o cid_principal é o cid10 do pedido, Q6); nulo no BPA.
+    def laudo_json(r)
+      found = r.laudo
+      found && { version: found.version, clinical_summary: found.clinical_summary, cid_principal: found.cid_principal,
+                 cid_secondary: found.cid_secondary, findings: found.findings, character: found.character, clinic: found.clinic }
+    end
+
+    # Os procedimentos solicitados, na ordem gravada, com o nome da SIGTAP de hoje.
+    def procedures(r, today)
+      rows = r.requested_procedures.to_a
+      return [] if rows.empty?
+
+      names = Targets.names_for(rows.map { |row| [ "procedure", row.sigtap_code ] }, on: today)
+      rows.map do |row|
+        { id: row.id, sigtap_code: row.sigtap_code, name: names[[ "procedure", row.sigtap_code ]], role: row.role,
+          quantity: row.quantity, performed_at: row.performed_at&.iso8601, performed_source: row.performed_source }
+      end
     end
 
     def patient(patient)

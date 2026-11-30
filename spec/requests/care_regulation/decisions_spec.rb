@@ -16,8 +16,9 @@ RSpec.describe "Regulação — decisões do regulador", type: :request do
   let(:offer) { offer!(provider: external_provider!) }
 
   let(:contract_keys) do
-    %w[id patient type target cid10 ciap2 justification suggested_color color color_reason status requested_at due_on overdue requester
-       consultation_id authorization appointment_request_id schedule outcome misses external state_regulated version events]
+    %w[id patient type authorization_kind target cid10 ciap2 justification suggested_color color color_reason status requested_at due_on
+       overdue requester consultation_id authorization appointment_request_id schedule outcome misses external state_regulated version
+       procedures laudo events]
   end
 
   def aged!(days, color, **over)

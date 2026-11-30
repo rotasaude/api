@@ -191,6 +191,8 @@ module Consultations
 
     # Desvio 9 (módulo 28): na consulta odontológica o dentista (2232*) registra
     # CID-10 (a FAO leva cid10); TSB/ASB não. Na geral, a regra do 19a.
+    # Público desde o módulo 26b (Q34): só quem pode registrar CID na consulta
+    # pede regulação por laudo (CareRegulation::SaveDraft, Promote, Complement).
     def cid10_allowed?(cbo, kind)
       return Cbos.role(cbo) == :dentist if kind.to_s == "dental"
 
@@ -198,6 +200,6 @@ module Consultations
     end
 
     def fail_index(reason, index) = Result.fail(reason, details: { index: index }.compact)
-    private_class_method :vitals, :problem, :onset, :item, :normalize, :cid10_allowed?, :fail_index
+    private_class_method :vitals, :problem, :onset, :item, :normalize, :fail_index
   end
 end

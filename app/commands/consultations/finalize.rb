@@ -15,6 +15,8 @@
 # transação); o que deixou de valer fica em draft e volta em
 # `regulation_not_sent` (a chave só existe com o interruptor utilizável). O
 # "encaminhado" sem unidade conta os rascunhos presentes, enviados ou não.
+# Módulo 26b (pré-voo A-c17): o care_regulation_apac também é lido aqui fora e
+# vai ao Promote (`apac:`); o rascunho por laudo sem ele fica em draft.
 # Módulo 28 (ADR 0046; contrato §4, §16 O7, O8, O22): na consulta odontológica
 # os requisitos são os do DentalCare::Requirements (todas as recusas em
 # `problems`, a primeira em `reason`/`path`); a gravação do odontograma, do
@@ -50,6 +52,7 @@ module Consultations
       tracking = Exams::Gate.usable?(Current.city)
       regulating = CareRegulation::Gate.usable?(Current.city)
       dental_care = DentalCare::Gate.usable?(Current.city)
+      apac = regulating && Regulation::ApacGate.usable?(Current.city)
       supplying = SupplyPrograms::Gate.usable?(Current.city)
       return Result.fail(:feature_disabled, details: { feature: SupplyPrograms::Gate::KEY }) if supply_lines?(consultation) && !supplying
 
@@ -77,7 +80,7 @@ module Consultations
           raise ActiveRecord::Rollback
         end
         consultation.update!(status: "finalized", finalized_at: Time.current, draft_items: {})
-        promoted = CareRegulation::Promote.call(consultation: consultation, by: by, dental_care: dental_care) if regulating
+        promoted = CareRegulation::Promote.call(consultation: consultation, by: by, dental_care: dental_care, apac: apac) if regulating
         regulation = promoted && (promoted.payload[:count] + promoted.payload[:not_sent].size)
         closed = close(consultation, attendance, outcome, by, regulation)
         if closed.failure?

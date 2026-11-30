@@ -73,8 +73,9 @@ class RegulationRndsCrew
   MAPPED_SPECIALTY = RegulationCrew::CARDIOLOGY
   MAPPED_SIGTAP = "0301010072".freeze
   GYNECOLOGY = "225250".freeze
-  # SIGTAP real (consulta especializada de nível superior) fora do recorte de dev: o mapa de uma competência anterior.
-  STALE_SIGTAP = "0301010048".freeze
+  # SIGTAP real (teleconsulta especializada de nível superior) fora do recorte de dev: o mapa de uma competência anterior.
+  # Módulo 26b, Task 5: era a 0301010048, que entrou no recorte (secundária da OCI de saúde bucal, Q20).
+  STALE_SIGTAP = "0301010315".freeze
   EXCISION = "0401010074".freeze
   OFFER_PERFORMER_CBO = "225210".freeze
   PROVIDER_PERFORMER_CBO = RegulationCrew::OPHTHALMOLOGY

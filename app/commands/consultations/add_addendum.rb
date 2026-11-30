@@ -13,6 +13,8 @@
 # utilizável (lido aqui fora), os rascunhos de regulação da consulta valem no
 # adendo (CareRegulation::Promote, addendum_id); rascunho inválido nunca trava
 # o adendo — fica em draft e volta em `regulation_not_sent`.
+# Módulo 26b (pré-voo A-c17): o care_regulation_apac também é lido aqui fora e
+# vai ao Promote (`apac:`); o rascunho por laudo sem ele fica em draft.
 # Módulo 28 (ADR 0046; contrato §16 O2; Task 8): `changes.dental` só em
 # consulta `dental` (senão invalid_changes) e só com `findings` (eventos do
 # odontograma com o addendum_id) e `plan_changes.cancel` (item `planned` do
@@ -62,6 +64,7 @@ module Consultations
       tracking = Exams::Gate.usable?(Current.city)
       regulating = CareRegulation::Gate.usable?(Current.city)
       dental_care = DentalCare::Gate.usable?(Current.city)
+      apac = regulating && Regulation::ApacGate.usable?(Current.city)
       result = nil
       ApplicationRecord.transaction(requires_new: true) do
         consultation.lock!
@@ -81,7 +84,10 @@ module Consultations
           result = failure
           raise ActiveRecord::Rollback
         end
-        promoted = CareRegulation::Promote.call(consultation: consultation, by: by, addendum: addendum, dental_care: dental_care) if regulating && author
+        if regulating && author
+          promoted = CareRegulation::Promote.call(consultation: consultation, by: by, addendum: addendum, dental_care: dental_care,
+                                                  apac: apac)
+        end
         Signatures::OpenRequest.call(addendum, usable: signing)
         DomainEvents.publish("consultation.addendum_added", consultation_id: consultation.id, addendum_id: addendum.id)
         # ADR 0031 (spec §6): mudança estruturada regera (ou vira correção pendente).

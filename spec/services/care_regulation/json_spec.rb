@@ -29,9 +29,9 @@ RSpec.describe CareRegulation::Json do
   describe ".request" do
     it "rascunho: chaves na ordem do contrato, sem dado de autorização nem de agendamento" do
       json = described_class.request(request)
-      expect(json.keys).to eq(%i[id patient type target cid10 ciap2 justification suggested_color color color_reason status
-                                 requested_at due_on overdue requester consultation_id authorization appointment_request_id
-                                 schedule outcome misses external state_regulated version events])
+      expect(json.keys).to eq(%i[id patient type authorization_kind target cid10 ciap2 justification suggested_color color
+                                 color_reason status requested_at due_on overdue requester consultation_id authorization
+                                 appointment_request_id schedule outcome misses external state_regulated version procedures events])
       expect(json).to include(status: "draft", requested_at: nil, due_on: nil, overdue: false, authorization: nil, schedule: nil,
                               outcome: nil, external: nil, events: [])
     end

@@ -165,7 +165,12 @@ Rails.application.config.filter_parameters += [
   # boletim de ocorrência da perda do aparelho (`cid10`, `file_base64` e
   # `override_reason` já estavam acima). Perfil e laudo só como chave inteira.
   :collector, :override,
-  /\A(profile|external_report|police_report_number)\z/
+  /\A(profile|external_report|police_report_number)\z/,
+  # Módulo 26b (contrato §11; pré-voo A-n16): o laudo do pedido por laudo — a
+  # chave inteira e cada campo dele (resumo clínico, CIDs, achados, caráter e
+  # clínica da AIH) — e o motivo de autorizar acima do teto (`findings`,
+  # `cid_secondary`, `procedures` e `:reason` já cobriam parte).
+  /\A(laudo|clinical_summary|cid_principal|cid_secondary|findings|character|clinic|ceiling_override_reason)\z/
 ]
 
 # O gov.br volta pra cidade com ?grant=... na URL de redirect (Plano 3B); sem
