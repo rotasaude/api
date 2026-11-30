@@ -87,7 +87,7 @@ RSpec.describe ReencryptionJob do
                                          HomeVisit CollectiveActivity CollectiveActivityParticipant
                                          VectorSample VectorStockShortfall OvitrapReading VectorTask TransmissionBlock
                                          Animal RabiesVaccination ZoonosesDemand BiteObservation LeishDogOutcome
-                                         Euthanasia RegulationRndsDelivery])
+                                         Euthanasia RegulationRndsDelivery RegulationLaudo ApacExport OciQueueExport])
     expect(stats["User"]).to be >= 1
     expect(stats["Conversation"]).to be >= 1
   end
@@ -125,6 +125,46 @@ RSpec.describe ReencryptionJob do
     end
     expect([ req.reload.mother_name, result.reload.value, receipt.reload.raw, report.reload.content_data, notice.reload.notified_person ])
       .to eq([ "Joana", "450", "MSH|^~\\&|", { "a" => 1 }, "Dra. Ana" ])
+  end
+
+  # Módulo 26b (Task 3; Q17, pré-voo B2, B6): o laudo (sem trigger de linha),
+  # o motivo de passar do teto (guarda da autorização) e as duas remessas (só
+  # acréscimo) aceitam a regravação do texto cifrado sob a marca da re-cifra.
+  it "re-cifra o laudo, o motivo do teto e as remessas da regulação por laudo sem esbarrar nos triggers" do
+    regulation_city!
+    unit = create_unit("UBS Laudo Re-cifra")
+    doctor = doctor!(unit)
+    consultation = started_consultation!(unit: unit, doctor: doctor, citizen: verified_citizen!(7))
+    request = RegulationRequest.create!(patient: consultation.patient, consultation: consultation, requester_user: doctor, requester_cbo: "225125",
+                                        requester_unit: unit, target_type: "procedure", target_code: "0305010107", target_name: "HEMODIÁLISE",
+                                        cid10: "N180", justification: "Doença renal crônica", suggested_color: "yellow", status: "pending",
+                                        requested_at: Time.current, due_on: Date.current + 30, authorization_kind: "apac")
+    laudo = RegulationLaudo.create!(regulation_request: request, clinical_summary: "Paciente em hemodiálise há dois anos",
+                                    cid_principal: "N180", clinic: "03")
+    admin = regulation_admin!
+    provider = external_provider!
+    offer = offer!(provider: provider, target_type: "procedure", target_code: "0305010107")
+    line = FpoLine.create!(competence: "202612", care_provider: provider, level: "procedure", code: "0305010107", financing: "mac",
+                           quantity: 10, amount_cents: 100_000, created_by_user: admin, updated_by_user: admin)
+    auth = RegulationAuthorization.create!(regulation_request: request, care_offer: offer, month: offer.month, authorized_by_user: care_regulator!,
+                                           authorization_kind: "apac", stage: "issued", number: "4126200000017", fpo_line: line,
+                                           reserved_cents: 15_000, ceiling_override_reason: "Paciente sem alternativa")
+    apac = ApacExport.create!(competence: "202612", health_unit: unit, file: "APAC 52998224725", sha256: "a" * 64, layout_version: "2026-07-08",
+                              apacs: 1, version: 1, generated_by_user: admin, generated_at: Time.current)
+    queue = OciQueueExport.create!(competence: "202612", file: "cpf;nome", sha256: "b" * 64, rows: 1, version: 1, generated_at: Time.current)
+    raw = ->(table, column, id) { ApplicationRecord.connection.select_value("SELECT #{column} FROM #{table} WHERE id = #{ApplicationRecord.connection.quote(id)}") }
+    cells = [ [ "regulation_laudos", "clinical_summary", laudo.id ], [ "regulation_laudos", "clinic", laudo.id ],
+              [ "regulation_authorizations", "ceiling_override_reason", auth.id ], [ "apac_exports", "file", apac.id ],
+              [ "oci_queue_exports", "file", queue.id ] ]
+    before = cells.map { |cell| raw.call(*cell) }
+
+    stats = call_body(only: %i[regulation_laudo regulation_authorization apac_export oci_queue_export])
+
+    expect(stats).to eq("RegulationLaudo" => 1, "RegulationAuthorization" => 1, "ApacExport" => 1, "OciQueueExport" => 1)
+    cells.zip(before).each { |cell, old| expect(raw.call(*cell)).not_to eq(old), "#{cell[0]}.#{cell[1]} não foi re-cifrado" }
+    expect([ laudo.reload.clinical_summary, laudo.clinic, auth.reload.ceiling_override_reason, apac.reload.file, queue.reload.file ])
+      .to eq([ "Paciente em hemodiálise há dois anos", "03", "Paciente sem alternativa", "APAC 52998224725", "cpf;nome" ])
+    expect(auth).to have_attributes(number: "4126200000017", stage: "issued", reserved_cents: 15_000)
   end
 
   # Módulo 28 (ADR 0046): plano, item e etapa da prótese cancelados só mudam

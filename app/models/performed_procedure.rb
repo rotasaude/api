@@ -37,6 +37,8 @@ class PerformedProcedure < ApplicationRecord
   belongs_to :dispensation_item, optional: true
   belongs_to :billing_period, optional: true
   belongs_to :billing_export, optional: true
+  # Módulo 26b (contrato §7): a autorização APAC/OCI/AIH ligada (Task 10).
+  belongs_to :regulation_authorization, optional: true
 
   scope :recorded, -> { where(status: "recorded") }
   # Módulo 31 (P45, P51): fora a linha do CAPS — a da fonte `psychosocial` e a

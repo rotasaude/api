@@ -1,0 +1,19 @@
+# Laudo do pedido de regulação por laudo (módulo 26b; contrato §3): um por
+# pedido (APAC, OCI e AIH). Resumo clínico, CIDs, achados e, na AIH, caráter e
+# clínica, todos cifrados com a chave da cidade (CityEncryption); a `version`
+# sobe a cada edição. Autor e consulta são os do pedido (assinatura, Task 15).
+# O texto nunca sai em inspect, to_s, pretty_print nem as_json (contrato §11):
+# só id e versão.
+class RegulationLaudo < ApplicationRecord
+  encrypts :clinical_summary, :cid_principal, :cid_secondary, :findings, :character, :clinic
+
+  belongs_to :regulation_request, inverse_of: :laudo
+
+  def author_user_id = regulation_request.requester_user_id
+  def consultation_id = regulation_request.consultation_id
+
+  def inspect = "#<RegulationLaudo id=#{id} version=#{version}>"
+  def to_s = inspect
+  def pretty_print(pp) = pp.text(inspect)
+  def as_json(*) = { "id" => id, "version" => version }
+end

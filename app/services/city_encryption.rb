@@ -257,7 +257,13 @@ module CityEncryption
     # Módulo 27 insumos (Task 14): o boletim de ocorrência da perda do aparelho em comodato.
     [ DeviceLoan, :police_report_number ],
     # Módulo 27 insumos (Task 16): a planilha dos pacientes atuais (apagada no apply ou no discard).
-    [ SupplyEnrollmentImport, :file_data ]
+    [ SupplyEnrollmentImport, :file_data ],
+    # Módulo 26b (contrato §11): o laudo inteiro, o motivo de passar do teto e
+    # as remessas (APAC e fila nominal da OCI).
+    [ RegulationLaudo, :clinical_summary ], [ RegulationLaudo, :cid_principal ], [ RegulationLaudo, :cid_secondary ],
+    [ RegulationLaudo, :findings ], [ RegulationLaudo, :character ], [ RegulationLaudo, :clinic ],
+    [ RegulationAuthorization, :ceiling_override_reason ],
+    [ ApacExport, :file ], [ OciQueueExport, :file ]
   ].freeze
 
   module_function

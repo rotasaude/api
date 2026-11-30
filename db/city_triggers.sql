@@ -2426,12 +2426,15 @@ BEGIN
   IF NEW.id IS DISTINCT FROM OLD.id THEN
     RAISE EXCEPTION 'regulation_requests: id never changes';
   END IF;
+  -- Módulo 26b (pré-voo A-c10): o tipo da autorização (authorization_kind)
+  -- também não muda fora do rascunho. Lido por to_jsonb (N-n5: o arquivo roda
+  -- em migrações anteriores à coluna).
   IF OLD.status <> 'draft'
      AND (NEW.patient_id, NEW.consultation_id, NEW.requester_user_id, NEW.requester_cbo, NEW.requester_unit_id, NEW.target_type,
-          NEW.target_code, NEW.requested_at, NEW.created_at)
+          NEW.target_code, NEW.requested_at, NEW.created_at, to_jsonb(NEW) ->> 'authorization_kind')
          IS DISTINCT FROM (OLD.patient_id, OLD.consultation_id, OLD.requester_user_id, OLD.requester_cbo, OLD.requester_unit_id,
-                           OLD.target_type, OLD.target_code, OLD.requested_at, OLD.created_at) THEN
-    RAISE EXCEPTION 'regulation_requests: patient, consultation, requester, unit, target, requested_at and created_at never change';
+                           OLD.target_type, OLD.target_code, OLD.requested_at, OLD.created_at, to_jsonb(OLD) ->> 'authorization_kind') THEN
+    RAISE EXCEPTION 'regulation_requests: patient, consultation, requester, unit, target, authorization kind, requested_at and created_at never change';
   END IF;
   IF OLD.status IN ('completed', 'denied', 'cancelled', 'closed') AND NEW.status IS DISTINCT FROM OLD.status THEN
     RAISE EXCEPTION 'regulation_requests: a % request never changes status', OLD.status;
@@ -2444,6 +2447,9 @@ $fn$ LANGUAGE plpgsql;
 -- uma vez, de nulo para preenchido — falta e atendimento não liberam, e uma
 -- autorização liberada nunca volta a contar na cota. Sob rota.reencrypting
 -- (CityEncryption.allowing_reencryption) só o motivo de pular é regravado.
+-- Módulo 26b (Q17, pré-voo B2): redefinida no bloco "Módulo 26b" (fim do
+-- arquivo), com número, estágio, validade da AIH e o motivo do teto; esta
+-- definição fica aqui porque o trigger logo abaixo precisa da função criada.
 CREATE OR REPLACE FUNCTION rota_regulation_authorization_guard() RETURNS trigger AS $fn$
 BEGIN
   IF TG_OP = 'DELETE' THEN
@@ -5902,6 +5908,184 @@ BEGIN
       FOR EACH ROW EXECUTE FUNCTION rota_supply_enrollment_import_row_guard()';
   END IF;
   FOREACH item IN ARRAY ARRAY['supply_enrollment_imports', 'supply_enrollment_import_rows'] LOOP
+    IF to_regclass('public.' || item) IS NOT NULL THEN
+      EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', item || '_append_only_truncate', item);
+      EXECUTE format('CREATE TRIGGER %I BEFORE TRUNCATE ON %I FOR EACH STATEMENT EXECUTE FUNCTION rota_append_only()',
+                     item || '_append_only_truncate', item);
+    END IF;
+  END LOOP;
+END
+$do$;
+
+-- Módulo 26b (regulação por laudo: APAC, OCI e AIH; plano do api, Task 3;
+-- contrato §3–§8; Q8–Q10, Q16, Q17; pré-voo B2, B6). Nada some (DELETE e
+-- TRUNCATE recusados), salvo o laudo e os procedimentos do rascunho, que o
+-- descarte apaga com o pedido (Q16, Task 5: as FKs ficam sem cascade e o
+-- delete é explícito). As colunas novas de tabelas antigas são lidas por
+-- to_jsonb (N-n5: o arquivo roda em migrações anteriores a elas).
+--   - regulation_authorizations (Q17, B2): a guarda do 26a é redefinida aqui.
+--     Nunca some; o que muda, e só assim:
+--       1. released_at/release_reason, uma vez, como no 26a;
+--       2. number de nulo para valor, com stage de awaiting_review para
+--          issued, no mesmo UPDATE (a revisão emite, Task 9);
+--       3. stage de awaiting_review para review_denied, sem número (Task 9);
+--       4. valid_until_competence de nulo para valor, só na AIH
+--          (Validity.close_aih!, Task 10);
+--       5. sob rota.reencrypting, só skip_reason e ceiling_override_reason.
+--     O resto (fpo_line_id e reserved_cents inclusive: retrato da reserva
+--     inicial, fixo desde o INSERT; a reserva viva mora em fpo_reservations)
+--     nunca muda;
+--   - authorization_number_ranges: o UPDATE só sobe next_number e troca active;
+--   - fpo_lines: a edição é do código (version); só o DELETE é recusado;
+--   - fpo_reservations: só released_at ou moved_to_reservation_id, uma vez
+--     (liberada ou movida, a reserva não muda mais);
+--   - regulation_apac_settings: linha única (CHECK); muda à vontade do código;
+--   - fpo_imports: nasce validated na versão 1; validated → applied (com
+--     relatório, quem aplicou e quando) | discarded, com version + 1;
+--   - apac_exports e oci_queue_exports (B6): só acréscimo; o arquivo cifrado
+--     é regravado sob a marca da re-cifra (molde do billing_exports).
+CREATE OR REPLACE FUNCTION rota_regulation_authorization_guard() RETURNS trigger AS $fn$
+DECLARE
+  moving text[] := ARRAY['released_at', 'release_reason', 'number', 'stage', 'valid_until_competence'];
+  reencrypted text[] := ARRAY['skip_reason', 'ceiling_override_reason'];
+  old_row jsonb;
+  new_row jsonb;
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'regulation_authorizations: DELETE refused';
+  END IF;
+  old_row := to_jsonb(OLD);
+  new_row := to_jsonb(NEW);
+  IF current_setting('rota.reencrypting', true) = 'on' AND (new_row - reencrypted) = (old_row - reencrypted) THEN
+    RETURN NEW;
+  END IF;
+  IF (new_row - moving) IS DISTINCT FROM (old_row - moving) THEN
+    RAISE EXCEPTION 'regulation_authorizations: only released_at and release_reason change (number, stage and valid_until_competence as the review and the AIH allow)';
+  END IF;
+  IF OLD.released_at IS NOT NULL
+     AND (NEW.released_at, NEW.release_reason) IS DISTINCT FROM (OLD.released_at, OLD.release_reason) THEN
+    RAISE EXCEPTION 'regulation_authorizations: already released';
+  END IF;
+  IF (new_row -> 'number') IS DISTINCT FROM (old_row -> 'number')
+     AND NOT (old_row ->> 'number' IS NULL AND new_row ->> 'number' IS NOT NULL
+              AND old_row ->> 'stage' = 'awaiting_review' AND new_row ->> 'stage' = 'issued') THEN
+    RAISE EXCEPTION 'regulation_authorizations: number only goes from NULL to a value, with stage awaiting_review -> issued';
+  END IF;
+  IF (new_row -> 'stage') IS DISTINCT FROM (old_row -> 'stage')
+     AND NOT (old_row ->> 'stage' = 'awaiting_review'
+              AND ((new_row ->> 'stage' = 'issued' AND old_row ->> 'number' IS NULL AND new_row ->> 'number' IS NOT NULL)
+                   OR (new_row ->> 'stage' = 'review_denied' AND new_row ->> 'number' IS NULL))) THEN
+    RAISE EXCEPTION 'regulation_authorizations: stage only goes awaiting_review -> issued (with the number) or -> review_denied';
+  END IF;
+  IF (new_row -> 'valid_until_competence') IS DISTINCT FROM (old_row -> 'valid_until_competence')
+     AND NOT (old_row ->> 'valid_until_competence' IS NULL AND new_row ->> 'valid_until_competence' IS NOT NULL
+              AND old_row ->> 'authorization_kind' = 'aih') THEN
+    RAISE EXCEPTION 'regulation_authorizations: valid_until_competence only goes from NULL to a value, on an aih authorization';
+  END IF;
+  RETURN NEW;
+END;
+$fn$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION rota_authorization_number_range_guard() RETURNS trigger AS $fn$
+DECLARE
+  moving text[] := ARRAY['next_number', 'active', 'updated_at'];
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'authorization_number_ranges: DELETE refused';
+  END IF;
+  IF (to_jsonb(NEW) - moving) IS DISTINCT FROM (to_jsonb(OLD) - moving) THEN
+    RAISE EXCEPTION 'authorization_number_ranges: only next_number and active change';
+  END IF;
+  IF NEW.next_number < OLD.next_number THEN
+    RAISE EXCEPTION 'authorization_number_ranges: next_number never goes back';
+  END IF;
+  RETURN NEW;
+END;
+$fn$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION rota_fpo_reservation_guard() RETURNS trigger AS $fn$
+DECLARE
+  moving text[] := ARRAY['released_at', 'moved_to_reservation_id'];
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'fpo_reservations: DELETE refused';
+  END IF;
+  IF (to_jsonb(NEW) - moving) IS DISTINCT FROM (to_jsonb(OLD) - moving) THEN
+    RAISE EXCEPTION 'fpo_reservations: only released_at or moved_to_reservation_id change';
+  END IF;
+  IF OLD.released_at IS NOT NULL OR OLD.moved_to_reservation_id IS NOT NULL THEN
+    RAISE EXCEPTION 'fpo_reservations: a reservation is released or moved once';
+  END IF;
+  RETURN NEW;
+END;
+$fn$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION rota_fpo_import_guard() RETURNS trigger AS $fn$
+DECLARE
+  moving text[];
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'fpo_imports: DELETE refused';
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.status IS DISTINCT FROM 'validated' OR NEW.version IS DISTINCT FROM 1 THEN
+      RAISE EXCEPTION 'fpo_imports: an import is born validated, at version 1';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF NEW.version IS DISTINCT FROM OLD.version + 1 THEN
+    RAISE EXCEPTION 'fpo_imports: UPDATE refused (version must rise by 1)';
+  END IF;
+  moving := CASE
+    WHEN OLD.status = 'validated' AND NEW.status = 'applied' THEN ARRAY['report', 'applied_at', 'applied_by_user_id']
+    WHEN OLD.status = 'validated' AND NEW.status = 'discarded' THEN ARRAY[]::text[]
+  END;
+  IF moving IS NULL THEN
+    RAISE EXCEPTION 'fpo_imports: status % -> % refused', OLD.status, NEW.status;
+  END IF;
+  moving := moving || ARRAY['status', 'version', 'updated_at'];
+  IF (to_jsonb(NEW) - moving) IS DISTINCT FROM (to_jsonb(OLD) - moving) THEN
+    RAISE EXCEPTION 'fpo_imports: only the columns of the % -> % step change', OLD.status, NEW.status;
+  END IF;
+  RETURN NEW;
+END;
+$fn$ LANGUAGE plpgsql;
+
+DO $do$
+DECLARE
+  item text;
+BEGIN
+  IF to_regclass('public.authorization_number_ranges') IS NOT NULL THEN
+    EXECUTE 'DROP TRIGGER IF EXISTS authorization_number_ranges_guard ON authorization_number_ranges';
+    EXECUTE 'CREATE TRIGGER authorization_number_ranges_guard BEFORE UPDATE OR DELETE ON authorization_number_ranges
+      FOR EACH ROW EXECUTE FUNCTION rota_authorization_number_range_guard()';
+  END IF;
+  IF to_regclass('public.fpo_reservations') IS NOT NULL THEN
+    EXECUTE 'DROP TRIGGER IF EXISTS fpo_reservations_guard ON fpo_reservations';
+    EXECUTE 'CREATE TRIGGER fpo_reservations_guard BEFORE UPDATE OR DELETE ON fpo_reservations
+      FOR EACH ROW EXECUTE FUNCTION rota_fpo_reservation_guard()';
+  END IF;
+  IF to_regclass('public.fpo_imports') IS NOT NULL THEN
+    EXECUTE 'DROP TRIGGER IF EXISTS fpo_imports_guard ON fpo_imports';
+    EXECUTE 'CREATE TRIGGER fpo_imports_guard BEFORE INSERT OR UPDATE OR DELETE ON fpo_imports
+      FOR EACH ROW EXECUTE FUNCTION rota_fpo_import_guard()';
+  END IF;
+  FOREACH item IN ARRAY ARRAY['fpo_lines', 'regulation_apac_settings'] LOOP
+    IF to_regclass('public.' || item) IS NOT NULL THEN
+      EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', item || '_no_delete', item);
+      EXECUTE format('CREATE TRIGGER %I BEFORE DELETE ON %I FOR EACH ROW EXECUTE FUNCTION rota_no_delete()',
+                     item || '_no_delete', item);
+    END IF;
+  END LOOP;
+  FOREACH item IN ARRAY ARRAY['apac_exports', 'oci_queue_exports'] LOOP
+    IF to_regclass('public.' || item) IS NOT NULL THEN
+      EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', item || '_reencryption_only', item);
+      EXECUTE format('CREATE TRIGGER %I BEFORE UPDATE OR DELETE ON %I FOR EACH ROW EXECUTE FUNCTION rota_reencryption_only(''file'')',
+                     item || '_reencryption_only', item);
+    END IF;
+  END LOOP;
+  FOREACH item IN ARRAY ARRAY['regulation_laudos', 'regulation_requested_procedures', 'authorization_number_ranges', 'fpo_lines',
+                              'fpo_reservations', 'regulation_apac_settings', 'fpo_imports', 'apac_exports', 'oci_queue_exports'] LOOP
     IF to_regclass('public.' || item) IS NOT NULL THEN
       EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', item || '_append_only_truncate', item);
       EXECUTE format('CREATE TRIGGER %I BEFORE TRUNCATE ON %I FOR EACH STATEMENT EXECUTE FUNCTION rota_append_only()',

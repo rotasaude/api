@@ -21,6 +21,12 @@ class RegulationRequest < ApplicationRecord
                                                     dependent: :restrict_with_error
   has_many :authorizations, -> { order(:created_at, :id) }, class_name: "RegulationAuthorization", inverse_of: :regulation_request,
                                                             dependent: :restrict_with_error
+  # Módulo 26b: o laudo e os procedimentos do pedido por laudo
+  # (`authorization_kind` apac, oci ou aih). Sem cascade no banco (Q16): o
+  # descarte do rascunho os apaga explicitamente antes do pedido.
+  has_one :laudo, class_name: "RegulationLaudo", inverse_of: :regulation_request, dependent: :restrict_with_error
+  has_many :requested_procedures, -> { order(:created_at, :id) }, class_name: "RegulationRequestedProcedure",
+                                                                  inverse_of: :regulation_request, dependent: :restrict_with_error
 
   # Vencido: prazo passado e ainda esperando (Desvio 5). A ÚNICA definição em
   # SQL: a fila (CareRegulation::Queue: ordem, filtro e contadores) usa este

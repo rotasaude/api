@@ -170,6 +170,27 @@ RSpec.describe CitySchema do
                              *tables.map { |t| "#{t}_append_only_truncate" })
   end
 
+  # Módulo 26b (Task 3; Q17, pré-voo B2, B6, A-c10): as guardas das faixas,
+  # das reservas e da importação da FPO, o no-delete da FPO e dos ajustes, a
+  # re-cifra das remessas e o truncate das nove tabelas; a guarda da
+  # autorização redefinida (número, estágio, validade da AIH, motivo do teto) e
+  # a do pedido com o tipo da autorização.
+  it "loads the 26b triggers into a database restored from the dump" do
+    names = schema_fingerprint(TEST_CITY_B_DATABASE)[:triggers].map { |(_table, tgname, _def)| tgname }
+    tables = %w[regulation_laudos regulation_requested_procedures authorization_number_ranges fpo_lines fpo_reservations
+                regulation_apac_settings fpo_imports apac_exports oci_queue_exports]
+
+    expect(names).to include("authorization_number_ranges_guard", "fpo_reservations_guard", "fpo_imports_guard", "fpo_lines_no_delete",
+                             "regulation_apac_settings_no_delete", "apac_exports_reencryption_only", "oci_queue_exports_reencryption_only",
+                             "regulation_authorizations_guard", *tables.map { |t| "#{t}_append_only_truncate" })
+    sources = ScratchDatabases.superuser(TEST_CITY_B_DATABASE) do |c|
+      c.exec("SELECT proname, prosrc FROM pg_proc WHERE proname IN ('rota_regulation_authorization_guard', 'rota_regulation_request_guard')")
+       .values.to_h
+    end
+    expect(sources.fetch("rota_regulation_authorization_guard")).to include("ceiling_override_reason", "valid_until_competence")
+    expect(sources.fetch("rota_regulation_request_guard")).to include("authorization_kind")
+  end
+
   # Módulo 27b (Task 3): o lote deixa o só-acréscimo pela guarda do BNAFAR; o
   # truncate segue recusado.
   it "loads the 27b stock lot guard into a database restored from the dump" do
