@@ -12,6 +12,14 @@ oci_group: "09"
 # Validade da APAC de OCI, em competências, igual para TODAS as OCIs (Portaria SAES/MS 1.640/2024; contrato 26b Q22).
 # O detalhe SIGTAP 054 ("APAC com validade fixa de 2 competências") só aparece em 10 das 52 OCIs na 202611 e não muda a regra.
 oci_validity_competences: 2
+# Remessa APAC (contrato 26b Q23/Q31). Os dois valores são INFERÊNCIA, provisórios, com gate de go-live
+# (conferir no SIA real, no VERSIA ou com a SES antes da primeira remessa):
+# - motivo de saída da APAC não-OCI: tabela da Portaria SAS/MS 719/2007, art. 5 (1.2 = "Alta melhorado"); o código
+#   com ponto vira 2 dígitos sem o ponto (1.2 -> "12"), e a mesma conversão vale para o exit_reason da OCI;
+# - tipo de atendimento: o layout (layout_Exportacao_APAC.pdf, p. 2) só diz "Tipo de atendimento NUM", e o Manual
+#   PMAE (vendor/regulation/2026-11-30/4_Manual-PMAE-OCIs.pdf) não trata do campo; "00" vem de um manual do SIA.
+apac_single_exit_reason: "12"
+apac_care_type: "00"
 examples:
   # código — nome (instrumentos de registro, competência 202610)
   regulable:

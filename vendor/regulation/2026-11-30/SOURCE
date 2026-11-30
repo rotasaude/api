@@ -113,3 +113,11 @@ oci_oncology:  # contrato 26b Q21 -> config/regulation/oci_oncology.yml
   name_search: "OCIs (grupo 09) com 'oncolog' ou 'neoplasi' no nome, sem caixa nem acento: só 0901010138 (já no 0901) e 0905010051 (já incluída); nenhuma outra"
 oci_validity: "Q22: validade de 2 competências para TODAS as OCIs (Portaria SAES/MS 1.640/2024), em config/regulation/procedures.yml oci_validity_competences. O detalhe 054 ('APAC com validade fixa de 2 competências.') está em só 10 das 52 OCIs na 202611 (todas do subgrupo 0901) e não muda a regra."
 esus_captacao_de_filas_layout: "AUSENTE — o layout do e-SUS Captação de Filas não está publicado em página HTML; só como arquivo (manual/PDF), sem autorização de download. A Task 14 fica parada até ele. (A Portaria SAES/MS 1.640/2024, art. 17, III, e art. 18 citam o aplicativo e o envio até o 5º dia útil.)"
+pmae_manual:  # contrato 26b Q23/Q31; download autorizado pelo usuário em 2026-11-30
+  file: 4_Manual-PMAE-OCIs.pdf
+  title: "Programa Mais Acesso a Especialistas (PMAE): Registro da Produção, Controle e Avaliação (Ministério da Saúde, 2024)"
+  url: https://www.cosemssc.org.br/wp-content/uploads/2024/08/4_Manual-PMAE-OCIs.pdf
+  note: "cópia hospedada pelo COSEMS-SC (Last-Modified 2025-10-25); pp. 13-14 admitem 1.1, 1.2, 1.4, 1.5 e 4.1-4.3 como motivo de saída em APAC de OCI"
+  bytes: 5160174
+  sha256: 758ed8ca8c29da6a150149728b956e8ac6b33d0329fd895a6e52e02b4e8dfc83
+apac_export_codes: "Q31 (a): apac_single_exit_reason '12' (Portaria SAS/MS 719/2007 art. 5, 1.2 Alta melhorado; ponto removido) e apac_care_type '00' (sem fonte no layout nem no PMAE), INFERÊNCIA, em config/regulation/procedures.yml. Gate de go-live junto da Q19/Q22/Q23: conferir no SIA real, VERSIA ou SES antes da primeira remessa."
