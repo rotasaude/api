@@ -162,10 +162,14 @@ module CareRegulation
         performer_cbo: record.performer_cbo }
     end
 
-    # `by` nulo quando o evento é do sistema (by_user_id nulo).
+    # `by` nulo quando o evento é do sistema (by_user_id nulo). Módulo 26b
+    # (Task 9; B7): o motivo da negativa da revisão (`review_denied`) fica só
+    # cifrado no andamento — nunca volta em resposta (reason nulo).
+    HIDDEN_REASON_STATUSES = %w[review_denied].freeze
+
     def event(e)
       { status: e.status, at: e.created_at.iso8601, by: e.by_user_id ? { name: Screenings::Json.staff_name(e.by_user) } : nil,
-        reason: e.reason }
+        reason: HIDDEN_REASON_STATUSES.include?(e.status) ? nil : e.reason }
     end
   end
 end

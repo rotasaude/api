@@ -1,0 +1,207 @@
+require "rails_helper"
+
+# Módulo 26b, Task 9 (contrato §5; Q10, Q36; pré-voo B2, B7, A-c6, A-c14,
+# A-n8): a revisão da autorização criada `awaiting_review` no modo "autorizar
+# depois" — `issue` tira o número da faixa (5º dígito do financiamento gravado
+# e dos atributos na release de valid_from_competence); `deny` exige motivo,
+# grava o andamento `review_denied` (cifrado, sem evento de pedido), devolve a
+# reserva de teto e publica regulation_authorization.review_denied. Nenhuma
+# recusa grava nada (Q9).
+RSpec.describe Regulation::ReviewAuthorization, type: :model do
+  include ActiveSupport::Testing::TimeHelpers
+
+  let(:now) { Time.zone.local(2026, 11, 10, 10, 0) }
+  let(:reason) { "Atendimento não comprovado pelo prestador" }
+
+  before do
+    travel_to now
+    apac_city!
+    city_profile!.update!(ibge_code: "4106902")
+    RegulationApacSetting.current.update!(authorization_moment: "after", version: 2)
+  end
+
+  let(:regulator) { apac_regulator! }
+  let(:reviewer) { apac_regulator! }
+  let(:contracted) { external_provider! }
+  let!(:line) { fpo_line!(provider: contracted, code: "0305010107", financing: "faec", faec_program: "040017", amount_cents: 1_000_000) }
+  let!(:range) { number_range!(kind: "apac", fifth_digit: "2", first: 1, last: 2) }
+
+  def number(digit, sequence) = Regulation::AuthorizationNumber.compose(year: 2026, fifth_digit: digit, sequence: sequence)
+  def live(request) = Regulation::Reservations.live_for(request).to_a
+  def payloads(name) = DomainEvent.where(name: name).order(:occurred_at).map(&:payload)
+
+  # Pedido por laudo autorizado no modo `after`: awaiting_review, sem número, com a reserva.
+  def awaiting!(month: Date.new(2026, 11, 1), financing: nil, **opts)
+    request = laudo_request!(kind: "apac", code: "0305010107", **opts)
+    offer = CareOffer.find_by(care_provider: contracted, target_type: "procedure", target_code: "0305010107", month: month) ||
+            offer!(provider: contracted, target_type: "procedure", target_code: "0305010107", month: month, quantity: 10)
+    result = CareRegulation::Authorize.call(request: request, offer_id: offer.id, version: request.version, by: regulator, apac: true,
+                                            financing: financing)
+    raise "autorização recusada: #{result.reason}" if result.failure?
+
+    authorization = result.payload.fetch(:authorization).reload
+    raise "fora de awaiting_review" unless authorization.stage == "awaiting_review" && authorization.number.nil?
+
+    [ request.reload, authorization ]
+  end
+
+  def review(authorization, decision, request:, by: reviewer, reason: nil, version: request.reload.version)
+    described_class.call(authorization: authorization, decision: decision, reason: reason, version: version, by: by)
+  end
+
+  it "issue tira o número e publica issued; a reserva fica e a versão do pedido sobe" do
+    request, authorization = awaiting!
+    version = request.version
+    result = review(authorization, "issue", request: request)
+    expect(result).to be_ok
+    expect(authorization.reload).to have_attributes(number: number("2", 1), stage: "issued", released_at: nil)
+    expect(request.reload).to have_attributes(status: "authorized", version: version + 1)
+    expect(range.reload.next_number).to eq(2)
+    expect(payloads("regulation_authorization.issued"))
+      .to eq([ { "regulation_authorization_id" => authorization.id, "user_id" => reviewer.id } ])
+    expect(live(request).size).to eq(1)
+    expect(CareRegulation::Json.request(request.reload).fetch(:authorization)).to include(number: number("2", 1), stage: "issued")
+  end
+
+  describe "5º dígito pela release de valid_from_competence (A-c6)" do
+    # Release SIGTAP ativa da competência com o principal e o atributo dado.
+    def attribute_release!(competence, attribute)
+      release = TerminologyRelease.create!(kind: "sigtap", version: competence, source_sha256: "d" * 64, imported_by: "rspec",
+                                           imported_at: Time.current, status: "importing")
+      SigtapProcedure.create!(release: release, code: "0305010107", name: "HEMODIALISE (MAXIMO 3 SESSOES POR SEMANA)",
+                              financing_code: "06", amount_sa_cents: 25_157)
+      SigtapProcedureAttribute.create!(release: release, procedure_code: "0305010107", attribute_code: attribute)
+      SigtapFinancing.create!(release: release, code: "06", name: SigtapSample::FINANCINGS.fetch("06"))
+      release.update!(status: "active", activated_at: Time.current)
+    end
+
+    it "só a release do mês anterior → usa a anterior (dígito 2); release da competência com 052 → dígito 6" do
+      number_range!(kind: "apac", fifth_digit: "6")
+      request, authorization = awaiting!(month: Date.new(2026, 12, 1), financing: "mac")
+      other_request, other = awaiting!(month: Date.new(2026, 12, 1), financing: "mac")
+      expect([ authorization.valid_from_competence, authorization.financing ]).to eq([ "202612", "mac" ])
+      # Release posterior à competência não conta: 202612 cai na 202611 (sem 052).
+      attribute_release!("202701", "052")
+      expect(review(authorization, "issue", request: request)).to be_ok
+      expect(authorization.reload.number).to eq(number("2", 1))
+
+      attribute_release!("202612", "052")
+      expect(review(other, "issue", request: other_request)).to be_ok
+      expect(other.reload.number).to eq(number("6", 1))
+    end
+  end
+
+  it "deny sem motivo → path reason; com motivo devolve a reserva e publica review_denied (andamento cifrado, sem evento de pedido)" do
+    request, authorization = awaiting!
+    version = request.version
+    expect(review(authorization, "deny", request: request).details).to eq(path: "reason")
+    expect(review(authorization, "deny", request: request, reason: "curto").details).to eq(path: "reason")
+    expect(review(authorization, "deny", request: request, reason: 42).details).to eq(path: "reason")
+    expect(authorization.reload.stage).to eq("awaiting_review")
+
+    result = review(authorization, "deny", request: request, reason: "  #{reason}  ")
+    expect(result).to be_ok
+    expect(authorization.reload).to have_attributes(stage: "review_denied", number: nil, released_at: nil, release_reason: nil)
+    expect(request.reload).to have_attributes(status: "authorized", version: version + 1)
+    expect(live(request)).to be_empty
+    expect(Regulation::Reservations.balance(line)).to eq(1_000_000)
+    expect(range.reload.next_number).to eq(1)
+
+    # Relógio parado: o andamento tem o mesmo created_at; procura pela situação.
+    event = request.events.reload.find { |e| e.status == "review_denied" }
+    expect([ event.status, event.reason, event.by_user_id ]).to eq([ "review_denied", reason, reviewer.id ])
+    expect(event.read_attribute_before_type_cast("reason")).not_to include("comprovado")
+    expect(payloads("regulation_authorization.review_denied"))
+      .to eq([ { "regulation_authorization_id" => authorization.id, "user_id" => reviewer.id } ])
+    expect(payloads("fpo_reservation.released").size).to eq(1)
+    expect(DomainEvent.where(name: "regulation_request.review_denied")).to be_empty
+    expect(DomainEvent.where("payload::text LIKE ?", "%comprovado%")).to be_empty
+    # A vaga da oferta segue usada (o atendimento aconteceu): a autorização não é liberada.
+    expect(CareRegulation::Quota.used([ authorization.care_offer_id ]).fetch(authorization.care_offer_id)).to eq(1)
+    json = CareRegulation::Json.request(request.reload)
+    expect(json.fetch(:events).find { |e| e[:status] == "review_denied" }).to include(reason: nil)
+    expect(json.to_json).not_to include("comprovado")
+  end
+
+  it "revisar issued (ou já negada) → invalid_transition, sem gravar nada" do
+    request, authorization = awaiting!
+    expect(review(authorization, "issue", request: request)).to be_ok
+    expect(review(authorization, "issue", request: request).reason).to eq(:invalid_transition)
+    expect(review(authorization, "deny", request: request, reason: reason).reason).to eq(:invalid_transition)
+    expect([ range.reload.next_number, live(request).size, authorization.reload.stage ]).to eq([ 2, 1, "issued" ])
+
+    denied_request, denied = awaiting!
+    expect(review(denied, "deny", request: denied_request, reason: reason)).to be_ok
+    expect(review(denied, "issue", request: denied_request).reason).to eq(:invalid_transition)
+    expect(range.reload.next_number).to eq(2)
+
+    RegulationApacSetting.current.update!(authorization_moment: "before", version: 3)
+    before_request = laudo_request!(kind: "apac", code: "0305010107")
+    offer = CareOffer.find_by!(care_provider: contracted, target_code: "0305010107", month: Date.new(2026, 11, 1))
+    issued = CareRegulation::Authorize.call(request: before_request, offer_id: offer.id, version: before_request.version, by: regulator,
+                                            apac: true).payload.fetch(:authorization)
+    expect(review(issued, "issue", request: before_request).reason).to eq(:invalid_transition)
+  end
+
+  it "autorização consumida por uma falta (pedido de volta a pending) ou de pedido cancelado → invalid_transition" do
+    request, authorization = awaiting!
+    # O outro antes da falta: o pedido de volta a pending ficaria à frente dele na fila.
+    other_request, other = awaiting!
+    at = 2.days.from_now.change(hour: 14)
+    CareRegulation::ScheduleExternal.call(request: request, at: at.iso8601, place: "Clínica Contratada", notes: nil,
+                                          version: request.version, by: regulator)
+    travel_to at
+    missed = CareRegulation::RecordOutcome.call(request: request.reload, result: "missed", version: request.version, by: regulator)
+    raise "falta recusada: #{missed.reason}" if missed.failure?
+
+    expect(request.reload.status).to eq("pending")
+    expect(review(authorization, "issue", request: request).reason).to eq(:invalid_transition)
+
+    cancelled = CareRegulation::Decide.call(request: other_request, decision: "cancel", reason: "Paciente mudou de cidade",
+                                            version: other_request.version, by: regulator)
+    raise "cancelamento recusado: #{cancelled.reason}" if cancelled.failure?
+
+    expect(review(other, "deny", request: other_request, reason: reason).reason).to eq(:invalid_transition)
+    expect(described_class.awaiting.pluck(:id)).to be_empty
+  end
+
+  it "o próprio solicitante → authorizer_not_allowed (e quem não tem nível superior), sem gravar nada" do
+    unit = create_unit("UBS Solicitante #{SecureRandom.hex(2)}")
+    doctor = doctor!(unit)
+    request, authorization = awaiting!(unit: unit, doctor: doctor)
+    expect(review(authorization, "issue", request: request, by: doctor).reason).to eq(:authorizer_not_allowed)
+    expect(review(authorization, "deny", request: request, by: apac_regulator!(cbo: "322205"), reason: reason).reason)
+      .to eq(:authorizer_not_allowed)
+    expect([ authorization.reload.stage, range.reload.next_number, live(request).size ]).to eq([ "awaiting_review", 1, 1 ])
+    expect(request.events.reload.map(&:status)).not_to include("review_denied")
+  end
+
+  it "versão velha → stale_version; decisão e versão inválidas → invalid_request com o path" do
+    request, authorization = awaiting!
+    expect(review(authorization, "issue", request: request, version: request.version - 1).reason).to eq(:stale_version)
+    expect(review(authorization, "approve", request: request).details).to eq(path: "decision")
+    expect(review(authorization, "issue", request: request, version: "3").details).to eq(path: "version")
+    expect([ authorization.reload.stage, range.reload.next_number ]).to eq([ "awaiting_review", 1 ])
+  end
+
+  it "cidade sem IBGE → settings_missing (Q36), sem consumir número; deny segue valendo" do
+    request, authorization = awaiting!
+    CityProfile.current.update!(ibge_code: nil)
+    version = request.version
+    expect(review(authorization, "issue", request: request).reason).to eq(:settings_missing)
+    expect([ authorization.reload.stage, range.reload.next_number, request.reload.version ]).to eq([ "awaiting_review", 1, version ])
+    expect(review(authorization, "deny", request: request, reason: reason)).to be_ok
+  end
+
+  it "faixa esgotada → number_range_exhausted, nada gravado (estágio, versão, eventos)" do
+    request, authorization = awaiting!
+    2.times { Regulation::AuthorizationNumber.next!(kind: "apac", fifth_digit: "2", today: now.to_date) }
+    version = request.version
+    result = review(authorization, "issue", request: request)
+    expect(result.reason).to eq(:number_range_exhausted)
+    expect(authorization.reload).to have_attributes(stage: "awaiting_review", number: nil)
+    expect(request.reload.version).to eq(version)
+    expect(DomainEvent.where(name: "regulation_authorization.issued")).to be_empty
+    expect(live(request).size).to eq(1)
+  end
+end

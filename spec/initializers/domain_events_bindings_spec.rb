@@ -300,7 +300,7 @@ RSpec.describe "care regulation bindings (ADR 0044)" do
     names.each do |name|
       expect(DomainEvents.registry[name].map(&:job)).to eq([ "Regulation::RndsSyncJob" ]), name
     end
-    transition_names = CareRegulation::Transition::EVENTS.map { |event| "regulation_request.#{event}" }
+    transition_names = CareRegulation::Transition::PUBLISHED_EVENTS.map { |event| "regulation_request.#{event}" }
     expect(transition_names - names).to be_empty
   end
 
@@ -333,6 +333,17 @@ RSpec.describe "regulation apac bindings (26b)" do
       expect(DomainEvents.registry.keys).to include(name)
       expect(DomainEvents.registry[name]).to be_empty, name
     end
+  end
+
+  # Task 9 (pré-voo B7): a negativa da revisão é andamento do pedido
+  # (`review_denied`, sem situação nova) e publica só
+  # regulation_authorization.review_denied — nunca um evento de pedido.
+  it "review_denied: andamento sem evento de pedido; só regulation_authorization.review_denied" do
+    expect(CareRegulation::Transition::EVENTS).to include("review_denied")
+    expect(CareRegulation::Transition::EVENT_FOR).not_to have_key("review_denied")
+    expect(CareRegulation::Transition::PUBLISHED_EVENTS).not_to include("review_denied")
+    expect(DomainEvents.registry.keys).not_to include("regulation_request.review_denied")
+    expect(DomainEvents.registry["regulation_authorization.review_denied"]).to eq([])
   end
 end
 
@@ -372,7 +383,7 @@ RSpec.describe "pharmacy bindings (ADR 0045)" do
   # consumidor, com o health_unit.changed novo (mudança de CNES da unidade) e
   # sem o care_regulation.settings_changed (Q27).
   it "binds Regulation::RndsSyncJob to exactly its 25 events" do
-    expected = CareRegulation::Transition::EVENTS.map { |event| "regulation_request.#{event}" } +
+    expected = CareRegulation::Transition::PUBLISHED_EVENTS.map { |event| "regulation_request.#{event}" } +
                %w[care_offer.changed care_provider.changed regulation_rnds.settings_changed
                   health_unit.changed] + CareRegulation::AppointmentSyncJob::EVENTS
     bound = DomainEvents.registry.select { |_name, subs| subs.map(&:job).include?("Regulation::RndsSyncJob") }.keys
