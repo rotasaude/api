@@ -11,8 +11,10 @@
 #     (Regulation::Reservations.release!: só a fpo_reservation — a autorização
 #     não ganha released_at, cujo motivo só aceita os quatro do 26a, e a vaga
 #     da oferta segue usada); publica regulation_authorization.review_denied.
-#     Task 10 (A-n7, A-n8; §5 "deny: os realizados viram BPA-I"): a crítica
-#     dos realizados ligados ao pedido em competência aberta é recalculada
+#     Task 10 (A-n7, A-n8, Q41; §5 "deny: os realizados viram BPA-I"): a
+#     crítica dos realizados em competência aberta é recalculada — os ligados
+#     ao pedido e, na OCI, os do paciente com o código de um secundário dela na
+#     validade (a regra do Regulation::OciBlock, ligados ou não)
 #     (Billing::Recalculate, closing: false — a crítica da gravação, sem os
 #     motivos só do fechamento) — o secundário da OCI deixa de ser
 #     oci_secondary_active; competência fechada fica para a reabertura (o
@@ -71,7 +73,7 @@ module Regulation
           Reservations.release!(request: request, now: now)
           authorization.update!(stage: "review_denied")
           CareRegulation::Transition.record_event!(request: request, status: "review_denied", by: by, reason: text, publish: false)
-          recalculate_linked!(request)
+          recalculate_linked!(request, authorization)
           request.update!(version: request.version + 1)
           DomainEvents.publish("regulation_authorization.review_denied", regulation_authorization_id: authorization.id, user_id: by.id)
         else
@@ -113,12 +115,18 @@ module Regulation
       request.current_authorization&.id == authorization.id
     end
 
-    # Os realizados ligados aos solicitados do pedido, em competência aberta.
-    def recalculate_linked!(request)
+    # Em competência aberta: os ligados aos solicitados do pedido e, na OCI,
+    # os do paciente com o código de um secundário dela na validade (Q41).
+    def recalculate_linked!(request, authorization)
       cache = Billing::SigtapCache.new
-      PerformedProcedure.recorded.joins(:billing_period).where(billing_periods: { status: "open" })
-                        .where(id: RegulationRequestedProcedure.where(regulation_request_id: request.id).select(:performed_procedure_id))
-                        .order(:id).each do |procedure|
+      open = PerformedProcedure.recorded.joins(:billing_period).where(billing_periods: { status: "open" })
+      scope = open.where(id: RegulationRequestedProcedure.where(regulation_request_id: request.id).select(:performed_procedure_id))
+      window = OciBlock.window(authorization)
+      if request.authorization_kind == "oci" && window
+        codes = RegulationRequestedProcedure.secondary.where(regulation_request_id: request.id).select(:sigtap_code)
+        scope = scope.or(open.where(patient_id: request.patient_id, sigtap_code: codes, performed_on: window))
+      end
+      scope.order(:id).each do |procedure|
         Billing::Recalculate.call(procedure, establishment: Billing::Establishment.of(procedure), cache: cache, closing: false)
       end
     end

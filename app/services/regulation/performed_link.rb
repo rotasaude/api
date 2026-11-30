@@ -17,8 +17,9 @@
 # por outro no meio, grava sem ligar. `mark!` marca o solicitado
 # (`performed_source` `performed_procedure`) e segue com `performed!`: a
 # reserva viva migra para a competência de `reservation_competence` (Q9, Q40:
-# na AIH a do principal realizado; sem ele, e fora da AIH, a do realizado mais
-# recente do pedido — nunca volta para trás) por Reservations.move!, e o
+# na AIH a do principal realizado — mesmo que um secundário caia depois; sem
+# ele, e fora da AIH, a do realizado mais recente do pedido, que nunca volta
+# para trás) por Reservations.move!, e o
 # principal da AIH fecha a validade (Validity.close_aih!). `performed!` serve
 # também à marca à mão (Task 11); o CareRegulation::Json usa
 # `reservation_competence` no reservation_mismatch (os dois concordam).
@@ -67,8 +68,9 @@ module Regulation
     end
 
     # Depois de marcar um solicitado (ligado aqui ou à mão, Task 11), sob a
-    # trava do pedido: a reserva migra para a competência do realizado mais
-    # recente; o principal da AIH fecha a validade. -> o resultado do move!.
+    # trava do pedido: a reserva migra para `reservation_competence` (AIH: a
+    # do principal realizado; senão a do realizado mais recente); o principal
+    # da AIH fecha a validade. -> o resultado do move!.
     def performed!(requested, authorization:)
       Validity.close_aih!(authorization: authorization, performed_on: requested.performed_at) if requested.role == "principal"
       rows = RegulationRequestedProcedure.where(regulation_request_id: requested.regulation_request_id).to_a

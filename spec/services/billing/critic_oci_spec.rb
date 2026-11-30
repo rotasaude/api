@@ -130,6 +130,28 @@ RSpec.describe Billing::Critic, type: :model do
         .to be(true)
     end
 
+    # Fix round 2: duas OCIs ativas do mesmo paciente com o mesmo secundário
+    # (validades sobrepostas) somam as vagas — nenhuma cobra o realizado que
+    # cabe na outra.
+    it "duas OCIs ativas com o secundário 0301010072 (qtd 1 cada) e dois realizados → os dois bloqueados; o 3º não" do
+      first_oci = oci!
+      citizen = Citizen.find_by!(patient_id: first_oci.patient_id)
+      second_oci = laudo_request!(kind: "oci", code: "0901010014", citizen: citizen)
+      offer = CareOffer.find_by!(care_provider: provider, target_code: "0901010014")
+      expect(CareRegulation::Authorize.call(request: second_oci, offer_id: offer.id, version: second_oci.version, by: regulator,
+                                            apac: true)).to be_ok
+      expect(second_oci.reload.patient_id).to eq(first_oci.patient_id)
+
+      record = lambda do |day|
+        Billing::Record.insert!(patient: first_oci.patient, establishment: Billing::Establishment.for_unit(unit), professional: performer,
+                                cbo_code: "225125", source: "manual", performed_on: Date.new(2026, 11, day), sigtap_code: "0301010072",
+                                quantity: 1, cid10: nil, character: "elective", recorded_by: performer).reload
+      end
+      done = [ 12, 13, 14 ].map { |day| record.call(day) }
+      expect(done.map { |p| p.blocking_reasons.include?("oci_secondary_active") }).to eq([ true, true, false ])
+      expect(done.map { |p| Regulation::OciBlock.active?(p) }).to eq([ true, true, false ])
+    end
+
     it "procedimento sem ligação, principal ou de pedido não-OCI nunca bloqueia" do
       loose = Billing::Record.insert!(patient: regulation_patient!(exam_seq!).first, establishment: Billing::Establishment.for_unit(unit),
                                       professional: performer, cbo_code: "225125", source: "manual", performed_on: Date.new(2026, 11, 12),
