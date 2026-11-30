@@ -1,6 +1,15 @@
-# Fonte: SIGTAP 202611 (tb_procedimento; rl_procedimento_compativel), ZIP em vendor/regulation/2026-11-30/.
-# Regra (contrato 26b Q7): a OCI exige ao menos um secundário desta lista. Nomes como na SIGTAP.
-source: "SIGTAP competência 202611 — vendor/regulation/2026-11-30/TabelaUnificada_202611_v2611051737.zip (tb_procedimento, rl_procedimento_compativel)"
+# Fonte: SIGTAP competência 202611 (tb_procedimento, rl_procedimento_compativel, tb_forma_organizacao),
+# ZIP em vendor/regulation/2026-11-30/. Decisão do coordenador: contrato 26b Q20.
+# Critério de extração: todo procedimento que (a) é secundário (CO_PROCEDIMENTO_COMPATIVEL) de ao menos um principal do
+# grupo 09 em rl_procedimento_compativel e (b) tem "consulta" no nome (sem caixa nem acento, o que inclui "teleconsulta").
+# Na 202611, os quatro que passam são todos da forma 030101 ("Consultas médicas/outros profissionais de nivel superior").
+# Nenhum secundário de OCI fora da 030101 tem "consulta" no nome. A contagem de OCIs é a de principais do grupo 09 que
+# aceitam o código como secundário (52 OCIs no total).
+# Regra em execução (Tasks 5/11, Q20): ao menos um secundário está nesta lista E é secundário daquela OCI na SIGTAP.
+source: "SIGTAP competência 202611 — vendor/regulation/2026-11-30/TabelaUnificada_202611_v2611051737.zip (rl_procedimento_compativel, tb_procedimento)"
+competence: "202611"
 codes:
-  - { code: "0301010072", name: "CONSULTA MEDICA EM ATENÇÃO ESPECIALIZADA" }
-  - { code: "0301010307", name: "TELECONSULTA MÉDICA NA ATENÇÃO ESPECIALIZADA" }
+  - { code: "0301010048", name: "CONSULTA DE PROFISSIONAIS DE NIVEL SUPERIOR NA ATENÇÃO ESPECIALIZADA (EXCETO MÉDICO)" }   # 7 OCIs
+  - { code: "0301010072", name: "CONSULTA MEDICA EM ATENÇÃO ESPECIALIZADA" }                                              # 50 OCIs
+  - { code: "0301010307", name: "TELECONSULTA MÉDICA NA ATENÇÃO ESPECIALIZADA" }                                          # 39 OCIs
+  - { code: "0301010315", name: "TELECONSULTA POR PROFISSIONAIS DE NÍVEL SUPERIOR NA ATENÇÃO ESPECIALIZADA (EXCETO MÉDICO)" } # 5 OCIs

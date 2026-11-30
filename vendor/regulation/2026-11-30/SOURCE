@@ -101,4 +101,12 @@ regulable_by_group_g11:
 # OCI (grupo 09) nesta competência: 52 principais, todos FAEC (04), rubrica 040086, instrumento 06, detalhe 053 (PMAE).
 # Secundários de consulta compatíveis: 0301010072 em 50/52, 0301010307 em 39/52; as duas OCI de saúde bucal
 # (0907010016, 0907010024) só têm 0301010048 (consulta de nível superior, exceto médico) — ver relato da Task 0.
+oci_consultation_codes:  # contrato 26b Q20 -> config/regulation/oci_consultation_codes.yml
+  competence: "202611"
+  criterion: "secundário (CO_PROCEDIMENTO_COMPATIVEL) de ao menos um principal do grupo 09 em rl_procedimento_compativel E 'consulta' no NO_PROCEDIMENTO, sem caixa nem acento (inclui 'teleconsulta'); 210 secundários distintos de OCI, 589 linhas de compatibilidade"
+  result: "4 códigos, todos da forma 030101: 0301010048 (7 OCIs), 0301010072 (50), 0301010307 (39), 0301010315 (5); nenhum secundário de OCI fora da 030101 tem 'consulta' no nome"
+oci_oncology:  # contrato 26b Q21 -> config/regulation/oci_oncology.yml
+  codes: "subgrupo 0901 inteiro (10) + 0905010051"
+  name_search: "OCIs (grupo 09) com 'oncolog' ou 'neoplasi' no nome, sem caixa nem acento: só 0901010138 (já no 0901) e 0905010051 (já incluída); nenhuma outra"
+oci_validity: "Q22: validade de 2 competências para TODAS as OCIs (Portaria SAES/MS 1.640/2024), em config/regulation/procedures.yml oci_validity_competences. O detalhe 054 ('APAC com validade fixa de 2 competências.') está em só 10 das 52 OCIs na 202611 (todas do subgrupo 0901) e não muda a regra."
 esus_captacao_de_filas_layout: "AUSENTE — o layout do e-SUS Captação de Filas não está publicado em página HTML; só como arquivo (manual/PDF), sem autorização de download. A Task 14 fica parada até ele. (A Portaria SAES/MS 1.640/2024, art. 17, III, e art. 18 citam o aplicativo e o envio até o 5º dia útil.)"

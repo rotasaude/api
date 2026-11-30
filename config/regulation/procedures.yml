@@ -9,6 +9,9 @@ apac_principal_instruments: ["06"]   # só referência (26b): não exclui quando
 apac_instruments: ["06"]
 aih_instruments: ["03"]
 oci_group: "09"
+# Validade da APAC de OCI, em competências, igual para TODAS as OCIs (Portaria SAES/MS 1.640/2024; contrato 26b Q22).
+# O detalhe SIGTAP 054 ("APAC com validade fixa de 2 competências") só aparece em 10 das 52 OCIs na 202611 e não muda a regra.
+oci_validity_competences: 2
 examples:
   # código — nome (instrumentos de registro, competência 202610)
   regulable:
