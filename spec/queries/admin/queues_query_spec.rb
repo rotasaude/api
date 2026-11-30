@@ -88,6 +88,16 @@ RSpec.describe Admin::QueuesQuery do
       expect(failed).to include(code: "OUV-03", label: "Enviar os e-mails da ouvidoria", group: "Ouvidoria")
     end
 
+    it "shows the exception class and the first line of the message, never the backtrace" do
+      job = SolidQueue::Job.create!(class_name: "Ombudsman::MailJob", queue_name: "mailers", arguments: {}, active_job_id: SecureRandom.uuid)
+      error = ActiveRecord::ConnectionNotEstablished.new("connection failed: FATAL: no slots\nsecond line")
+      error.set_backtrace([ "/usr/local/bundle/gems/activerecord/postgresql_adapter.rb:69:in `new_client'" ])
+      SolidQueue::FailedExecution.create!(job: job, exception: error)
+
+      failed = described_class.failed_executions.find { |f| f[:jobClass] == "Ombudsman::MailJob" }
+      expect(failed[:error]).to eq("ActiveRecord::ConnectionNotEstablished: connection failed: FATAL: no slots")
+    end
+
     it "keeps a failed execution of an unknown class readable" do
       job = SolidQueue::Job.create!(class_name: "ProbeJob", queue_name: "reports", arguments: {}, active_job_id: SecureRandom.uuid)
       SolidQueue::FailedExecution.create!(job: job, exception: RuntimeError.new("boom"))
