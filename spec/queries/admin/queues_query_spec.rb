@@ -48,4 +48,52 @@ RSpec.describe Admin::QueuesQuery do
     expect(names).to include("reports")
     expect(names).not_to include("housekeeping")
   end
+
+  # J9: código, nome humano e grupo do config/job_catalog.yml, e a agenda em
+  # português. key, jobClass e schedule ficam crus, para quem depura.
+  describe "job catalog fields" do
+    def recurring!(key, **attrs)
+      SolidQueue::RecurringTask.create!(key: key, static: true, **attrs)
+    end
+
+    it "names a class recurring task from the catalog" do
+      recurring!("care_lines_suggest", class_name: "CareLines::SuggestJob", schedule: "every day at 6:45am America/Sao_Paulo")
+
+      task = described_class.recurring_tasks.find { |t| t[:key] == "care_lines_suggest" }
+      expect(task).to include(code: "LC-02", label: "Gerar as sugestões diárias das linhas de cuidado",
+                              name: "Gerar as sugestões diárias das linhas de cuidado", group: "Linhas de cuidado",
+                              schedule: "every day at 6:45am America/Sao_Paulo", scheduleLabel: "todo dia às 6h45")
+    end
+
+    it "names a command: recurring task by its key" do
+      recurring!("clear_solid_queue_finished", command: "SolidQueue::Job.clear_finished_in_batches", schedule: "every hour at minute 12")
+
+      task = described_class.recurring_tasks.find { |t| t[:key] == "clear_solid_queue_finished" }
+      expect(task).to include(code: "RET-09", label: "Limpar os jobs concluídos da fila", group: "Retenção e purga",
+                              scheduleLabel: "toda hora, min 12")
+    end
+
+    it "falls back to the key when the task is outside the catalog" do
+      recurring!("ad_hoc_probe", command: "1 + 1", schedule: "every minute")
+
+      task = described_class.recurring_tasks.find { |t| t[:key] == "ad_hoc_probe" }
+      expect(task).to include(code: nil, label: "ad_hoc_probe", name: "ad_hoc_probe", group: nil, scheduleLabel: "a cada 1 min")
+    end
+
+    it "names a failed execution by the job class and keeps jobClass" do
+      job = SolidQueue::Job.create!(class_name: "Ombudsman::MailJob", queue_name: "mailers", arguments: {}, active_job_id: SecureRandom.uuid)
+      SolidQueue::FailedExecution.create!(job: job, exception: RuntimeError.new("boom"))
+
+      failed = described_class.failed_executions.find { |f| f[:jobClass] == "Ombudsman::MailJob" }
+      expect(failed).to include(code: "OUV-03", label: "Enviar os e-mails da ouvidoria", group: "Ouvidoria")
+    end
+
+    it "keeps a failed execution of an unknown class readable" do
+      job = SolidQueue::Job.create!(class_name: "ProbeJob", queue_name: "reports", arguments: {}, active_job_id: SecureRandom.uuid)
+      SolidQueue::FailedExecution.create!(job: job, exception: RuntimeError.new("boom"))
+
+      failed = described_class.failed_executions.find { |f| f[:jobClass] == "ProbeJob" }
+      expect(failed).to include(code: nil, label: "ProbeJob", group: nil)
+    end
+  end
 end

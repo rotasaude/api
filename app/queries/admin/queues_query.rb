@@ -2,7 +2,8 @@
 #
 # Painel de maior valor operacional. Reúne profundidade por fila, idade do
 # pendente mais antigo, execuções falhadas (apresentação) e status das
-# recurring tasks.
+# recurring tasks. Código, nome humano e grupo vêm do catálogo de jobs
+# (JobCatalog, J9); key, jobClass e schedule seguem crus para quem depura.
 #
 # RESSALVA HONESTA (§5 do brief): este painel não vê o no-op silencioso
 # causado pelo bug de idempotência (processed_events gravado antes do
@@ -68,14 +69,14 @@ class Admin::QueuesQuery
       .limit(20)
       .map do |fe|
         job = fe.job
-        {
+        catalog_fields(JobCatalog.for_class(job.class_name), fallback: job.class_name).merge(
           jobClass: job.class_name,
           queue: job.queue_name,
           error: fe.error.to_s.lines.first&.strip,
           attempts: nil,
           at: fe.created_at.strftime("%H:%M"),
           ref: nil
-        }
+        )
       end
   end
 
@@ -84,16 +85,28 @@ class Admin::QueuesQuery
       last_run = SolidQueue::RecurringExecution.where(task_key: task.key).order(run_at: :desc).first
       last_ago = last_run ? "há #{((Time.current - last_run.run_at) / 60).to_i} min" : "—"
       delayed_min = last_run ? ((Time.current - last_run.run_at) / 60).to_i : 0
-      {
+      fields = catalog_fields(catalog_entry(task), fallback: task.description.presence || task.key)
+      fields.merge(
         key: task.key,
-        name: task.description.presence || task.key,
+        name: fields[:label],
         schedule: task.schedule,
+        scheduleLabel: JobCatalog.schedule_label(task.schedule),
         lastAgo: last_ago,
         delayedMin: delayed_min,
         status: delayed_min > 60 ? "warn" : "ok",
         adr: nil
-      }
+      )
     end
+  end
+
+  # J9: tarefa de classe pela class_name; tarefa command: pela chave.
+  def self.catalog_entry(task)
+    (JobCatalog.for_class(task.class_name) if task.class_name.present?) || JobCatalog.for_task(task.key)
+  end
+
+  # code/label/group do config/job_catalog.yml; fora do catálogo, o nome técnico.
+  def self.catalog_fields(entry, fallback:)
+    { code: entry&.dig(:code), label: entry&.dig(:label) || fallback, group: entry&.dig(:group) }
   end
 
   def self.tone(depth:, oldest_s:, failed:, urgent:)
