@@ -50,9 +50,10 @@ RSpec.describe "Regulação — prévia da autorização", type: :request do
                                  "balance_cents" => 200_000, "reserved_cents" => 25_157, "ceiling_ok" => true, "fifth_digit" => "9")
     expect(json_body["fpo_line"]).to include("id" => credits_line.id, "level" => "group", "code" => "03")
 
+    # Q37: sem linha MAC do prestador na competência, o MAC fica fora do teto.
     preview(financing: "mac")
-    expect(json_body).to include("fpo_line" => nil, "balance_cents" => nil, "reserved_cents" => nil, "ceiling_applies" => true,
-                                 "ceiling_ok" => false)
+    expect(json_body).to include("fpo_line" => nil, "balance_cents" => nil, "reserved_cents" => nil, "ceiling_applies" => false,
+                                 "ceiling_ok" => true)
 
     preview(financing: "other")
     expect(json_body).to include("fpo_line" => nil, "ceiling_applies" => false, "ceiling_ok" => true, "numbered" => true)
@@ -60,6 +61,16 @@ RSpec.describe "Regulação — prévia da autorização", type: :request do
     expect([ RegulationAuthorization.count, FpoReservation.count, AuthorizationNumberRange.sole.next_number ]).to eq([ 0, 0, 1 ])
     expect(DomainEvent.count).to eq(before_events)
     expect(request_row.reload).to have_attributes(status: "pending", version: 2)
+  end
+
+  it "Q37: prestador sem linha MAC (só FAEC e créditos) → MAC com ceiling_applies false; com linha MAC sem saldo → ceiling_applies e ceiling_ok false" do
+    credits_line
+    sign_in_as(regulator)
+    preview(financing: "mac")
+    expect(json_body).to include("fpo_line" => nil, "ceiling_applies" => false, "ceiling_ok" => true)
+    fpo_line!(provider: provider, code: "02", level: "group", financing: "mac", amount_cents: 1_000_000)
+    preview(financing: "mac")
+    expect(json_body).to include("fpo_line" => nil, "ceiling_applies" => true, "ceiling_ok" => false)
   end
 
   it "saldo curto: ceiling_ok false; momento after: numbered false e sem 5º dígito" do

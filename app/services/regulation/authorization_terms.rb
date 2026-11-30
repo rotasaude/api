@@ -15,7 +15,9 @@
 #     com budget_source (path budget_source). Programa e fonte fora do
 #     financiamento que os pede são ignorados;
 #   - teto: financiamento em CEILING_FINANCINGS e prestador em
-#     CEILING_PROVIDER_KINDS com alguma linha da FPO na competência;
+#     CEILING_PROVIDER_KINDS com alguma linha da FPO na competência DO
+#     FINANCIAMENTO ESCOLHIDO (Q37: MAC; FAEC do programa; créditos) — linha
+#     de outro financiamento não põe o pedido sob o teto;
 #   - número: tipo por laudo fora de `ppi`; momento `before` → `issued` (com o
 #     5º dígito, Valor 7), `after` → `awaiting_review`; `ppi` e BPA sem estágio.
 module Regulation
@@ -53,13 +55,23 @@ module Regulation
 
       provider = offer.care_provider
       ceiling = ApacCatalog::CEILING_FINANCINGS.include?(chosen) && ApacCatalog::CEILING_PROVIDER_KINDS.include?(provider.kind) &&
-                FpoLine.exists?(care_provider_id: provider.id, competence: competence)
+                programmed?(provider, competence, chosen, program)
       stage = stage_for(kind, provider, moment)
       digit = stage == "issued" ? FifthDigit.for(kind: kind, financing: chosen, attributes: attributes) : nil
 
       Terms.new(kind: kind, competence: competence, code: code, quantity: quantity(request), procedure: procedure,
                 attributes: attributes, financing: chosen, financing_default: default, faec_program: program,
                 budget_source: source, ceiling_applies: ceiling, stage: stage, fifth_digit: digit)
+    end
+
+    # Q37: o prestador tem programação na competência para o financiamento
+    # ESCOLHIDO (MAC; FAEC do programa; créditos)? Só linhas desse
+    # financiamento contam: o prestador só com FAEC deixa o MAC fora do teto,
+    # como o prestador sem programação nenhuma.
+    def programmed?(provider, competence, financing, faec_program)
+      scope = FpoLine.where(care_provider_id: provider.id, competence: competence, financing: financing)
+      scope = scope.where(faec_program: faec_program) if financing == "faec"
+      scope.exists?
     end
 
     # A linha da FPO dos termos (nil sem teto ou sem linha). lock: true trava
@@ -108,6 +120,6 @@ module Regulation
 
     def refuse(path) = Result.fail(:invalid_request, details: { path: path })
 
-    private_class_method :sigtap_code, :quantity, :principal, :stage_for, :refuse
+    private_class_method :sigtap_code, :quantity, :principal, :stage_for, :refuse, :programmed?
   end
 end
