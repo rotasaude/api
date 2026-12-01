@@ -38,6 +38,22 @@ module CareRegulation
       raise Invalid
     end
 
+    # Cursor das linhas de uma importação da FPO (módulo 26b, onda final 3): o
+    # número da linha na planilha, mesma codificação, tupla de 1.
+    def encode_line(line) = Base64.urlsafe_encode64(JSON.generate([ "line", line ]), padding: false)
+
+    # -> Integer | levanta Cursor::Invalid.
+    def decode_line(raw)
+      raise Invalid unless raw.is_a?(String) && raw.length.between?(1, MAX_LENGTH)
+
+      tuple = JSON.parse(Base64.urlsafe_decode64(raw))
+      raise Invalid unless tuple.is_a?(Array) && tuple.size == 2 && tuple.first == "line" && tuple.last.is_a?(Integer)
+
+      tuple.last
+    rescue ArgumentError, JSON::ParserError, TypeError
+      raise Invalid
+    end
+
     # tuple: [dia (Date ou "AAAA-MM-DD"), overdue_key, rank, requested_at (Time), id (uuid)].
     def encode(tuple)
       day, overdue_key, rank, requested_at, id = tuple

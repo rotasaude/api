@@ -73,7 +73,6 @@ RSpec.describe "Regulação — espelho da FPO", type: :request do
         [ body.merge(code: "0305010107", financing: "faec"), "faec_program" ],
         [ body.merge(code: "0305010107", financing: "faec", faec_program: "999999"), "faec_program" ],
         [ body.merge(faec_program: "040017"), "faec_program" ],
-        [ body.merge(level: "subgroup", code: "0305", financing: "faec", faec_program: "040017"), "level" ],
         [ body.merge(quantity: -1), "quantity" ], [ body.merge(quantity: "10"), "quantity" ], [ body.except(:quantity), "quantity" ],
         [ body.merge(amount_cents: 1.5), "amount_cents" ], [ body.merge(amount_cents: -1), "amount_cents" ],
         [ body.merge(complement_cents_per_unit: -1), "complement_cents_per_unit" ],
@@ -82,6 +81,16 @@ RSpec.describe "Regulação — espelho da FPO", type: :request do
         json_post lines_path, payload
         expect([ payload, response.status, json_body ]).to eq([ payload, 422, { "error" => "invalid_request", "path" => field } ])
       end
+      expect(FpoLine.count).to eq(0)
+    end
+
+    # Onda final (1): FAEC fora do nível de procedimento tem código próprio.
+    it "FAEC por subgrupo → 422 faec_not_procedure com path level (não invalid_request); nada gravado" do
+      stepped_up!(admin)
+      json_post lines_path, body.merge(level: "subgroup", code: "0305", financing: "faec", faec_program: "040017")
+      expect([ response.status, json_body ]).to eq([ 422, { "error" => "faec_not_procedure", "path" => "level" } ])
+      json_post lines_path, body.merge(competence: "202613", level: "subgroup", code: "0305", financing: "faec", faec_program: "040017")
+      expect([ response.status, json_body ]).to eq([ 422, { "error" => "invalid_request", "path" => "competence" } ])
       expect(FpoLine.count).to eq(0)
     end
 
@@ -176,15 +185,19 @@ RSpec.describe "Regulação — espelho da FPO", type: :request do
       upload(raw)
       expect(response).to have_http_status(:created)
       expect(response.body).not_to include(Base64.strict_encode64(raw))
-      expect(json_body.keys).to match_array(%w[id status version created_at applied_at report rows])
+      # Onda final (3): o relatório resumido, sem as linhas (elas vêm de GET .../rows, paginado).
+      expect(json_body.keys).to match_array(%w[id status version created_at applied_at report])
       expect(json_body).to include("status" => "validated", "version" => 1, "applied_at" => nil)
       expect(json_body["report"]).to eq(
         "rows_valid" => 4, "rows_error" => 0, "errors_by_code" => {},
         "totals_by_provider" => [ { "care_provider_id" => contracted.id, "lines" => 2, "amount_cents" => 601_570 },
                                   { "care_provider_id" => own.id, "lines" => 2, "amount_cents" => 123_506 } ].sort_by { |t| t["care_provider_id"] }
       )
-      expect(json_body["rows"].first).to include("line" => 2, "status" => "valid", "code" => "0305010107", "amount_cents" => 251_570)
       import = FpoImport.find(json_body["id"])
+      get "#{imports_path}/#{import.id}/rows"
+      expect(json_body["rows"].first).to include("line" => 2, "status" => "valid", "code" => "0305010107", "amount_cents" => 251_570)
+      get "#{imports_path}/#{import.id}"
+      expect(json_body.keys).to match_array(%w[id status version created_at applied_at report])
       expect([ import.uploaded_by_user_id, import.file_sha256 ]).to eq([ admin.id, Digest::SHA256.hexdigest(raw) ])
       expect(FpoLine.count).to eq(1)
 
@@ -196,7 +209,9 @@ RSpec.describe "Regulação — espelho da FPO", type: :request do
       json_post "#{imports_path}/#{import.id}/apply", { expected_version: 1 }
       expect(response).to have_http_status(:ok)
       expect(json_body).to include("status" => "applied", "version" => 2)
-      expect(json_body["report"]).to include("rows_valid" => 4, "lines_created" => 3, "lines_updated" => 1, "lines_unchanged" => 0)
+      expect(json_body.keys).to match_array(%w[id status version created_at applied_at report])
+      expect(json_body["report"]).to include("rows_valid" => 4, "lines_created" => 3, "lines_updated" => 1, "lines_unchanged" => 0,
+                                             "lines_refused" => 0, "refused_lines" => [])
       expect(import.reload.attributes.slice("status", "version", "applied_by_user_id")).to eq(
         "status" => "applied", "version" => 2, "applied_by_user_id" => admin.id
       )
@@ -221,10 +236,12 @@ RSpec.describe "Regulação — espelho da FPO", type: :request do
              "202612;2384299;subgroup;0305;faec;040017;1;1,00;\n")
       expect(json_body["report"]).to include("rows_valid" => 1, "rows_error" => 2,
                                              "errors_by_code" => { "provider_not_found" => 1, "faec_not_procedure" => 1 })
+      id = json_body["id"]
+      get "#{imports_path}/#{id}/rows"
       expect(json_body["rows"].map { |r| [ r["line"], r["status"], r["error_codes"] ] }).to eq(
         [ [ 2, "valid", [] ], [ 3, "error", %w[provider_not_found] ], [ 4, "error", %w[faec_not_procedure] ] ]
       )
-      json_post "#{imports_path}/#{json_body['id']}/apply", { expected_version: 1 }
+      json_post "#{imports_path}/#{id}/apply", { expected_version: 1 }
       expect(response).to have_http_status(:ok)
       expect(FpoLine.pluck(:code)).to eq(%w[0407030026])
     end
@@ -242,6 +259,7 @@ RSpec.describe "Regulação — espelho da FPO", type: :request do
       json_post "#{imports_path}/#{id}/discard", { expected_version: 1 }
       expect(response).to have_http_status(:ok)
       expect(json_body).to include("status" => "discarded", "version" => 2, "applied_at" => nil)
+      expect(json_body).not_to have_key("rows")
       get "#{imports_path}/#{id}"
       expect(json_body).to include("id" => id, "status" => "discarded")
       json_post "#{imports_path}/#{id}/apply", { expected_version: 2 }
@@ -249,6 +267,55 @@ RSpec.describe "Regulação — espelho da FPO", type: :request do
       expect(FpoLine.count).to eq(0)
       get "#{imports_path}/#{SecureRandom.uuid}"
       expect(response).to have_http_status(:not_found)
+    end
+
+    # Onda final (2): o apply reconfere o prestador de cada linha; o que
+    # deixou de estar ativo (ou de ser de teto) desde a conferência fica fora,
+    # com o código da linha `provider_not_found`, no relatório e na listagem.
+    it "apply: prestador inativado depois da conferência → a linha fica fora com provider_not_found; as outras entram" do
+      stepped_up!(admin)
+      upload("#{header}\n202612;2384299;procedure;0407030026;mac;;10;1000,00;\n202612;0765432;group;04;credits;;1;1,00;\n")
+      id = json_body["id"]
+      expect(json_body["report"]).to include("rows_valid" => 2, "rows_error" => 0)
+      contracted.update_columns(active: false)
+      json_post "#{imports_path}/#{id}/apply", { expected_version: 1 }
+      expect(response).to have_http_status(:ok)
+      expect(json_body["report"]).to include("lines_created" => 1, "lines_updated" => 0, "lines_unchanged" => 0, "lines_refused" => 1,
+                                             "refused_lines" => [ 2 ])
+      expect(FpoLine.pluck(:care_provider_id, :code)).to eq([ [ own.id, "04" ] ])
+      get "#{imports_path}/#{id}/rows"
+      expect(json_body["rows"].map { |r| [ r["line"], r["status"], r["error_codes"] ] }).to eq(
+        [ [ 2, "error", %w[provider_not_found] ], [ 3, "valid", [] ] ]
+      )
+    end
+
+    # Onda final (3): GET /regulation/admin/fpo_imports/:id/rows?before=&limit=
+    # — as linhas conferidas pela ordem da planilha, por cursor opaco (limit
+    # 1..100, padrão 50; invalid_limit, invalid_cursor), com next_before.
+    it "rows: páginas pela ordem da linha, next_before nulo no fim; limit e cursor inválidos → 422; desconhecida → 404" do
+      stepped_up!(admin)
+      upload(fixture("fpo_excel.csv"))
+      id = json_body["id"]
+      get "#{imports_path}/#{id}/rows", params: { limit: 3 }
+      expect(response).to have_http_status(:ok)
+      expect(json_body["rows"].map { |r| r["line"] }).to eq([ 2, 3, 4 ])
+      expect(json_body["next_before"]).to be_a(String)
+      get "#{imports_path}/#{id}/rows", params: { limit: 3, before: json_body["next_before"] }
+      expect(json_body["rows"].map { |r| r["line"] }).to eq([ 5 ])
+      expect(json_body["next_before"]).to be_nil
+      get "#{imports_path}/#{id}/rows", params: { limit: 4 }
+      expect(json_body["next_before"]).to be_nil
+      get "#{imports_path}/#{id}/rows", params: { limit: 0 }
+      expect([ response.status, json_body ]).to eq([ 422, { "error" => "invalid_limit" } ])
+      get "#{imports_path}/#{id}/rows", params: { before: "lixo" }
+      expect([ response.status, json_body ]).to eq([ 422, { "error" => "invalid_cursor" } ])
+      get "#{imports_path}/#{id}/rows", params: { line: 2 }
+      expect([ response.status, json_body ]).to eq([ 422, { "error" => "invalid_request", "path" => "line" } ])
+      get "#{imports_path}/#{SecureRandom.uuid}/rows"
+      expect(response).to have_http_status(:not_found)
+      stepped_up!(regulator)
+      get "#{imports_path}/#{id}/rows"
+      expect([ response.status, json_body ]).to eq([ 403, { "error" => "missing_role" } ])
     end
 
     it "6 MB → 413 `file_too_large`; base64 inválido, vazio ou cabeçalho errado → 422 `invalid_file`" do

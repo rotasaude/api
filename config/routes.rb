@@ -542,6 +542,7 @@ Rails.application.routes.draw do
     get    "admin/fpo_imports/template.csv", to: "admin/fpo_imports#template", format: false
     post   "admin/fpo_imports",       to: "admin/fpo_imports#create"
     get    "admin/fpo_imports/:id",   to: "admin/fpo_imports#show"
+    get    "admin/fpo_imports/:id/rows", to: "admin/fpo_imports#rows" # onda final (3): as linhas, paginadas
     post   "admin/fpo_imports/:id/apply",   to: "admin/fpo_imports#apply"
     post   "admin/fpo_imports/:id/discard", to: "admin/fpo_imports#discard"
     # Módulo 26b (Q13, Q14; Valor 11): o momento da autorização e as listas das telas.
