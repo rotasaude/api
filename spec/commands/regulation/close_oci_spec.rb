@@ -241,6 +241,51 @@ RSpec.describe "Regulation::CloseOci", type: :model do
       expect(other.current_authorization.released_at).to be_nil
     end
 
+    # Fix round 2 (Q43 c): todo alvo do AppointmentSync passa pelo closed_oci!.
+    def closed_scheduled_oci!
+      request = oci!
+      performed!(request, "0204030030")
+      performed!(request, "0301010072")
+      appointment_request = AppointmentRequest.find(request.appointment_request_id)
+      appointment = schedule_regulated!(appointment_request, at: 2.days.from_now.change(hour: 9))
+      expect(CareRegulation::AppointmentSync.call(appointment_request_id: appointment_request.id)).to eq("scheduled")
+      expect(close(request)).to be_ok
+      [ request.reload, appointment_request, appointment ]
+    end
+
+    def snapshot(request) = request.reload.attributes.slice("status", "misses", "version", "oci_outcome", "scheduled_at")
+
+    it "falta e remarcação antes do sync na OCI encerrada → nenhuma falta contada, situação e reserva intactas" do
+      request, appointment_request, appointment = closed_scheduled_oci!
+      before = snapshot(request)
+      events = request.events.count
+      reservation = live(request).sole
+
+      no_show!(appointment)
+      schedule_regulated!(appointment_request, at: 2.days.from_now.change(hour: 9)) # remarcada antes do job
+      expect(CareRegulation::AppointmentSync.call(appointment_request_id: appointment_request.id)).to eq(:unchanged)
+      expect(snapshot(request)).to eq(before)
+      expect(request.events.count).to eq(events)
+      expect(reservation.reload.released_at).to be_nil
+      expect(live(request).size).to eq(1)
+    end
+
+    it "atendimento (completed) e expiração (authorized) na OCI encerrada → situação intacta" do
+      request, appointment_request, appointment = closed_scheduled_oci!
+      before = snapshot(request)
+      check_in_regulated!(appointment)
+      expect(CareRegulation::AppointmentSync.call(appointment_request_id: appointment_request.id)).to eq(:unchanged)
+      expect(snapshot(request)).to eq(before)
+
+      other, other_appointment_request, other_appointment = closed_scheduled_oci!
+      other_before = snapshot(other)
+      expire!(other_appointment)
+      expect(CareRegulation::AppointmentSync.call(appointment_request_id: other_appointment_request.id)).to eq(:unchanged)
+      expect(snapshot(other)).to eq(other_before)
+      expect(other_appointment_request.reload.status).to eq("open") # sem falta: o pedido de agendamento fica com o 17
+      expect(live(other).size).to eq(1)
+    end
+
     it "falta (missed) e cancelar a OCI encerrada no prestador externo agendado → invalid_transition" do
       contracted = external_provider!
       fpo_line!(provider: contracted, code: "0901010014", financing: "faec", faec_program: "040086", amount_cents: 500_000)

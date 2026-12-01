@@ -15,7 +15,9 @@
 #
 # Contagem (só o realizado que NÃO foi ao BPA — ruling do controlador:
 # `recorded`, sem billing_export_id e `not_bpa` ou bloqueado por
-# oci_secondary_active; um realizado conta uma vez na remessa):
+# oci_secondary_active; um realizado conta para UMA APAC só — na remessa e
+# entre remessas: as remessas vizinhas já geradas são refeitas antes, fix
+# round 2):
 #   - OCI: o principal (quantidade 1, com o valor da OCI) e os secundários com
 #     valor zerado, cada um com as unidades das vagas DELE na simulação do
 #     Regulation::OciBlock.allocation (Q41: nunca pela ligação; Q45: só a
@@ -68,6 +70,7 @@ module Regulation
     # da APAC é de até 2 competências.
     EXPORTED_WINDOW_MONTHS = 2
     BODY_KIND = "14".freeze
+    PROCEDURE_KIND = "13".freeze
     NUMBER = (8...21) # apa_num, posições 9–21 do registro 14
 
     Selection = Data.define(:apacs, :skipped)
@@ -92,7 +95,7 @@ module Regulation
       month = first..first.end_of_month
       used = Hash.new(0) # unidades já contadas de cada realizado
       sigtap = Sigtap.new(competence, config.fetch("bpa_instruments"))
-      exported = exported_numbers(unit, competence, first)
+      exported = replay_exported!(unit, competence, first, used)
       listed = authorizations(provider, competence, month).reject { |a| exported.include?(a.number) }
       contacts = Billing::PatientContact.for(listed.map { |a| a.regulation_request.patient_id }.uniq)
       apacs = []
@@ -136,12 +139,47 @@ module Regulation
                              .to_a
     end
 
-    # Números já exportados pela unidade em OUTRA competência próxima (Q44).
-    def exported_numbers(unit, competence, first)
+    # As remessas da unidade em OUTRA competência próxima (a versão mais nova de
+    # cada uma). Devolve os números já exportados (Q44: não entram de novo) e
+    # marca em `used` os realizados que as APAC fora da OCI delas contaram (fix
+    # round 2: um realizado conta para uma APAC só, entre remessas). A
+    # contagem é refeita como no dia da geração: mesma janela (início da
+    # validade até o fim da competência da remessa), só os realizados gravados
+    # até `generated_at`, mesma ordem, até a quantidade de cada código no
+    # arquivo (registros 13). Sem coluna nova (escolha documentada no relato).
+    def replay_exported!(unit, competence, first, used)
       range = (first << EXPORTED_WINDOW_MONTHS).strftime("%Y%m")..(first >> EXPORTED_WINDOW_MONTHS).strftime("%Y%m")
-      ApacExport.where(health_unit_id: unit.id, competence: range).where.not(competence: competence).flat_map do |export|
-        export.bytes.split("\r\n").filter_map { |line| line[NUMBER] if line.start_with?(BODY_KIND) }
-      end.to_set
+      exports = ApacExport.where(health_unit_id: unit.id, competence: range).where.not(competence: competence)
+                          .order(:competence, version: :desc).to_a.uniq(&:competence)
+      numbers = Set.new
+      exports.each do |export|
+        quantities = Hash.new(0) # [número, código] => unidades no arquivo
+        export.bytes.split("\r\n").each do |line|
+          numbers << line[NUMBER] if line.start_with?(BODY_KIND)
+          quantities[[ line[NUMBER], line[21, 10] ]] += line[37, 7].to_i if line.start_with?(PROCEDURE_KIND)
+        end
+        replay!(export, unit, quantities, used)
+      end
+      numbers
+    end
+
+    def replay!(export, unit, quantities, used)
+      last_day = Date.strptime(export.competence, "%Y%m").end_of_month
+      RegulationAuthorization.where(number: quantities.keys.map(&:first).uniq, authorization_kind: "apac")
+                             .preload(:regulation_request).order(:number).each do |authorization|
+        window = validity(authorization)
+        range = window.begin..[ window.end, last_day ].min
+        quantities.each do |(number, code), units|
+          next unless number == authorization.number
+
+          candidates = not_billed_in_bpa(PerformedProcedure.recorded.where(patient_id: authorization.regulation_request.patient_id,
+                                                                           sigtap_code: code, health_unit_id: unit.id,
+                                                                           performed_on: range))
+                       .where(performed_procedures: { created_at: ..export.generated_at })
+                       .order(:performed_on, :created_at, :id).to_a
+          take(candidates, units, used)
+        end
+      end
     end
 
     # Q44: nil enquanto pendente; senão os contados da validade até o fim da competência.
@@ -352,7 +390,7 @@ module Regulation
       end
     end
 
-    private_class_method :authorizations, :exported_numbers, :apac_procedures, :oci_procedures, :not_billed_in_bpa, :take, :validity,
+    private_class_method :authorizations, :replay_exported!, :replay!, :apac_procedures, :oci_procedures, :not_billed_in_bpa, :take, :validity,
                          :refusal, :demographics?, :iso_date?, :cid, :safely, :apac, :records, :executor, :consultations,
                          :exit_reason, :responsible
   end
