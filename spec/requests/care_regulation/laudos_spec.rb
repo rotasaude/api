@@ -120,6 +120,21 @@ RSpec.describe "Regulação — laudo em PDF", type: :request do
     expect(response.body).not_to include("Resumo clínico novo")
   end
 
+  it "complemento com a assinatura do laudo em curso (lock_timeout) → 409 stale_version, laudo intocado (item 3)" do
+    expect(CareRegulation::Decide.call(request: laudo_row, decision: "return", reason: "Falta o exame anterior",
+                                       version: laudo_row.version, by: apac_regulator!)).to be_ok
+    SignatureRequest.create!(document_type: "RegulationLaudo", document_id: laudo_row.laudo.id, author_user_id: author.id,
+                             consultation_id: laudo_row.consultation_id, status: "pending")
+    allow(SignatureRequest).to receive(:lock).and_raise(ActiveRecord::LockWaitTimeout)
+    sign_in_as(author)
+    json_post "/regulation/requests/#{laudo_row.id}/complement",
+              { version: laudo_row.reload.version, justification: "Exame anterior anexado ao prontuário",
+                laudo: { clinical_summary: "Resumo clínico novo com outro achado relevante" } }
+    expect([ response.status, json_body ]).to eq([ 409, { "error" => "stale_version" } ])
+    expect(laudo_row.reload.status).to eq("returned")
+    expect(laudo_row.laudo).to have_attributes(version: 1, clinical_summary: RegulationApacHelpers::LAUDO_SUMMARY)
+  end
+
   describe "laudo assinado (Q51)" do
     before do
       Platform::Features.set!(city: city, key: Signatures::Gate::KEY, enabled: true, maintainer: ledi_maintainer!)

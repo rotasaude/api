@@ -453,6 +453,16 @@ RSpec.describe "Pedido por laudo: promoção e complemento (26b)" do
       expect(request.reload.laudo).to have_attributes(version: 1, character: "elective", clinic: "01")
     end
 
+    it "trava do pedido de assinatura esgota (lock_timeout) → stale_version, nada gravado (item 3)" do
+      request = returned!
+      laudo_signature!(request, status: "pending")
+      allow(SignatureRequest).to receive(:lock).and_raise(ActiveRecord::LockWaitTimeout)
+      result = complement(request, laudo: { "clinical_summary" => "Nódulo de 3 cm com retração de pele" })
+      expect(result.reason).to eq(:stale_version)
+      expect(request.reload).to have_attributes(status: "returned", justification: "Nódulo palpável em mama esquerda")
+      expect(request.laudo).to have_attributes(version: 1, clinical_summary: "Nódulo de 2 cm no quadrante superior externo")
+    end
+
     it "sem assinatura, o cid10 troca" do
       other = returned!
       expect(complement(other, cid10: "E119")).to be_ok

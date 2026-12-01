@@ -35,14 +35,15 @@
 #   qualquer ordem) passa sem revalidar no LaudoRules e sem subir a versão.
 #   Pendente ou de volta ao papel: a regra da Task 5 (o pedido pendente assina
 #   o laudo novo), com o LaudoRules na SIGTAP em vigor na promoção (Q56). O
-#   pedido de assinatura é travado (FOR UPDATE) antes da conferência: a
-#   assinatura em curso termina antes, e o laudo não muda entre o canônico
-#   assinado e a gravação.
+#   pedido de assinatura é travado (FOR UPDATE, lock_timeout curto como o
+#   ReturnToPaper) antes da conferência: o laudo não muda entre o canônico
+#   assinado e a gravação; assinatura em curso → stale_version (409).
 module CareRegulation
   module Complement
     KEYS = %w[justification cid10 ciap2 suggested_color laudo procedures].freeze
     LAUDO_ONLY = %w[laudo procedures].freeze
     KEY_PATH_MAX = 64
+    LOCK_TIMEOUT = Signatures::ReturnToPaper::LOCK_TIMEOUT
 
     module_function
 
@@ -51,6 +52,7 @@ module CareRegulation
     # :invalid_cid10 | :invalid_ciap2 | :diagnosis_required | :cid10_not_allowed_for_cbo | :invalid_target |
     # :incompatible_secondary | :oci_principal_not_group_09 | :oci_needs_two_secondaries | :oci_needs_consultation |
     # :laudo_signed)
+    # Trava do pedido de assinatura do laudo esgotada (assinatura em curso) → :stale_version.
     def call(request:, attrs:, version:, by:)
       attrs = shape(attrs)
       return attrs if attrs.is_a?(Result)
@@ -100,6 +102,10 @@ module CareRegulation
         Regulation::SaveLaudo.call(request: request, values: laudo_change) if laudo_change
         Result.ok(request: request)
       end
+    rescue ActiveRecord::LockWaitTimeout
+      # A assinatura do laudo está em curso (o lote segura o pedido durante o
+      # PSC): o savepoint desfaz tudo (nada foi gravado antes, Q9) → reler e tentar de novo.
+      Result.fail(:stale_version)
     end
 
     # Só um Hash de chaves conhecidas.
@@ -166,10 +172,15 @@ module CareRegulation
       sent || changed_cid ? rules.payload : nil
     end
 
-    # Q35: trava o pedido de assinatura do laudo (espera a assinatura em curso) e diz se está concluída.
+    # Q35: trava o pedido de assinatura do laudo e diz se está concluída. Espera
+    # curta, como o ReturnToPaper (decisão do item 3): a assinatura em curso
+    # vira LockWaitTimeout → stale_version (409, reler e tentar de novo).
     def signed_laudo?(request)
       laudo = request.laudo
-      laudo.present? && SignatureRequest.lock.find_by(document_type: "RegulationLaudo", document_id: laudo.id)&.status == "signed"
+      return false unless laudo
+
+      ApplicationRecord.connection.execute("SET LOCAL lock_timeout = '#{LOCK_TIMEOUT}'")
+      SignatureRequest.lock.find_by(document_type: "RegulationLaudo", document_id: laudo.id)&.status == "signed"
     end
 
     # O enviado é o guardado? Texto sem os espaços das pontas (vazio = null), CID
