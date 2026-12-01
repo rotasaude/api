@@ -1,0 +1,308 @@
+require "rails_helper"
+
+# Módulo 26b, Task 12 (contrato §7; Q10, Q23, Q31, Q36, Q41, Q43; pré-voo B8,
+# A-c6, N-n9): a remessa APAC da rede própria.
+#   GET  /regulation/apac_exports?health_unit_id=&competence= → { items } sem o arquivo;
+#   POST /regulation/apac_exports { health_unit_id, competence } (step-up) → 201;
+#   GET  /regulation/apac_exports/:id/file → o arquivo (SHA-256 gravado).
+# Entram as autorizações apac/oci NUMERADAS do prestador `own` da unidade: a
+# OCI encerrada `concluded` na competência; a APAC com o principal realizado
+# nela. A quantidade é a contagem dos realizados na unidade, na validade, até
+# a solicitada (Q41); o que foi ao BPA fica fora. municipal_admin ou
+# billing_clerk; rota só do laudo.
+RSpec.describe "Regulação — remessa APAC (26b)", type: :request do
+  include ActiveSupport::Testing::TimeHelpers
+
+  let(:now) { Time.zone.local(2026, 11, 10, 10, 0) }
+  let(:path) { "/regulation/apac_exports" }
+
+  before { travel_to now }
+
+  let!(:city) { apac_city! }
+  let(:admin) { regulation_admin! }
+  let(:regulator) { apac_regulator! }
+  let(:unit) { create_unit("Policlínica #{SecureRandom.hex(3)}", kind: "other", cnes: regulation_cnes) }
+  let!(:own) { own_provider!(unit) }
+  let(:performer) { doctor!(unit) }
+
+  before do
+    city_profile!.update!(ibge_code: "4106902")
+    billing_settings!(by: admin)
+    number_range!(kind: "apac", fifth_digit: "7")
+    number_range!(kind: "apac", fifth_digit: "2")
+    fpo_line!(provider: own, code: "0901010014", financing: "faec", faec_program: "040086", amount_cents: 5_000_000)
+    fpo_line!(provider: own, code: "0305010107", financing: "faec", faec_program: "040017", amount_cents: 5_000_000)
+  end
+
+  def authorized!(kind:, code:, quantity: 1, procedures: nil, month: Date.new(2026, 11, 1))
+    request = laudo_request!(kind: kind, code: code, quantity: quantity, procedures: procedures)
+    offer = CareOffer.find_by(care_provider: own, target_type: "procedure", target_code: code, month: month) ||
+            offer!(provider: own, target_type: "procedure", target_code: code, month: month, quantity: 10)
+    result = CareRegulation::Authorize.call(request: request, offer_id: offer.id, version: request.version, by: regulator, apac: true)
+    raise "autorização recusada: #{result.reason}" if result.failure?
+
+    request.patient.update!(BillingHelpers::DEMOGRAPHICS)
+    request.reload
+  end
+
+  def record!(request, code, on: Date.new(2026, 11, 12), at: unit, quantity: 1)
+    Billing::Record.insert!(patient: request.patient, establishment: Billing::Establishment.for_unit(at), professional: doctor!(at),
+                            cbo_code: "225125", source: "manual", performed_on: on, sigtap_code: code, quantity: quantity,
+                            cid10: nil, character: "elective", recorded_by: performer).reload
+  end
+
+  def close!(request, outcome: "concluded", exit_reason: "1.1")
+    result = Regulation::CloseOci.call(request: request.reload, outcome: outcome, exit_reason: exit_reason, version: request.version,
+                                       by: regulator)
+    raise "encerramento recusado: #{result.reason}" if result.failure?
+
+    request.reload
+  end
+
+  # OCI com os dois secundários realizados na unidade e encerrada.
+  def concluded_oci!(exit_reason: "1.2")
+    request = authorized!(kind: "oci", code: "0901010014")
+    record!(request, "0204030030")
+    record!(request, "0301010072", on: Date.new(2026, 11, 14))
+    close!(request, exit_reason: exit_reason)
+  end
+
+  # Hemodiálise (só APAC), quantidade 3.
+  def hemodialysis!(performed: 3, quantity: 3)
+    request = authorized!(kind: "apac", code: "0305010107", quantity: quantity)
+    performed.times { |i| record!(request, "0305010107", on: Date.new(2026, 11, 12 + i)) }
+    request
+  end
+
+  def generate(competence: "202611", by: admin, unit_id: unit.id)
+    stepped_up!(by)
+    json_post path, { health_unit_id: unit_id, competence: competence }
+  end
+
+  def number_of(request) = request.reload.current_authorization.number
+  def rows_of(bytes) = bytes.split("\r\n")
+  def records(bytes, kind, number) = rows_of(bytes).select { |row| row.start_with?(kind) && row[8, 13] == number }
+  # [código, CBO, quantidade] dos registros 13 da APAC.
+  def procedures_of(bytes, number) = records(bytes, "13", number).map { |row| [ row[21, 10], row[31, 6], row[37, 7].to_i ] }
+
+  it "admin gera para a unidade própria e baixa; o SHA-256 confere; a lista não traz o arquivo" do
+    oci = concluded_oci!
+    apac = hemodialysis!
+    log = capture_log { generate }
+    expect(response).to have_http_status(:created)
+    export = ApacExport.find(json_body["id"])
+    expect(json_body).to eq(
+      "id" => export.id, "competence" => "202611", "health_unit" => { "id" => unit.id, "name" => unit.name }, "apacs" => 2,
+      "sha256" => export.sha256, "layout_version" => "2026-07-08", "version" => 1, "generated_at" => export.generated_at.utc.iso8601,
+      "generated_by" => { "name" => nil }, "amount_cents" => 22_245 + (25_157 * 3)
+    )
+    expect(DomainEvent.where(name: "apac_export.generated").map(&:payload)).to eq([ { "apac_export_id" => export.id, "user_id" => admin.id } ])
+
+    get "#{path}/#{export.id}/file"
+    expect(response).to have_http_status(:ok)
+    expect(response.headers["Content-Type"]).to start_with("application/octet-stream")
+    expect(response.headers["Content-Disposition"]).to include("APAC-#{unit.cnes}-202611-v1.txt")
+    expect(response.headers["Cache-Control"]).to include("no-store")
+    bytes = response.body.b
+    expect(Digest::SHA256.hexdigest(bytes)).to eq(export.sha256)
+    # Pela ordem do número: a APAC (5º dígito 2) antes da OCI (7); por APAC, 14 → 13 → 06.
+    expect(rows_of(bytes).map { |row| row[0, 2] }).to eq(%w[01 14 13 06 14 13 13 13 06])
+    expect(rows_of(bytes).first[0, 19]).to eq("01#APAC202611000002")
+
+    oci_body = records(bytes, "14", number_of(oci)).sole
+    expect([ oci_body[23, 7], oci_body[216, 10], oci_body[226, 2], oci_body[228, 8] ]).to eq([ unit.cnes, "0901010014", "12", "20261114" ])
+    expect(oci_body[56, 1]).to eq("3")
+    expect(oci_body[348, 10]).to eq("M410690001")
+    expect(procedures_of(bytes, number_of(oci))).to contain_exactly([ "0901010014", "225125", 1 ], [ "0204030030", "225125", 1 ],
+                                                                    [ "0301010072", "225125", 1 ])
+    apac_body = records(bytes, "14", number_of(apac)).sole
+    expect([ apac_body[216, 10], apac_body[226, 2] ]).to eq([ "0305010107", "12" ])
+    expect(procedures_of(bytes, number_of(apac))).to eq([ [ "0305010107", "225125", 3 ] ])
+    expect(records(bytes, "06", number_of(apac)).sole[21, 4]).to eq("I10 ")
+    trail = DomainEvent.where(name: "clinical_record.viewed").map(&:payload).select { |p| p.key?("regulation_request_ids") }.sole
+    expect(trail).to include("regulation_request_ids" => match_array([ oci.id, apac.id ]), "user_id" => admin.id)
+
+    get path, params: { health_unit_id: unit.id, competence: "202611" }
+    expect(response).to have_http_status(:ok)
+    expect(json_body["items"].sole.keys).to match_array(%w[id competence health_unit apacs sha256 layout_version version generated_at
+                                                          generated_by])
+    expect(response.body).not_to include("file")
+    expect(log).not_to include(apac.patient.full_name)
+    expect(log).not_to include(apac.patient.mother_name) if apac.patient.mother_name.present?
+    expect(log).not_to include("I10")
+  end
+
+  it "billing_clerk gera; a segunda geração é a versão 2; a lista vem da mais nova" do
+    concluded_oci!
+    clerk = billing_clerk!
+    generate(by: clerk)
+    expect(response).to have_http_status(:created)
+    generate(by: clerk)
+    expect([ response.status, json_body["version"] ]).to eq([ 201, 2 ])
+    get path, params: { health_unit_id: unit.id }
+    expect(json_body["items"].map { |i| i["version"] }).to eq([ 2, 1 ])
+    get path
+    expect(json_body["items"].size).to eq(2)
+  end
+
+  it "unidade sem prestador próprio → 422 not_own_provider; unidade sem APAC → 422 nothing_to_export; nada gravado" do
+    other = create_unit("UBS #{SecureRandom.hex(3)}", cnes: regulation_cnes)
+    generate(unit_id: other.id)
+    expect([ response.status, json_body ]).to eq([ 422, { "error" => "not_own_provider", "path" => "health_unit_id" } ])
+    generate
+    expect([ response.status, json_body ]).to eq([ 422, { "error" => "nothing_to_export" } ])
+    expect(ApacExport.count).to eq(0)
+    expect(DomainEvent.where(name: "apac_export.generated")).to be_empty
+  end
+
+  it "autorização emitida sem procedimento realizado na competência fica fora; OCI aberta e not_concluded ficam fora" do
+    hemodialysis!(performed: 0)
+    open_oci = authorized!(kind: "oci", code: "0901010014")
+    record!(open_oci, "0301010072")
+    closed = authorized!(kind: "oci", code: "0901010014")
+    close!(closed, outcome: "not_concluded", exit_reason: "1.4")
+    generate
+    expect([ response.status, json_body ]).to eq([ 422, { "error" => "nothing_to_export" } ])
+
+    included = concluded_oci!
+    generate
+    expect(response).to have_http_status(:created)
+    bytes = ApacExport.find(json_body["id"]).bytes
+    expect(rows_of(bytes).select { |row| row.start_with?("14") }.map { |row| row[8, 13] }).to eq([ number_of(included) ])
+  end
+
+  # Q43 (b): a OCI concluded ainda awaiting_review (modo "depois", sem número) não entra.
+  it "Q43: OCI concluded em awaiting_review fica fora; depois de emitida, entra" do
+    RegulationApacSetting.current.update!(authorization_moment: "after", version: 2)
+    request = concluded_oci!
+    expect(request.current_authorization).to have_attributes(stage: "awaiting_review", number: nil)
+    generate
+    expect([ response.status, json_body ]).to eq([ 422, { "error" => "nothing_to_export" } ])
+
+    reviewer = apac_regulator!
+    reviewed = Regulation::ReviewAuthorization.call(authorization: request.current_authorization, decision: "issue", reason: nil,
+                                                    version: request.reload.version, by: reviewer)
+    expect(reviewed).to be_ok
+    generate
+    expect([ response.status, json_body["apacs"] ]).to eq([ 201, 1 ])
+  end
+
+  # Q41: a quantidade é a contagem dos realizados na unidade, na validade, até a solicitada.
+  it "Q41: APAC com quantidade 3 e três realizados → 3; um quarto não passa da solicitada; o de outra unidade não conta" do
+    request = hemodialysis!
+    record!(request, "0305010107", on: Date.new(2026, 11, 20))
+    elsewhere = create_unit("Outra #{SecureRandom.hex(3)}", kind: "other", cnes: regulation_cnes)
+    other = hemodialysis!(performed: 0, quantity: 2)
+    record!(other, "0305010107", on: Date.new(2026, 11, 21))
+    record!(other, "0305010107", on: Date.new(2026, 11, 22), at: elsewhere)
+    generate
+    bytes = ApacExport.find(json_body["id"]).bytes
+    expect(procedures_of(bytes, number_of(request))).to eq([ [ "0305010107", "225125", 3 ] ])
+    expect(procedures_of(bytes, number_of(other))).to eq([ [ "0305010107", "225125", 1 ] ])
+    expect(json_body["amount_cents"]).to eq(25_157 * 4)
+  end
+
+  # Ruling do controlador (Q41/Q42): a remessa conta pela simulação de vagas do
+  # OciBlock, não pela ligação. A (nov–dez) e B (dez–jan), mesmo paciente, qtd 1
+  # da consulta: X (3/11, outra unidade) ocupa a vaga de A; a consulta de 5/12,
+  # ligada a A, fica na vaga de B — a APAC de A sai sem consulta.
+  it "Q41: a consulta ligada à OCI A, mas na vaga da OCI B, não entra na APAC de A" do
+    first_oci = authorized!(kind: "oci", code: "0901010014")
+    citizen = Citizen.find_by!(patient_id: first_oci.patient_id)
+    travel_to(now + 1.minute)
+    second_request = laudo_request!(kind: "oci", code: "0901010014", citizen: citizen)
+    offer = offer!(provider: own, target_type: "procedure", target_code: "0901010014", month: Date.new(2026, 12, 1), quantity: 10)
+    fpo_line!(provider: own, code: "0901010014", financing: "faec", faec_program: "040086", amount_cents: 5_000_000, competence: "202612")
+    expect(CareRegulation::Authorize.call(request: second_request, offer_id: offer.id, version: second_request.version, by: regulator,
+                                          apac: true)).to be_ok
+    elsewhere = create_unit("Outra #{SecureRandom.hex(3)}", kind: "other", cnes: regulation_cnes)
+    record!(first_oci, "0301010072", on: Date.new(2026, 11, 3), at: elsewhere)
+    record!(first_oci, "0204030030")
+    travel_to Time.zone.local(2026, 12, 10, 10, 0)
+    linked = record!(first_oci, "0301010072", on: Date.new(2026, 12, 5))
+    expect(linked.regulation_authorization_id).to eq(first_oci.reload.current_authorization.id)
+    close!(first_oci)
+
+    generate(competence: "202612")
+    bytes = ApacExport.find(json_body["id"]).bytes
+    expect(procedures_of(bytes, number_of(first_oci))).to contain_exactly([ "0901010014", "225125", 1 ], [ "0204030030", "225125", 1 ])
+  end
+
+  it "OCI com dois secundários: valor zerado (a remessa vale só o principal); o motivo 1.2 vira 12" do
+    oci = concluded_oci!(exit_reason: "1.2")
+    generate
+    expect(json_body["amount_cents"]).to eq(22_245)
+    bytes = ApacExport.find(json_body["id"]).bytes
+    expect(records(bytes, "14", number_of(oci)).sole[226, 2]).to eq("12")
+    expect(procedures_of(bytes, number_of(oci)).map(&:first)).to contain_exactly("0901010014", "0204030030", "0301010072")
+  end
+
+  # Ruling do controlador: o secundário de APAC faturado no BPA não vai à APAC (sem cobrança dupla).
+  it "secundário de APAC que vai ao BPA fica fora" do
+    procedures = [ { "sigtap_code" => "0305010107", "role" => "principal", "quantity" => 1 },
+                   { "sigtap_code" => "0202010503", "role" => "secondary", "quantity" => 1 } ]
+    request = authorized!(kind: "apac", code: "0305010107", procedures: procedures)
+    record!(request, "0305010107")
+    exam = record!(request, "0202010503")
+    expect(exam.instrument).not_to eq("not_bpa")
+    expect(exam.blocking_reasons).not_to include("oci_secondary_active")
+    generate
+    bytes = ApacExport.find(json_body["id"]).bytes
+    expect(procedures_of(bytes, number_of(request)).map(&:first)).to eq([ "0305010107" ])
+  end
+
+  # A-c6: os valores na release da competência da remessa, com fallback para a anterior.
+  it "só a release do mês anterior → usa a anterior (competência 202612 com a SIGTAP 202611)" do
+    request = hemodialysis!(performed: 0)
+    travel_to Time.zone.local(2026, 12, 10, 10, 0)
+    record!(request, "0305010107", on: Date.new(2026, 12, 3))
+    expect(TerminologyRelease.active.where(kind: "sigtap", version: "202612")).to be_empty
+    generate(competence: "202612")
+    expect([ response.status, json_body["amount_cents"] ]).to eq([ 201, 25_157 ])
+  end
+
+  it "cidade sem IBGE ou sem a configuração do faturamento → 409 settings_missing (Q36), nada gravado" do
+    concluded_oci!
+    city_profile!.update!(ibge_code: nil)
+    generate
+    expect([ response.status, json_body ]).to eq([ 409, { "error" => "settings_missing" } ])
+    city_profile!.update!(ibge_code: "4106902")
+    BillingSetting.delete_all
+    generate
+    expect([ response.status, json_body ]).to eq([ 409, { "error" => "settings_missing" } ])
+    expect(ApacExport.count).to eq(0)
+  end
+
+  it "competência, unidade e chave inválidas → 422 com o path; sem step-up → 401" do
+    stepped_up!(admin)
+    [ [ { health_unit_id: unit.id, competence: "202613" }, "competence" ], [ { health_unit_id: "x", competence: "202611" }, "health_unit_id" ],
+      [ { health_unit_id: unit.id, competence: "202611", file: "x" }, "file" ] ].each do |payload, field|
+      json_post path, payload
+      expect([ response.status, json_body ]).to eq([ 422, { "error" => "invalid_request", "path" => field } ]), field
+    end
+    get path, params: { competence: "2026-11" }
+    expect([ response.status, json_body ]).to eq([ 422, { "error" => "invalid_request", "path" => "competence" } ])
+    get path, params: { other: "1" }
+    expect(json_body).to eq("error" => "invalid_request", "path" => "other")
+
+    sign_in_as(billing_clerk!)
+    json_post path, { health_unit_id: unit.id, competence: "202611" }
+    expect([ response.status, json_body ]).to eq([ 401, { "error" => "mfa_required" } ])
+  end
+
+  it "regulador → 403 missing_role; interruptor desligado → 403 feature_disabled; arquivo desconhecido → 404" do
+    stepped_up!(regulator)
+    json_post path, { health_unit_id: unit.id, competence: "202611" }
+    expect([ response.status, json_body ]).to eq([ 403, { "error" => "missing_role" } ])
+    get path
+    expect(response).to have_http_status(:forbidden)
+
+    sign_in_as(admin)
+    get "#{path}/#{SecureRandom.uuid}/file"
+    expect(response).to have_http_status(:not_found)
+    Platform::Features.set!(city: city, key: Regulation::ApacGate::KEY, enabled: false, maintainer: ledi_maintainer!)
+    CityCatalog.reset_cache!
+    get path
+    expect([ response.status, json_body ]).to eq([ 403, { "error" => "feature_disabled", "feature" => "care_regulation_apac" } ])
+  end
+end

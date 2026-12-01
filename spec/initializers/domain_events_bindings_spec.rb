@@ -349,6 +349,14 @@ RSpec.describe "regulation apac bindings (26b)" do
   # Task 11 (Q7): o encerramento da OCI não muda a situação do pedido — só
   # oci.closed (regulation_request_id, user_id), sem consumidor; nunca um
   # evento de pedido (o envio à RNDS não o segue).
+  # Task 12: a remessa APAC publica só apac_export.generated (apac_export_id,
+  # user_id), sem consumidor; o download não publica evento próprio (a trilha é
+  # o clinical_record.viewed da lista).
+  it "apac_export.generated sem consumidor; nenhum apac_export.downloaded" do
+    expect(DomainEvents.registry["apac_export.generated"]).to eq([])
+    expect(DomainEvents.registry.keys).not_to include("apac_export.downloaded")
+  end
+
   it "oci.closed sem consumidor; nenhum regulation_request.oci_closed" do
     expect(DomainEvents.registry["oci.closed"]).to eq([])
     expect(DomainEvents.registry.keys.grep(/\Aregulation_request\.oci/)).to be_empty

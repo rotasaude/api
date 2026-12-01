@@ -553,6 +553,10 @@ Rails.application.routes.draw do
     get    "oci",                                  to: "oci#index"
     post   "requests/:id/procedures/:pid/performed", to: "oci#performed"
     post   "requests/:id/oci_close",               to: "oci#close"
+    # Módulo 26b (contrato §7; Q10, Q23): remessa APAC da rede própria (gate care_regulation_apac).
+    get    "apac_exports",          to: "apac_exports#index"
+    post   "apac_exports",          to: "apac_exports#create"
+    get    "apac_exports/:id/file", to: "apac_exports#file"
   end
 
   # Módulo 28 (ADR 0046; contrato §16 O1): saúde bucal, sessão do dashboard.
