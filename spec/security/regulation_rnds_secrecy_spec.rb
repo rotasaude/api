@@ -87,6 +87,13 @@ module RegulationRndsSecrecy
 
   def self.contains?(text, secret) = text.to_s.b.downcase.include?(secret.to_s.b.downcase)
 
+  # O payload cru é o envelope do AR Encryption: {"p": base64, "h": {"iv": base64, "at": base64, ...}}.
+  # Procurar o segredo no base64 dá falso positivo (um CID de 4 letras surge por acaso no texto cifrado);
+  # procura-se nos bytes decodificados de cada valor do envelope.
+  def self.envelope_bytes(raw)
+    leaves_of(JSON.parse(raw)).map { |leaf| leaf.is_a?(String) ? Base64.strict_decode64(leaf) : leaf.to_s }.join("\n")
+  end
+
   # Todas as chaves de um JSON, em qualquer profundidade.
   def self.keys_of(value)
     case value
@@ -536,7 +543,8 @@ RSpec.describe "Sigilo do envio da regulação à RNDS (26c)", type: :request do
     # §9: o payload só cifrado no banco; NULL 30 dias depois do aceite ou do envio (Q17, I5), com o interruptor ligado ou não.
     it "o payload está cifrado no banco e o conteúdo (CPF e CID) só aparece decifrado" do
       expect(ids[:raw_payloads].size).to be >= 10
-      raw = ids[:raw_payloads].join("\n")
+      expect(ids[:raw_payloads].map { |r| JSON.parse(r).keys.sort }).to all(eq(%w[h p])) # só o envelope cifrado
+      raw = ids[:raw_payloads].map { |r| secrecy.envelope_bytes(r) }.join("\n")
       (people + clinical + [ secrecy::REQUESTER_ID, "Bundle", "Composition", "ServiceRequest" ]).each do |secret|
         expect(secrecy.contains?(raw, secret)).to be(false), "payload cru contém #{secret.inspect}"
       end
