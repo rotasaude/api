@@ -40,7 +40,7 @@ module CareRegulation
 
       json = json.merge(procedures: procedures(r, today, batch))
       json = json.merge(oci: oci(r)) if r.authorization_kind == "oci"
-      json = json.merge(laudo: laudo_json(r)) if laudo
+      json = json.merge(laudo: laudo_json(r, batch)) if laudo
       hide_complement = !clinical && Regulation::ApacCatalog::LAUDO_KINDS.include?(r.authorization_kind)
       json.merge(events: r.events.map { |e| event(e, review_reason: review_reason, complement_reason: !hide_complement) })
     end
@@ -50,9 +50,11 @@ module CareRegulation
     # dos pedidos com reserva viva e, com `procedures: true`, os nomes SIGTAP de
     # todos os solicitados — um punhado de consultas, qualquer que seja o
     # tamanho da página.
-    Batch = Data.define(:reservations, :balances, :names)
+    # Q74: `signed` (com `laudo: true`): laudo_id → signed_at das assinaturas gravadas dos laudos da
+    # página, numa consulta só; nulo quando a lista não mostra o laudo.
+    Batch = Data.define(:reservations, :balances, :names, :signed)
 
-    def batch(rows, today: Time.zone.today, procedures: false)
+    def batch(rows, today: Time.zone.today, procedures: false, laudo: false)
       rows = rows.to_a
       shown = rows.filter_map { |r| shown_authorization(r) }.select(&:financing)
       live = shown.empty? ? {} : FpoReservation.live.where(regulation_authorization_id: shown.map(&:id)).preload(:fpo_line)
@@ -63,7 +65,16 @@ module CareRegulation
       ActiveRecord::Associations::Preloader.new(records: wanted, associations: :requested_procedures).call if wanted.any?
       codes = procedures ? rows.flat_map { |r| r.requested_procedures.map { |row| [ "procedure", row.sigtap_code ] } }.uniq : []
       names = codes.empty? ? {} : Targets.names_for(codes, on: today)
-      Batch.new(reservations: live, balances: balances, names: names)
+      Batch.new(reservations: live, balances: balances, names: names, signed: laudo ? signed_at_of(rows) : nil)
+    end
+
+    # laudo_id → signed_at (pedido de assinatura `signed`, a fonte do RegulationLaudo#signed_signature).
+    def signed_at_of(rows)
+      ids = rows.filter_map { |r| r.laudo&.id }
+      return {} if ids.empty?
+
+      Signature.joins(:signature_request).where(signature_requests: { document_type: "RegulationLaudo", document_id: ids, status: "signed" })
+               .pluck("signature_requests.document_id", :signed_at).to_h
     end
 
     def list_item(r, today: Time.zone.today, clinical: true, batch: nil)
@@ -84,10 +95,17 @@ module CareRegulation
     end
 
     # O laudo do pedido por laudo (o cid_principal é o cid10 do pedido, Q6); nulo no BPA.
-    def laudo_json(r)
+    # Q74: `signed_at` é o instante da assinatura gravada (RegulationLaudo#signed_signature,
+    # a mesma do `laudo_signed` do complemento); nulo enquanto não assinado.
+    def laudo_json(r, batch = nil)
       found = r.laudo
       found && { version: found.version, clinical_summary: found.clinical_summary, cid_principal: found.cid_principal,
-                 cid_secondary: found.cid_secondary, findings: found.findings, character: found.character, clinic: found.clinic }
+                 cid_secondary: found.cid_secondary, findings: found.findings, character: found.character, clinic: found.clinic,
+                 signed_at: signed_at(found, batch)&.iso8601 }
+    end
+
+    def signed_at(laudo, batch)
+      batch&.signed ? batch.signed[laudo.id] : laudo.signed_signature&.signed_at
     end
 
     # Os procedimentos solicitados, na ordem gravada, com o nome da SIGTAP de hoje.
@@ -161,6 +179,7 @@ module CareRegulation
         fpo_line: line && { id: line.id, level: line.level, code: line.code, amount_cents: line.amount_cents,
                             complement_cents_per_unit: line.complement_cents_per_unit,
                             balance_cents: balance },
+        budget_source: found.budget_source,
         ceiling_overridden: found.read_attribute_before_type_cast("ceiling_override_reason").present?,
         reservation_mismatch: mismatch?(r, live) }
     end

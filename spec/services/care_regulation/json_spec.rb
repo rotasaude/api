@@ -49,7 +49,7 @@ RSpec.describe CareRegulation::Json do
                           at: live.created_at.iso8601, by: { name: Screenings::Json.staff_name(live.authorized_by_user) },
                           # Módulo 26b (Task 8): as chaves da autorização por laudo, vazias no BPA sem o interruptor.
                           authorization_kind: "bpa", number: nil, stage: nil, valid_from_competence: nil, valid_until_competence: nil,
-                          financing: nil, faec_program: nil, reserved_cents: nil, fpo_line: nil, ceiling_overridden: false,
+                          financing: nil, faec_program: nil, reserved_cents: nil, fpo_line: nil, budget_source: nil, ceiling_overridden: false,
                           reservation_mismatch: false)
       expect(auth).to be_persisted
     end
