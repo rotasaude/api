@@ -242,6 +242,27 @@ RSpec.describe "Regulação — remessa APAC (26b)", type: :request do
     expect([ response.status, json_body ]).to eq([ 422, { "error" => "nothing_to_export", "skipped" => [] } ])
   end
 
+  # Q71: principal_not_performed sai UMA vez — na remessa da última
+  # competência da validade da APAC única (aqui 202612: autorizada em
+  # novembro, validade 202611–202612) e nas regerações dela; nas competências
+  # seguintes não volta.
+  it "Q71: principal_not_performed só na última competência da validade e nas regerações dela; ausente na seguinte" do
+    idle = hemodialysis!(performed: 0, quantity: 1)
+    good = hemodialysis!(performed: 0, quantity: 1)
+    expect(idle.current_authorization.valid_until_competence).to eq("202612")
+    travel_to Time.zone.local(2026, 12, 10, 10, 0)
+    record!(good, "0305010107", on: Date.new(2026, 12, 3))
+    skipped = [ { "authorization_id" => idle.reload.current_authorization.id, "reason" => "principal_not_performed" } ]
+    generate(competence: "202612")
+    expect([ response.status, json_body["version"], json_body["skipped"] ]).to eq([ 201, 1, skipped ])
+    generate(competence: "202612") # regeração
+    expect([ response.status, json_body["version"], json_body["skipped"] ]).to eq([ 201, 2, skipped ])
+
+    travel_to Time.zone.local(2027, 1, 12, 10, 0)
+    generate(competence: "202701")
+    expect([ response.status, json_body ]).to eq([ 422, { "error" => "nothing_to_export", "skipped" => [] } ])
+  end
+
   # Q41/Q44: a quantidade é a contagem dos realizados na unidade, na validade,
   # até a solicitada; a APAC só entra completa (ou na última competência).
   it "Q41: APAC com quantidade 3 e três realizados → 3; um quarto não passa da solicitada; incompleta fica pendente" do

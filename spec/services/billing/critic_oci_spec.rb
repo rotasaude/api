@@ -133,6 +133,38 @@ RSpec.describe Billing::Critic, type: :model do
                                               establishment: establishment)).to be(false)
     end
 
+    # Q69: o dia do encerramento (no fuso da cidade) fica DENTRO da vaga; o
+    # dia seguinte já vai ao BPA-I. Encerrada às 23h30 de 20/11 (21/11 em UTC).
+    it "Q69: a consulta no próprio dia do encerramento fica bloqueada; a do dia seguinte é faturável" do
+      procedures = [ { "sigtap_code" => "0901010014", "role" => "principal", "quantity" => 1 },
+                     { "sigtap_code" => "0204030030", "role" => "secondary", "quantity" => 1 },
+                     { "sigtap_code" => "0301010072", "role" => "secondary", "quantity" => 3 } ]
+      request = laudo_request!(kind: "oci", code: "0901010014", procedures: procedures)
+      offer = offer!(provider: provider, target_type: "procedure", target_code: "0901010014", month: Date.new(2026, 11, 1), quantity: 10)
+      expect(CareRegulation::Authorize.call(request: request, offer_id: offer.id, version: request.version, by: regulator, apac: true)).to be_ok
+      request.patient.update!(BillingHelpers::DEMOGRAPHICS)
+      record!(request.reload, code: "0204030030")
+      record!(request)
+      travel_to Time.zone.local(2026, 11, 20, 23, 30)
+      closed = Regulation::CloseOci.call(request: request.reload, outcome: "concluded", exit_reason: "1.1", version: request.version,
+                                         by: regulator)
+      expect(closed).to be_ok
+      expect(request.reload.oci_closed_at.utc.to_date).to eq(Date.new(2026, 11, 21))
+
+      insert = lambda do |day|
+        Billing::Record.insert!(patient: request.patient, establishment: Billing::Establishment.for_unit(unit), professional: performer,
+                                cbo_code: "225125", source: "manual", performed_on: Date.new(2026, 11, day), sigtap_code: "0301010072",
+                                quantity: 1, cid10: nil, character: "elective", recorded_by: performer).reload
+      end
+      same_day = insert.call(20)
+      expect(same_day.blocking_reasons).to include("oci_secondary_active")
+      expect(Regulation::OciBlock.active?(same_day)).to be(true)
+      travel_to Time.zone.local(2026, 11, 21, 10, 0)
+      next_day = insert.call(21)
+      expect(next_day).to have_attributes(billable: true, blocking_reasons: [])
+      expect(Regulation::OciBlock.active?(next_day)).to be(false)
+    end
+
     # Fix round 1 (Q41; Portaria 1.640/2024, art. 12): uma ligação por
     # solicitado, mas o bloqueio do BPA-I cobre todo realizado do paciente com
     # o código de um secundário de OCI ativa, na validade, ligado ou não, até
