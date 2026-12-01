@@ -15,6 +15,8 @@ require "webmock/rspec"
 #   `after`, a lista de revisão, a revisão negada (uma recusa e o motivo
 #   marcado) e o detalhe com o motivo (Q38);
 # - quem não pediu nem regula: o PDF (Q50) e a assinatura (Q55) → 404;
+# - a colega da unidade: a lista de devolvidos com o pedido APAC devolvido
+#   (Q62: sem cid10 nem justificativa fora da linha de quem pediu);
 # - o admin: o momento (after e de volta a before) e a remessa APAC da rede
 #   própria, com uma APAC que entra (o paciente marcado) e outra pulada por
 #   demografia (Q46), a lista e o arquivo.
@@ -39,8 +41,11 @@ module RegulationApacSecrecy
   TEXTS = {
     summary: "Reservado AP1 nodulo endurecido no quadrante sigiloso Quelonita",
     findings: "Reservado AP2 achado de imagem sigiloso Turmalinha",
-    aih_summary: "Reservado AP6 colica biliar sigilosa Rodonita de repeticao"
+    aih_summary: "Reservado AP6 colica biliar sigilosa Rodonita de repeticao",
+    apac_summary: "Reservado AP7 dialise sigilosa com fistula Amazonita"
   }.freeze
+  # O motivo da devolução é do 26a (vai à unidade no andamento): texto comum, não é marca.
+  RETURN_REASON = "Falta o exame de imagem anterior".freeze
   JUSTIFICATION = "Reservado AP3 justificativa clinica sigilosa Ametrina".freeze
   CEILING_REASON = "Reservado AP4 teto estourado por urgencia Crisoberila".freeze
   REVIEW_REASON = "Reservado AP5 revisao negada por motivo Espinelia".freeze
@@ -59,23 +64,31 @@ module RegulationApacSecrecy
     "POST /attendance/consultations/:id/regulation_requests", "GET /attendance/consultations/:id/regulation_requests",
     "GET /regulation/requests/:id", "POST /regulation/requests/:id/authorize", "POST /regulation/authorizations/:id/review",
     "POST /regulation/requests/:id/procedures/:id/performed", "POST /regulation/requests/:id/oci_close",
+    "POST /regulation/requests/:id/return",
     "GET /regulation/requests/:id/laudo.pdf", "GET /signature/signatures/:id"
   ].freeze
-  # O cid10 e a justificativa do pedido são do item da fila do 26a (contrato §2, list_item).
-  REQUEST_ROUTES = (LAUDO_ROUTES + [ "GET /regulation/requests" ]).freeze
+  # O cid10 e a justificativa do pedido por laudo: onde o laudo sai (Q62 b: nunca numa lista).
+  REQUEST_ROUTES = LAUDO_ROUTES
   # Q38: o motivo da revisão negada só no detalhe do regulador.
   REVIEW_ROUTES = [ "GET /regulation/requests/:id" ].freeze
   # CPF e CNS inteiros: só no arquivo da remessa, no PDF do laudo e na assinatura (o JSON mascara, L8).
   IDENTITY_ROUTES = [ "GET /regulation/apac_exports/:id/file", "GET /regulation/requests/:id/laudo.pdf", "GET /signature/signatures/:id" ].freeze
-  # As listas do 26b: nenhuma marca (laudo, CID, justificativa, motivos, CPF, CNS).
+  # Toda lista: nenhuma marca (laudo, CID, justificativa, motivos, CPF, CNS), sem exceção (Q62 b):
+  # a fila e os devolvidos do 26a (lidos pela colega da unidade) e as do 26b.
   # Task 14 (estacionada): GET /regulation/oci_queue_exports entra aqui quando chegar.
-  APAC_LISTS = [ "GET /regulation/authorizations", "GET /regulation/oci", "GET /regulation/apac_exports" ].freeze
+  LISTS = [ "GET /regulation/requests", "GET /regulation/returned", "GET /regulation/authorizations", "GET /regulation/oci",
+            "GET /regulation/apac_exports" ].freeze
   REFUSAL_KEYS = %w[error path feature].freeze
-  # Q46: os motivos de pular da remessa (códigos, nunca dado de pessoa).
-  SKIP_REASONS = %w[principal_not_performed oci_without_secondary missing_demographics missing_patient_cns missing_requester_cns
-                    missing_authorizer missing_cid missing_cbo invalid_field].freeze
+  # Q46: os motivos de pular da remessa (códigos, nunca dado de pessoa). O app não tem a lista
+  # numa constante (só PRINCIPAL_NOT_PERFORMED): os outros são os do cabeçalho de Regulation::ApacRemittance.
+  SKIP_REASONS = ([ Regulation::ApacRemittance::PRINCIPAL_NOT_PERFORMED ] +
+                  %w[oci_without_secondary missing_demographics missing_patient_cns missing_requester_cns missing_authorizer missing_cid
+                     missing_cbo invalid_field]).freeze
   # Os eventos do 26b e os do pedido do 26a (regulation_request.<evento>).
   MODULE_EVENT = /\A(regulation_authorization|fpo_reservation|oci|apac_export|oci_queue_export|regulation_request)\./
+  # Os arquivos do 26b (varredura de fonte). Arquivo NOVO do 26b entra aqui; o exemplo
+  # "toda a pasta regulation/ do 26b está nas globs" falha se um de app/{commands,services}/regulation
+  # ficar de fora (os do 26c, rnds/rira, são a exclusão de lá).
   MODULE_GLOBS = %w[
     app/commands/regulation/{apply_fpo_import,close_oci,discard_fpo_import,generate_apac_export,mark_performed,review_authorization,save_apac_settings,save_fpo_line,save_laudo,save_number_range,upload_fpo_import}.rb
     app/services/regulation/{apac_catalog,apac_file,apac_gate,apac_json,apac_remittance,authorization_number,authorization_preview,authorization_terms,authorizer,check_digit,fifth_digit,fpo_csv,fpo_pick,fpo_rules,laudo_pdf,laudo_rules,laudo_signature,laudo_targets,oci_block,oci_list,oci_recalculation,performed_link,reservations,validity}.rb
@@ -177,6 +190,14 @@ RSpec.describe "Sigilo da regulação por laudo (26b)", type: :request do
       "procedures" => [ principal(s::AIH) ] }
   end
 
+  # O pedido APAC que o regulador devolve: o pedido da colega na lista de devolvidos (Q62 b).
+  def apac_body
+    s = secrecy
+    { "type" => "procedure", "target_code" => s::APAC, "authorization_kind" => "apac", "cid10" => s::CID_PRINCIPAL,
+      "justification" => s::JUSTIFICATION, "suggested_color" => "yellow",
+      "laudo" => { "clinical_summary" => s::TEXTS[:apac_summary] }, "procedures" => [ principal(s::APAC) ] }
+  end
+
   # APAC da rede própria pelo caminho dos comandos (o rascunho e a promoção pelas
   # rotas já estão na OCI e na AIH): autorizada no `own` e, com performed, realizada.
   def own_apac!(citizen, offer, regulator, own_unit, performed:)
@@ -231,6 +252,7 @@ RSpec.describe "Sigilo da regulação por laudo (26b)", type: :request do
         other_patient: other_patient,
         oci_consultation: started_consultation!(unit: unit, doctor: doctor, citizen: citizen),
         aih_consultation: started_consultation!(unit: unit, doctor: doctor, citizen: citizen),
+        apac_consultation: started_consultation!(unit: unit, doctor: doctor, citizen: citizen),
         # B: a APAC do paciente marcado, realizada (entra na remessa); C: a do outro, sem endereço (pulada, Q46).
         apac_in: own_apac!(citizen, offers[:own], regulator, own_unit, performed: true),
         apac_skipped: own_apac!(other_citizen, offers[:own], regulator, own_unit, performed: true) }
@@ -238,6 +260,7 @@ RSpec.describe "Sigilo da regulação por laudo (26b)", type: :request do
     admin, doctor, regulator, other = prep.values_at(:admin, :doctor, :regulator, :other)
     oci_path = "/attendance/consultations/#{prep[:oci_consultation].id}/regulation_requests"
     aih_path = "/attendance/consultations/#{prep[:aih_consultation].id}/regulation_requests"
+    apac_path = "/attendance/consultations/#{prep[:apac_consultation].id}/regulation_requests"
 
     started_at = Time.current
     platform_before = PlatformEvent.count
@@ -249,7 +272,8 @@ RSpec.describe "Sigilo da regulação por laudo (26b)", type: :request do
       ids[:oci_draft] = req(:post, oci_path, oci_body)
       req(:get, oci_path)
       ids[:aih_draft] = req(:post, aih_path, aih_body)
-      [ prep[:oci_consultation], prep[:aih_consultation] ].each do |consultation|
+      ids[:apac_draft] = req(:post, apac_path, apac_body)
+      [ prep[:oci_consultation], prep[:aih_consultation], prep[:apac_consultation] ].each do |consultation|
         req(:patch, "/attendance/consultations/#{consultation.id}", draft_body)
         req(:post, "/attendance/consultations/#{consultation.id}/finalize", { outcome: { outcome: "discharged" } })
       end
@@ -262,6 +286,10 @@ RSpec.describe "Sigilo da regulação por laudo (26b)", type: :request do
       sign_in_as(regulator)
       req(:get, "/regulation/requests")
       req(:get, "/regulation/requests/#{oci.id}")
+      # A APAC devolvida à unidade (o motivo é do 26a, texto comum).
+      ids[:apac] = ids[:apac_draft].fetch("id")
+      ids[:returned_decision] = req(:post, "/regulation/requests/#{ids[:apac]}/return",
+                                    { reason: s::RETURN_REASON, version: in_city { RegulationRequest.find(ids[:apac]).version } })
       authorize = "/regulation/requests/#{oci.id}/authorize"
       version = in_city { oci.reload.version }
       refuse(:ceiling_exhausted, :post, authorize, { offer_id: prep[:offers][:clinic].id, version: version }, status: 409)
@@ -285,6 +313,8 @@ RSpec.describe "Sigilo da regulação por laudo (26b)", type: :request do
       req(:get, "/regulation/requests/#{oci.id}/laudo.pdf")
       ids[:signature_read] = req(:get, "/signature/signatures/#{ids[:signature]}")
       sign_in_as(other)
+      # A colega da unidade lê os devolvidos: a linha da APAC sem cid10 nem justificativa (Q62 b).
+      ids[:returned] = req(:get, "/regulation/returned?unit_id=#{prep[:unit].id}")
       refuse(:laudo_pdf_outsider, :get, "/regulation/requests/#{oci.id}/laudo.pdf", status: 404)
       refuse(:signature_outsider, :get, "/signature/signatures/#{ids[:signature]}", status: 404)
 
@@ -371,6 +401,9 @@ RSpec.describe "Sigilo da regulação por laudo (26b)", type: :request do
       expect(ids[:closed]["oci"]).to include("outcome" => "concluded", "exit_reason" => "1.1")
       expect(ids[:awaiting]["items"].map { |item| item["regulation_request_id"] }).to eq([ ids[:aih] ])
       expect(ids[:awaiting_after]["items"]).to be_empty
+      expect(ids[:returned_decision]).to include("status" => "returned", "cid10" => secrecy::CID_PRINCIPAL)
+      expect(ids[:returned]["requests"].map { |row| row["id"] }).to eq([ ids[:apac] ])
+      expect(ids[:returned]["requests"].sole).to include("authorization_kind" => "apac", "cid10" => nil, "justification" => nil)
       expect(ids[:review]["events"].map { |event| event["status"] }).to include("review_denied")
       expect(ids[:aih_detail]["events"].find { |event| event["status"] == "review_denied" }["reason"]).to eq(secrecy::REVIEW_REASON)
       expect(ids[:export]).to include("apacs" => 1)
@@ -423,7 +456,7 @@ RSpec.describe "Sigilo da regulação por laudo (26b)", type: :request do
       paths.each do |path|
         all_markers.each { |secret| expect(secrecy.contains?(path, secret)).to be(false), "#{path} contém #{secret.inspect}" }
         query = path.split("?", 2)[1]
-        expect(query.nil? || query == "stage=awaiting_review").to be(true), path
+        expect(query.nil? || query == "stage=awaiting_review" || query.match?(/\Aunit_id=\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/)).to be(true), path
       end
     end
 
@@ -432,7 +465,7 @@ RSpec.describe "Sigilo da regulação por laudo (26b)", type: :request do
     # arquivo, no PDF e na assinatura.
     it "o laudo, os motivos e o paciente só nas respostas que o contrato prevê" do
       expect(responses.size).to be > 30
-      expect(responses.map { |r| r[:route] }).to include(*secrecy::LAUDO_ROUTES, *secrecy::APAC_LISTS, "GET /regulation/requests",
+      expect(responses.map { |r| r[:route] }).to include(*secrecy::LAUDO_ROUTES, *secrecy::LISTS,
                                                          "POST /regulation/apac_exports", "GET /regulation/apac_exports/:id/file")
       responses.each do |r|
         where = "#{r[:route]} (#{r[:status]})"
@@ -453,13 +486,14 @@ RSpec.describe "Sigilo da regulação por laudo (26b)", type: :request do
         .to eq([ "GET /regulation/requests/:id" ])
     end
 
-    # Q38: a resposta do POST da revisão e toda lista sem o motivo; as listas do 26b sem marca nenhuma.
-    it "nenhuma lista (fila, authorizations, oci, apac_exports) traz laudo nem motivo; as do 26b, marca nenhuma" do
-      lists = responses.select { |r| r[:verb] == "GET" && (secrecy::APAC_LISTS + [ "GET /regulation/requests" ]).include?(r[:route]) }
-      expect(lists.map { |r| r[:route] }.uniq).to match_array(secrecy::APAC_LISTS + [ "GET /regulation/requests" ])
+    # Q38 e Q62 (b): toda lista sem marca nenhuma, sem exceção — a fila e os devolvidos (o pedido por
+    # laudo sem cid10 nem justificativa fora da linha de quem pediu) e as do 26b. O nome do paciente
+    # (display_name) é do item da fila do 26a e não é marca.
+    it "nenhuma lista (fila, devolvidos, authorizations, oci, apac_exports) traz marca; a revisão sem o motivo" do
+      lists = responses.select { |r| r[:verb] == "GET" && secrecy::LISTS.include?(r[:route]) }
+      expect(lists.map { |r| r[:route] }.uniq).to match_array(secrecy::LISTS)
       lists.each do |r|
-        markers = secrecy::APAC_LISTS.include?(r[:route]) ? all_markers - names : laudo + reasons + identity
-        markers.each { |secret| expect(secrecy.contains?(r[:haystack], secret)).to be(false), "#{r[:path]} contém #{secret.inspect}" }
+        (all_markers - names).each { |secret| expect(secrecy.contains?(r[:haystack], secret)).to be(false), "#{r[:path]} contém #{secret.inspect}" }
         body = JSON.parse(r[:raw])
         expect(secrecy.keys_of(body)).not_to include("laudo", "clinical_summary", "findings", "cid_secondary", "ceiling_override_reason", "file")
       end
@@ -566,6 +600,15 @@ RSpec.describe "Sigilo da regulação por laudo (26b) — Platform.audit e Domai
   def relative(file) = file.delete_prefix("#{Rails.root}/")
 
   def where(file, call) = "#{relative(file)}:#{call.location.start_line}"
+
+  # Arquivo novo do 26b em app/{commands,services}/regulation não fica fora da varredura: só os do 26c
+  # (envio à RNDS: rnds_*, rira_* e os dois comandos dele) são a exclusão.
+  it "toda a pasta regulation/ do 26b está nas globs" do
+    rnds = %r{/(rnds_[^/]*|rira_[^/]*|retry_rnds_sync|save_rnds_settings)\.rb\z}
+    folder = Dir[Rails.root.join("app/{commands,services}/regulation/*.rb").to_s].reject { |file| file.match?(rnds) }
+    expect(folder.size).to eq(35)
+    expect(folder - module_files).to eq([])
+  end
 
   it "nenhum Platform.audit nos arquivos do 26b (nem nos compartilhados que ele tocou)" do
     files = module_files + shared_files
