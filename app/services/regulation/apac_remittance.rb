@@ -20,8 +20,10 @@
 # competência de entrada depois não a traz de volta. A APAC única com a
 # validade vencida conta toda a validade e entra como na última competência
 # (Q44), mas sem o principal fica pendente e fora de `skipped` (o
-# principal_not_performed é da última competência, Q48 2: não se repete a
-# cada remessa).
+# principal_not_performed é da última competência, Q48 2, e só dela e das
+# regerações dela, Q71). Q70: a APAC ou OCI recusada (skipped) por dado que
+# falta volta em skipped em toda remessa seguinte até ser corrigida — é a
+# frase da Q47, de propósito.
 #
 # Já levado (Q52, substitui o replay da Q49 e a janela da Q48 3): as ligações
 # gravadas (ApacExportLink: remessa × autorização × realizado × unidades) da
@@ -182,7 +184,8 @@ module Regulation
 
     # SQL (item 5 do fix round 1; Q65): OCI encerrada concluded no mês ou
     # antes; APAC com a validade começada até a competência (cobrindo-a ou já
-    # vencida). Fora as já levadas por outra competência (exported, Q52).
+    # vencida). Fora as já levadas por outra competência (exported, Q52). Q70:
+    # a recusada numa remessa anterior volta aqui (e em skipped) até entrar.
     def authorizations(provider, competence, month, exported)
       scope = RegulationAuthorization.joins(:care_offer, :regulation_request)
                                      .where(authorization_kind: KINDS, stage: "issued", released_at: nil,
