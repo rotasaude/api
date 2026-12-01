@@ -8,7 +8,10 @@
 # unidade executante (a do prestador `own` da oferta da autorização vigente)
 # ocupa vaga; o realizado em outra unidade vai ao BPA-I dela (faturável) e
 # fica fora da APAC; OCI de prestador não `own` não tem vaga para realizado
-# gravado (o externo é marcado à mão). Alocação
+# gravado (o externo é marcado à mão) — Q48 (1): pela Q45, não pelo valor
+# zerado do secundário: o realizado fora da unidade executante vai ao BPA-I da
+# unidade onde foi feito, e a APAC do prestador externo não entra na remessa
+# da cidade (not_own_provider). Alocação
 # simulada (fix round 3), em Ruby, por paciente e código:
 #   - vagas: as unidades (quantity) de cada secundário de OCI ativa, na
 #     validade da autorização vigente dele;
