@@ -8,10 +8,20 @@
 # da unidade, não liberadas, NUMERADAS (`issued`; awaiting_review e
 # review_denied ficam fora, Q43 b), de pedido não regulado pelo estado, e
 #   - OCI: encerrada `concluded` com oci_closed_at no mês da competência (fuso
-#     da cidade; Q23). A aberta e a `not_concluded` ficam fora;
-#   - APAC fora da OCI: validade que cobre a competência.
+#     da cidade; Q23) OU antes dele (Q65). A aberta e a `not_concluded` ficam
+#     fora;
+#   - APAC fora da OCI: validade que cobre a competência OU que já acabou
+#     (Q65).
 # Em Ruby: a vigente do pedido (current_authorization) e ainda não levada
 # por OUTRA competência da unidade (Q44: a APAC única vai a uma remessa só).
+# Q65 (a): a APAC ou OCI `issued` nunca exportada cuja competência de entrada
+# já passou (emitida tarde, na revisão do modo "depois") entra na competência
+# gerada; o vínculo da Q52 (taken!) impede a duplicata, e regerar a
+# competência de entrada depois não a traz de volta. A APAC única com a
+# validade vencida conta toda a validade e entra como na última competência
+# (Q44), mas sem o principal fica pendente e fora de `skipped` (o
+# principal_not_performed é da última competência, Q48 2: não se repete a
+# cada remessa).
 #
 # Já levado (Q52, substitui o replay da Q49 e a janela da Q48 3): as ligações
 # gravadas (ApacExportLink: remessa × autorização × realizado × unidades) da
@@ -123,7 +133,7 @@ module Regulation
       used = Hash.new(0) # unidades já contadas de cada realizado
       sigtap = Sigtap.new(competence, config.fetch("bpa_instruments"))
       exported = taken!(unit, competence, used)
-      listed = authorizations(provider, competence, month).reject { |a| exported.include?(a.id) }
+      listed = authorizations(provider, competence, month, exported)
       contacts = Billing::PatientContact.for(listed.map { |a| a.regulation_request.patient_id }.uniq)
       apacs = []
       skipped = []
@@ -170,27 +180,28 @@ module Regulation
       end
     end
 
-    # SQL (item 5 do fix round 1): OCI encerrada concluded no mês; APAC com a
-    # validade cobrindo a competência.
-    def authorizations(provider, competence, month)
-      RegulationAuthorization.joins(:care_offer, :regulation_request)
-                             .where(authorization_kind: KINDS, stage: "issued", released_at: nil,
-                                    care_offers: { care_provider_id: provider.id }, regulation_requests: { state_regulated: false })
-                             .where.not(number: nil)
-                             .where(<<~SQL.squish, month.begin.in_time_zone, (month.end + 1).in_time_zone, competence, competence)
-                               (regulation_authorizations.authorization_kind = 'oci'
-                                AND regulation_requests.oci_outcome = 'concluded'
-                                AND regulation_requests.oci_closed_at >= ? AND regulation_requests.oci_closed_at < ?)
-                               OR (regulation_authorizations.authorization_kind = 'apac'
-                                   AND regulation_authorizations.valid_from_competence <= ?
-                                   AND COALESCE(regulation_authorizations.valid_until_competence,
-                                                regulation_authorizations.valid_from_competence) >= ?)
-                             SQL
-                             .order(:number)
-                             .preload(:authorizer_professional,
-                                      regulation_request: [ :authorizations, :laudo, :requested_procedures, :patient, :requester_unit,
-                                                            { requester_user: :professional } ])
-                             .to_a
+    # SQL (item 5 do fix round 1; Q65): OCI encerrada concluded no mês ou
+    # antes; APAC com a validade começada até a competência (cobrindo-a ou já
+    # vencida). Fora as já levadas por outra competência (exported, Q52).
+    def authorizations(provider, competence, month, exported)
+      scope = RegulationAuthorization.joins(:care_offer, :regulation_request)
+                                     .where(authorization_kind: KINDS, stage: "issued", released_at: nil,
+                                            care_offers: { care_provider_id: provider.id },
+                                            regulation_requests: { state_regulated: false })
+                                     .where.not(number: nil)
+      scope = scope.where.not(id: exported.to_a) if exported.any?
+      scope.where(<<~SQL.squish, (month.end + 1).in_time_zone, competence)
+             (regulation_authorizations.authorization_kind = 'oci'
+              AND regulation_requests.oci_outcome = 'concluded'
+              AND regulation_requests.oci_closed_at < ?)
+             OR (regulation_authorizations.authorization_kind = 'apac'
+                 AND regulation_authorizations.valid_from_competence <= ?)
+           SQL
+           .order(:number)
+           .preload(:authorizer_professional,
+                    regulation_request: [ :authorizations, :laudo, :requested_procedures, :patient, :requester_unit,
+                                          { requester_user: :professional } ])
+           .to_a
     end
 
     # Q44: Tally pendente; principal_not_performed na última competência sem o
@@ -210,13 +221,14 @@ module Regulation
       end
       principal = counted.find { |c| c.row.role == "principal" }
       last = (authorization.valid_until_competence || authorization.valid_from_competence) == competence
-      # Q48 (2): sem o principal, pendente até a última competência; nela, skipped.
+      late = window.end < month.begin # Q65: a validade acabou antes da competência
+      # Q48 (2): sem o principal, pendente até a última competência; nela, skipped (Q65: depois dela, pendente).
       unless principal && principal.items.any?
         return last ? Tally.principal_not_performed : Tally.pending
       end
 
       complete = counted.all? { |c| c.units >= c.row.quantity || (c.row.role == "secondary" && sigtap.bpa?(c.row.sigtap_code)) }
-      return Tally.pending unless complete || last
+      return Tally.pending unless complete || last || late
 
       Tally.due(counted.reject { |c| c.items.empty? })
     end
