@@ -199,12 +199,13 @@ RSpec.describe "Sigilo do envio da regulação à RNDS (26c)", type: :request do
     maintainer = ledi_maintainer!
     admin = regulation_admin!
     regulator = regulation_regulator!
-    offer = offer!(provider: external_provider!)
+    base = Time.zone.local(2026, 11, 20, 9, 0)
+    # A oferta é do mês do cenário, não do mês real: o Authorize só aceita oferta do mês corrente.
+    offer = offer!(provider: external_provider!, month: base.to_date.beginning_of_month)
     @responses = []
     @refusals = []
     @patients = []
     ids = {}
-    base = Time.zone.local(2026, 11, 20, 9, 0)
     travel_to base
     tick_regulation_events!
     fake = fake_rnds!
