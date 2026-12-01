@@ -300,7 +300,7 @@ RSpec.describe "care regulation bindings (ADR 0044)" do
     names.each do |name|
       expect(DomainEvents.registry[name].map(&:job)).to eq([ "Regulation::RndsSyncJob" ]), name
     end
-    transition_names = CareRegulation::Transition::EVENTS.map { |event| "regulation_request.#{event}" }
+    transition_names = CareRegulation::Transition::PUBLISHED_EVENTS.map { |event| "regulation_request.#{event}" }
     expect(transition_names - names).to be_empty
   end
 
@@ -317,6 +317,50 @@ RSpec.describe "care regulation bindings (ADR 0044)" do
     end
     expect(CareRegulation::AppointmentSyncJob::EVENTS).to match_array(names)
     expect(DomainEvents.registry["appointment.confirmed"]).to be_empty
+  end
+end
+
+# Módulo 26b (pré-voo A-c13; Task 8): os oito eventos da regulação por laudo
+# (número, revisão, reservas de teto, OCI e remessas), só ids, sem consumidor —
+# nenhum vai ao Regulation::RndsSyncJob.
+RSpec.describe "regulation apac bindings (26b)" do
+  it "declares the eight 26b events with no consumer" do
+    expect(Regulation::ApacCatalog::DOMAIN_EVENTS).to match_array(
+      %w[regulation_authorization.issued regulation_authorization.review_denied fpo_reservation.created fpo_reservation.released
+         fpo_reservation.moved oci.closed apac_export.generated oci_queue_export.generated]
+    )
+    Regulation::ApacCatalog::DOMAIN_EVENTS.each do |name|
+      expect(DomainEvents.registry.keys).to include(name)
+      expect(DomainEvents.registry[name]).to be_empty, name
+    end
+  end
+
+  # Task 9 (pré-voo B7): a negativa da revisão é andamento do pedido
+  # (`review_denied`, sem situação nova) e publica só
+  # regulation_authorization.review_denied — nunca um evento de pedido.
+  it "review_denied: andamento sem evento de pedido; só regulation_authorization.review_denied" do
+    expect(CareRegulation::Transition::EVENTS).to include("review_denied")
+    expect(CareRegulation::Transition::EVENT_FOR).not_to have_key("review_denied")
+    expect(CareRegulation::Transition::PUBLISHED_EVENTS).not_to include("review_denied")
+    expect(DomainEvents.registry.keys).not_to include("regulation_request.review_denied")
+    expect(DomainEvents.registry["regulation_authorization.review_denied"]).to eq([])
+  end
+
+  # Task 11 (Q7): o encerramento da OCI não muda a situação do pedido — só
+  # oci.closed (regulation_request_id, user_id), sem consumidor; nunca um
+  # evento de pedido (o envio à RNDS não o segue).
+  # Task 12: a remessa APAC publica só apac_export.generated (apac_export_id,
+  # user_id), sem consumidor; o download não publica evento próprio (a trilha é
+  # o clinical_record.viewed da lista).
+  it "apac_export.generated sem consumidor; nenhum apac_export.downloaded" do
+    expect(DomainEvents.registry["apac_export.generated"]).to eq([])
+    expect(DomainEvents.registry.keys).not_to include("apac_export.downloaded")
+  end
+
+  it "oci.closed sem consumidor; nenhum regulation_request.oci_closed" do
+    expect(DomainEvents.registry["oci.closed"]).to eq([])
+    expect(DomainEvents.registry.keys.grep(/\Aregulation_request\.oci/)).to be_empty
+    expect(CareRegulation::Transition::EVENTS).not_to include("oci_closed")
   end
 end
 
@@ -356,7 +400,7 @@ RSpec.describe "pharmacy bindings (ADR 0045)" do
   # consumidor, com o health_unit.changed novo (mudança de CNES da unidade) e
   # sem o care_regulation.settings_changed (Q27).
   it "binds Regulation::RndsSyncJob to exactly its 25 events" do
-    expected = CareRegulation::Transition::EVENTS.map { |event| "regulation_request.#{event}" } +
+    expected = CareRegulation::Transition::PUBLISHED_EVENTS.map { |event| "regulation_request.#{event}" } +
                %w[care_offer.changed care_provider.changed regulation_rnds.settings_changed
                   health_unit.changed] + CareRegulation::AppointmentSyncJob::EVENTS
     bound = DomainEvents.registry.select { |_name, subs| subs.map(&:job).include?("Regulation::RndsSyncJob") }.keys

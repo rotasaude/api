@@ -41,4 +41,28 @@ RSpec.describe Billing::Pending do
     expect(described_class.call(procedure.billing_period)).to eq([])
     expect(procedure.reload.blocking_reasons).to eq(%w[missing_establishment_cnes])
   end
+
+  # Módulo 26b, onda final (item 4): o bloqueio do secundário de OCI
+  # (Regulation::OciBlock) é conferido em lote — uma consulta pelos pacientes
+  # da competência; sem OCI (ou com o interruptor desligado), nenhuma por
+  # procedimento. O 22 não regride.
+  it "sem OCI: uma consulta à regulação por laudo, qualquer que seja o número de procedimentos (Pending e Close)" do
+    billing_settings!
+    counted = lambda do |&block|
+      sql = []
+      callback = ->(*, payload) { sql << payload[:sql] unless payload[:name] == "SCHEMA" }
+      ActiveSupport::Notifications.subscribed(callback, "sql.active_record", &block)
+      sql.grep(/regulation_requested_procedures|regulation_requests/).size
+    end
+    first = recorded_procedure!(unit: unit, professional: doctor, cid10: nil)
+    period = first.billing_period
+    one = counted.call { described_class.call(period) }
+    3.times { recorded_procedure!(unit: unit, professional: doctor, cid10: nil) }
+    four = counted.call { described_class.call(period) }
+    expect([ one, four ]).to eq([ 1, 1 ])
+    expect(described_class.call(period).size).to eq(4)
+    recorded_procedure!(unit: unit, professional: doctor)
+    expect(counted.call { Billing::Close.call(period: period.reload, by: billing_clerk!) }).to eq(1)
+    expect(period.reload.status).to eq("closed")
+  end
 end

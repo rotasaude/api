@@ -6,7 +6,8 @@
 # dígitos do IBGE da cidade (spec §6); telefone (e bairro, se o paciente não
 # tem) do par do wpda. Número vazio vira SN (§13 E4). BPA-C sem paciente
 # (ação de equipe do CAPS, ADR 0049): idade PATIENTLESS_AGE (gate do layout
-# do BPA-C).
+# do BPA-C). Módulo 26b (Task 10, A-c8): o número da autorização ligada
+# (PerformedProcedure#billing_authorization_number) vai no Prd-naut.
 module Billing
   module Lines
     PATIENTLESS_AGE = 0
@@ -24,6 +25,8 @@ module Billing
       # paciente (linha do CAPS cujo código virou BPA-I) nunca é faturável —
       # o Billing::Critic a marca com missing_patient_id.
       individual = procedures.select { |p| p.instrument == "bpa_i" }
+      ActiveRecord::Associations::Preloader.new(records: individual.select(&:regulation_authorization_id),
+                                                associations: :regulation_authorization).call
       contacts = PatientContact.for(individual.map(&:patient_id).uniq)
       i_lines = individual.map do |p|
         contact = contacts[p.patient_id]
@@ -36,7 +39,8 @@ module Billing
                            street: p.patient.address_street, number: p.patient.address_number.presence || Patients::Demographics::NO_NUMBER,
                            complement: p.patient.address_complement,
                            district: p.patient.address_district.presence || contact&.district, phone: contact&.phone,
-                           cpf: p.patient.cpf.presence, cns: p.patient.cns.presence)
+                           cpf: p.patient.cpf.presence, cns: p.patient.cns.presence,
+                           authorization_number: p.billing_authorization_number)
       end
       header = BpaFile::Header.new(competence: period.competence, origin_name: settings.origin_name, origin_acronym: settings.origin_acronym,
                                    origin_cnpj: settings.origin_cnpj, destination_body: settings.destination_body,

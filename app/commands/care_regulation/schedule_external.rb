@@ -44,6 +44,8 @@ module CareRegulation
         request.lock!(Decide::LOCK)
         next Result.fail(:stale_version) if version != request.version
         next Result.fail(:invalid_transition) unless valid_from?(request)
+        # Módulo 26b (Q43 c; onda final, item 8): OCI encerrada não se agenda, como no Decide e no RecordOutcome.
+        next Result.fail(:invalid_transition) unless request.oci_outcome.nil?
 
         transitioned = Transition.call(request: request, to: "scheduled", by: by, version: version,
                                        changes: { scheduled_at: time, schedule_place: place, schedule_notes: notes,

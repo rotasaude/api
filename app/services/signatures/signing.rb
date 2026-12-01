@@ -109,7 +109,7 @@ module Signatures
     end
 
     # Consulta pela finalização, adendo pela criação, documento clínico pela
-    # emissão; desempate pelo id do pedido.
+    # emissão, laudo de regulação pelo requested_at do pedido; desempate pelo id do pedido.
     def chronological(requests)
       requests.sort_by do |request|
         document = request.document
@@ -118,15 +118,18 @@ module Signatures
                when ConsultationAddendum then document.created_at
                when ClinicalDocument then document.issued_at
                when LabReport then document.created_at
+               # Módulo 26b (pré-voo A-n9): o laudo pela promoção do pedido.
+               when RegulationLaudo then document.regulation_request.requested_at
                end
         [ time || request.created_at, request.id ]
       end
     end
 
-    # A cadeia (ADR 0032) é da consulta e dos adendos dela; o documento clínico
-    # e o laudo (ADR 0037, sem consulta) não encadeiam — a falha de um não
-    # segura os outros pedidos.
-    UNCHAINED = %w[ClinicalDocument LabReport].freeze
+    # A cadeia (ADR 0032) é da consulta e dos adendos dela; o documento clínico,
+    # o laudo do laboratório (ADR 0037, sem consulta) e o laudo de regulação
+    # (26b: tem consulta, mas não entra no previous_sha256 dos adendos) não
+    # encadeiam — a falha de um não segura os outros pedidos.
+    UNCHAINED = %w[ClinicalDocument LabReport RegulationLaudo].freeze
     def chain_key(request) = UNCHAINED.include?(request.document_type) ? [ request.document_type, request.document_id ] : request.consultation_id
 
     def block(request, reason, definitive, failed, final)

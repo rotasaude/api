@@ -15,7 +15,9 @@
 #      - record! sozinho: quem chama faz a transição, levando `misses` nas
 #        mudanças (AppointmentSync: a falta contada quando a recepção já
 #        remarcou, o cidadão já foi atendido ou cancelou).
-#   A cota NÃO é liberada: a falta consome a vaga (Desvio 3).
+#   A cota NÃO é liberada: a falta consome a vaga (Desvio 3). Módulo 26b
+#   (Q9): a reserva de teto da FPO também fica na 1ª falta (passa à
+#   reautorização); o `closed` da 2ª a devolve, pela Transition.
 #
 # Módulo 26c (Q24): a linha `missed` guarda o horário e o prestador que a falta
 # vai limpar (`scheduled_at`, `ends_at` — o fim do horário no_show da rede

@@ -261,7 +261,11 @@ module Platform
                 requires: %w[feature:pharmacy]),
       Entry.new(key: "supply_programs",
                 description: "Programas de insumos (diabetes e estomia)",
-                requires: %w[feature:pharmacy_supplies feature:clinical_record])
+                requires: %w[feature:pharmacy_supplies feature:clinical_record]),
+      # 26b: decisões 1, 6, 14; desligado, o pedido por laudo é recusado e o 26a segue como está.
+      Entry.new(key: "care_regulation_apac",
+                description: "Laudo, numeração da faixa da SES, teto do prestador e remessa da APAC, da OCI e do laudo de AIH",
+                requires: %w[feature:care_regulation sigtap_billing_data])
     ].freeze
 
     KEYS = CATALOG.map(&:key).freeze
@@ -270,7 +274,7 @@ module Platform
     # interruptor sensível acrescenta a sua chave aqui.
     CITIZEN_HIDDEN = %w[psychosocial_care collective_activities vector_control zoonoses
                         bnafar bnafar_medications bnafar_vector_supplies bnafar_vaccines rnds_regulation
-                        pharmacy_supplies supply_programs].freeze
+                        pharmacy_supplies supply_programs care_regulation_apac].freeze
     class UnknownFeature < StandardError; end
 
     UNREACHABLE = [ "city_unreachable" ].freeze
@@ -395,6 +399,11 @@ module Platform
       when "rnds_sending"
         "rnds_sending_disabled" unless usable?(city, "rnds_immunization", state: state, env: env) ||
                                        usable?(city, "rnds_regulation", state: state, env: env)
+      # 26b (Valor 1): a SIGTAP com financiamento, na competência de "hoje" no
+      # fuso da CIDADE (na virada do mês o fuso do app erraria a release).
+      when "sigtap_billing_data"
+        today = Time.use_zone(city&.time_zone.presence || Time.zone.name) { Time.zone.today }
+        "sigtap_billing_data_missing" unless Terminology::SigtapBilling.loaded?(today: today)
       when "vaccination_catalog_reviewed"
         "vaccination_catalog_under_review" if !SIMULATION_ENVS.include?(env.to_s) && Vaccination::Catalog.under_review?
       when /\Acredential:(\w+)\z/

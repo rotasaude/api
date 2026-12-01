@@ -5,6 +5,8 @@
 # Escopo: a cidade toda. Municipal_admin e health_professional não leem a fila.
 # Filtros e cursor só da query (o `target_code` é o único alvo em URL e não leva
 # paciente); dado do paciente só no corpo JSON da resposta.
+# Módulo 26b (A-n12): a fila traz só o `authorization_kind`; o detalhe traz o
+# laudo e os procedimentos.
 module CareRegulation
   class RequestsController < BaseController
     QUEUE_PARAMS = (Queue::FILTERS + %w[before limit]).freeze
@@ -22,7 +24,10 @@ module CareRegulation
       page = Queue.page(filters: query.slice(*Queue::FILTERS), before: query["before"], limit: limit, today: today)
       rows = page.fetch(:rows)
       Trail.listed!(user: Current.user, regulation_request_ids: rows.map(&:id)) if rows.any?
-      render json: { requests: rows.map { |r| Json.request(r, events: false, today: today) }, next_before: page.fetch(:next_before) }
+      # Q62 (b): o pedido por laudo sai da fila sem cid10 e justificativa (o detalhe os traz).
+      batch = Json.batch(rows, today: today) # onda final (item 5): reservas, linhas e saldos em lote
+      items = rows.map { |r| Json.request(r, events: false, today: today, clinical: false, batch: batch) }
+      render json: { requests: items, next_before: page.fetch(:next_before) }
     rescue Queue::InvalidFilter => e
       render json: { error: "invalid_request", path: e.field }, status: :unprocessable_entity
     rescue Cursor::Invalid
@@ -36,11 +41,13 @@ module CareRegulation
     def show
       found = uuid?(params[:id]) &&
               RegulationRequest.where(status: Catalog::QUEUE_STATUSES)
-                               .preload(Queue::PRELOAD, events: { by_user: :professional }).find_by(id: params[:id])
+                               .preload(Queue::PRELOAD, :laudo, :requested_procedures, events: { by_user: :professional })
+                               .find_by(id: params[:id])
       return not_found unless found
 
       Trail.person_viewed!(user: Current.user, patient_id: found.patient_id)
-      render json: Json.request(found, events: true, today: Time.zone.today)
+      # Q38: o detalhe do regulador mostra o motivo do review_denied.
+      render json: Json.request(found, events: true, today: Time.zone.today, laudo: true, review_reason: true)
     end
   end
 end

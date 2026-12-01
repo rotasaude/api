@@ -1,0 +1,47 @@
+{
+  "schema": "rotasaude.regulation_laudo.v1",
+  "city": {
+    "ibge_code": "4106902",
+    "name": "Curitiba"
+  },
+  "unit": {
+    "cnes": "0015466",
+    "name": "UBS Ouvidor Pardinho"
+  },
+  "professional": {
+    "name": "Ana Beatriz Souza",
+    "cpf": "52998224725",
+    "cbo_code": "225142",
+    "council": {
+      "name": "CRM",
+      "state": "PR",
+      "registration_number": "45678"
+    }
+  },
+  "patient": {
+    "display_name": "Joana D'Arc Conceição",
+    "cpf": "39053344705",
+    "birth_date": "1961-03-14"
+  },
+  "request": {
+    "id": "3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b",
+    "authorization_kind": "aih",
+    "requested_at": "2026-11-20T14:05:09Z",
+    "procedures": [
+      {
+        "sigtap_code": "0407030026",
+        "competence": "202611",
+        "label": "Colecistectomia",
+        "role": "principal",
+        "quantity": 1
+      }
+    ]
+  },
+  "laudo": {
+    "clinical_summary": "Colelitíase sintomática com crises recorrentes de cólica biliar.",
+    "cid_principal": "K802",
+    "cid_secondary": "K810",
+    "findings": "Ultrassonografia com múltiplos cálculos.",
+    "clinic": "01"
+  }
+}

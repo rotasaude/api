@@ -30,7 +30,7 @@ module Signatures
     end
 
     # <request> (contrato §5, §13), sem N+1: consultas, adendos, documentos
-    # clínicos e laudos numa consulta cada. reason_code só quando há; patient_display_name pode ser nulo.
+    # clínicos, laudos e laudos de regulação numa consulta cada. reason_code só quando há; patient_display_name pode ser nulo.
     def requests(rows)
       consultations = Consultation.where(id: rows.map(&:consultation_id)).includes(:patient).index_by(&:id)
       addendum_ids = rows.select { |row| row.document_type == "ConsultationAddendum" }.map(&:document_id)
@@ -41,12 +41,18 @@ module Signatures
       # ADR 0037: laudo sem consulta — o paciente vem da requisição; a data, da liberação.
       lab_ids = rows.select { |row| row.document_type == "LabReport" }.map(&:document_id)
       labs = LabReport.where(id: lab_ids).includes(lab_requisition: :patient).index_by(&:id)
+      # Módulo 26b: o laudo de regulação tem a consulta do pedido (o paciente vem
+      # dela); a data é a do pedido (requested_at), sem ler as colunas cifradas do laudo.
+      laudo_ids = rows.select { |row| row.document_type == "RegulationLaudo" }.map(&:document_id)
+      laudos = RegulationRequest.joins(:laudo).where(regulation_laudos: { id: laudo_ids })
+                                .pluck("regulation_laudos.id", :requested_at).to_h
       rows.map do |row|
         consultation = consultations[row.consultation_id]
         finalized_at = case row.document_type
                        when "Consultation" then consultation&.finalized_at
                        when "ConsultationAddendum" then addenda[row.document_id]
                        when "LabReport" then labs[row.document_id]&.created_at
+                       when "RegulationLaudo" then laudos[row.document_id]
                        else documents[row.document_id]&.issued_at # ClinicalDocument: a emissão
                        end
         { id: row.id, document_type: DocumentTypes.api(row.document_type), document_id: row.document_id,

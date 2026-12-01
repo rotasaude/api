@@ -64,7 +64,7 @@ RSpec.describe Regulation::RiraProfile, type: :model do
     vs = resources("ValueSet").values.find { |r| r["name"].to_s.include?("ModalidadeAssistencialMIRA") || r["id"].to_s.include?("ModalidadeAssistencialMIRA") }
     codes = vs["compose"]["include"].flat_map { |i| i["concept"].map { |c| c["code"] } }
     expect(codes).to include("09", "04")
-    expect(Regulation::RndsLimits::MODALITY).to eq("09")
+    expect(Regulation::RndsLimits::MODALITY_BY_KIND.values.uniq).to match_array(%w[09 04])
   end
 
   it "os códigos do STATUS_RELATION existem nos ValueSets de status do pacote" do

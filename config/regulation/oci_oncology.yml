@@ -1,0 +1,19 @@
+# OCIs de oncologia por código (contrato 26b Q7 e Q21): o principal da OCI nesta lista ativa o alarme dos 25 dias.
+# Fonte: SIGTAP competência 202611 (tb_procedimento, tb_sub_grupo, tb_forma_organizacao), ZIP em vendor/regulation/2026-11-30/.
+# Só entra código por decisão do coordenador: subgrupo 0901 inteiro mais 0905010051 (Q21).
+source: "SIGTAP competência 202611 — vendor/regulation/2026-11-30/TabelaUnificada_202611_v2611051737.zip (tb_procedimento, tb_sub_grupo)"
+competence: "202611"
+codes:
+  # Subgrupo 0901 "Atenção em Oncologia", forma 090101 "Ofertas de Cuidados Integrados em Oncologia" (todos os 10)
+  - { code: "0901010014", name: "OCI AVALIAÇÃO DIAGNÓSTICA INICIAL DE CÂNCER DE MAMA" }
+  - { code: "0901010049", name: "OCI PROGRESSÃO DA AVALIAÇÃO DIAGNÓSTICA DE CÂNCER DE PRÓSTATA" }
+  - { code: "0901010057", name: "OCI INVESTIGAÇÃO DIAGNÓSTICA DE CÂNCER DE COLO DO ÚTERO" }
+  - { code: "0901010073", name: "OCI AVALIAÇÃO DIAGNÓSTICA DE CÂNCER GÁSTRICO" }
+  - { code: "0901010081", name: "OCI AVALIAÇÃO DIAGNÓSTICA DE CÂNCER COLORRETAL" }
+  - { code: "0901010090", name: "OCI PROGRESSÃO DA AVALIAÇÃO DIAGNÓSTICA DE CÂNCER DE MAMA - I" }
+  - { code: "0901010103", name: "OCI PROGRESSÃO DA AVALIAÇÃO DIAGNÓSTICA DE CÂNCER DE MAMA-II" }
+  - { code: "0901010111", name: "OCI AVALIAÇÃO DIAGNÓSTICA E TERAPÊUTICA DE CÂNCER DE COLO DO ÚTERO-I" }
+  - { code: "0901010120", name: "OCI AVALIAÇÃO DIAGNÓSTICA E TERAPÊUTICA DE CÂNCER DE COLO DO ÚTERO-II" }
+  - { code: "0901010138", name: "OCI DE IMUNOHISTOQUIMICA DE NEOPLASI MALIGNA DE MAMA" }
+  # Subgrupo 0905 "Atenção em Oftalmologia", forma 090501; incluído por decisão do coordenador (Q21)
+  - { code: "0905010051", name: "OCI AVALIAÇÃO INICIAL PARA ONCOLOGIA OFTALMOLÓGICA" }

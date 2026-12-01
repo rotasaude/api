@@ -8,6 +8,12 @@
 # inválido: invalid_cursor) com `next_before` (nulo no fim), e cada página grava
 # UMA trilha de lista (só os ids dos pedidos da página). Na URL só a unidade e
 # a paginação.
+# Módulo 26b (Q25, Q62 b): o `laudo`, o `cid10` e a `justification` do pedido
+# por laudo vêm só nas linhas em que o usuário atual lê o laudo
+# (RegulationRequest#laudo_reader?: quem pediu OU o regulador; Q64) — o
+# complemento lê dali; a colega da mesma unidade vê a linha sem os três (e sem
+# o reason do andamento do complemento, que é a justificativa). O BPA do 26a
+# não muda.
 module CareRegulation
   class ReturnedController < BaseController
     before_action { forbid unless Current.user.has_role?("health_professional") }
@@ -28,12 +34,21 @@ module CareRegulation
         requested_at, id = Cursor.decode_page(before)
         scope = scope.where("(regulation_requests.requested_at, regulation_requests.id) > (?::timestamptz, ?::uuid)", requested_at.utc.iso8601(6), id)
       end
-      fetched = scope.order(:requested_at, :id).limit(limit + 1).preload(Queue::PRELOAD, events: { by_user: :professional }).to_a
+      fetched = scope.order(:requested_at, :id).limit(limit + 1).preload(Queue::PRELOAD, :laudo, :requested_procedures,
+                                                                    events: { by_user: :professional }).to_a
       rows = fetched.first(limit)
       next_before = Cursor.encode_page(rows.last.requested_at, rows.last.id) if fetched.size > limit
       Trail.listed!(user: Current.user, regulation_request_ids: rows.map(&:id)) if rows.any?
       today = Time.zone.today
-      render json: { requests: rows.map { |r| Json.request(r, events: true, today: today) }, next_before: next_before }
+      # Q25 e Q62 (b): o laudo, o cid10 e a justificativa do pedido por laudo só
+      # na linha de quem lê o laudo (laudo_reader?: quem pediu; o regulador).
+      batch = Json.batch(rows, today: today, procedures: true) # onda final (item 5): nomes SIGTAP e reservas em lote
+      regulator = Current.user.has_role?("care_regulator")
+      items = rows.map do |r|
+        reader = r.laudo_reader?(Current.user, regulator: regulator)
+        Json.request(r, events: true, today: today, laudo: reader, clinical: reader, batch: batch)
+      end
+      render json: { requests: items, next_before: next_before }
     rescue Cursor::Invalid
       render_error("invalid_cursor")
     end

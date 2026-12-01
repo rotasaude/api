@@ -487,6 +487,8 @@ Rails.application.routes.draw do
   # dashboard. Prefixo único (uma entrada no proxy de dev do dashboard).
   scope "/regulation", module: :care_regulation, as: :regulation do
     get    "targets",              to: "targets#index"
+    # Módulo 26b (Q28): secundários compatíveis com o principal (mesmo acesso da busca).
+    get    "targets/compatible",   to: "targets#compatible"
     # A fila do regulador (contrato §4): a rota literal `count` vem antes de `:id`.
     get    "requests",             to: "requests#index"
     get    "requests/count",       to: "requests#count"
@@ -494,7 +496,11 @@ Rails.application.routes.draw do
     # A guia de encaminhamento em PDF (contrato §3): `format: false` para o
     # `.pdf` ficar no segmento literal e `:id` receber só o id.
     get    "requests/:id/guide.pdf", to: "guides#show", format: false
+    # Módulo 26b: o laudo em PDF (só do pedido por laudo); regulador ou solicitante.
+    get    "requests/:id/laudo.pdf", to: "laudos#show", format: false
     post   "requests/:id/authorize", to: "decisions#authorize"
+    # Módulo 26b (Q13): prévia da autorização (linha da FPO, saldo, reserva e número), sem gravar.
+    get    "requests/:id/authorization_preview", to: "authorization_previews#show"
     post   "requests/:id/return",  to: "decisions#return_request"
     post   "requests/:id/deny",    to: "decisions#deny"
     post   "requests/:id/cancel",  to: "decisions#cancel"
@@ -524,6 +530,36 @@ Rails.application.routes.draw do
     get    "admin/offers",         to: "admin/offers#index"
     post   "admin/offers",         to: "admin/offers#create"
     patch  "admin/offers/:id",     to: "admin/offers#update"
+    # Módulo 26b (Q8, Q10): faixas de numeração da SES (gate care_regulation_apac).
+    get    "admin/number_ranges",     to: "admin/number_ranges#index"
+    post   "admin/number_ranges",     to: "admin/number_ranges#create"
+    patch  "admin/number_ranges/:id", to: "admin/number_ranges#update"
+    # Módulo 26b (Q2, Q9, Q10): espelho da FPO e a importação conferida (gate
+    # care_regulation_apac). `template.csv` antes de `:id`, com `format: false`.
+    get    "admin/fpo_lines",         to: "admin/fpo_lines#index"
+    post   "admin/fpo_lines",         to: "admin/fpo_lines#create"
+    patch  "admin/fpo_lines/:id",     to: "admin/fpo_lines#update"
+    get    "admin/fpo_imports/template.csv", to: "admin/fpo_imports#template", format: false
+    post   "admin/fpo_imports",       to: "admin/fpo_imports#create"
+    get    "admin/fpo_imports/:id",   to: "admin/fpo_imports#show"
+    get    "admin/fpo_imports/:id/rows", to: "admin/fpo_imports#rows" # onda final (3): as linhas, paginadas
+    post   "admin/fpo_imports/:id/apply",   to: "admin/fpo_imports#apply"
+    post   "admin/fpo_imports/:id/discard", to: "admin/fpo_imports#discard"
+    # Módulo 26b (Q13, Q14; Valor 11): o momento da autorização e as listas das telas.
+    get    "admin/apac_settings",     to: "admin/apac_settings#show"
+    put    "admin/apac_settings",     to: "admin/apac_settings#update"
+    get    "apac_options",            to: "apac_options#show"
+    # Módulo 26b (contrato §5; Q10): revisão no modo "autorizar depois" (gate care_regulation_apac).
+    get    "authorizations",            to: "authorizations#index"
+    post   "authorizations/:id/review", to: "authorizations#review"
+    # Módulo 26b (contrato §6; Q7): OCI em andamento — lista, marca à mão e encerramento (gate care_regulation_apac).
+    get    "oci",                                  to: "oci#index"
+    post   "requests/:id/procedures/:pid/performed", to: "oci#performed"
+    post   "requests/:id/oci_close",               to: "oci#close"
+    # Módulo 26b (contrato §7; Q10, Q23): remessa APAC da rede própria (gate care_regulation_apac).
+    get    "apac_exports",          to: "apac_exports#index"
+    post   "apac_exports",          to: "apac_exports#create"
+    get    "apac_exports/:id/file", to: "apac_exports#file"
   end
 
   # Módulo 28 (ADR 0046; contrato §16 O1): saúde bucal, sessão do dashboard.

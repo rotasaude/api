@@ -16,8 +16,9 @@ RSpec.describe "Regulação — decisões do regulador", type: :request do
   let(:offer) { offer!(provider: external_provider!) }
 
   let(:contract_keys) do
-    %w[id patient type target cid10 ciap2 justification suggested_color color color_reason status requested_at due_on overdue requester
-       consultation_id authorization appointment_request_id schedule outcome misses external state_regulated version events]
+    %w[id patient type authorization_kind target cid10 ciap2 justification suggested_color color color_reason status requested_at due_on
+       overdue requester consultation_id authorization appointment_request_id schedule outcome misses external state_regulated version
+       procedures laudo events]
   end
 
   def aged!(days, color, **over)
@@ -51,7 +52,11 @@ RSpec.describe "Regulação — decisões do regulador", type: :request do
                                    "appointment_request_id" => nil)
       expect(json_body["authorization"]).to eq(
         "offer_id" => offer.id, "provider" => { "id" => offer.care_provider_id, "name" => offer.care_provider.name, "kind" => "contracted" },
-        "month" => "2026-10", "skip_reason" => nil, "at" => now.iso8601, "by" => json_body.dig("authorization", "by")
+        "month" => "2026-10", "skip_reason" => nil, "at" => now.iso8601, "by" => json_body.dig("authorization", "by"),
+        # Módulo 26b (Task 8): as chaves da autorização por laudo, vazias no BPA sem o interruptor.
+        "authorization_kind" => "bpa", "number" => nil, "stage" => nil, "valid_from_competence" => nil, "valid_until_competence" => nil,
+        "financing" => nil, "faec_program" => nil, "reserved_cents" => nil, "fpo_line" => nil, "ceiling_overridden" => false,
+        "reservation_mismatch" => false
       )
       expect(json_body.dig("authorization", "by").keys).to eq([ "name" ])
       expect(json_body["events"].map { |e| e["status"] }).to eq(%w[pending authorized])
@@ -288,5 +293,118 @@ RSpec.describe "Regulação — decisões do regulador", type: :request do
       json_post "/regulation/requests/#{request.id}/authorize", offer_id: offer.id, version: request.version
       expect([ response.status, json_body ]).to eq([ 403, { "error" => "feature_disabled", "feature" => "care_regulation" } ])
     end
+  end
+end
+
+# Módulo 26b, Task 8 (contrato §4; Q1, Q9, Q13; Valores 10 e 11; Review Focus
+# 5): o authorize por laudo pela rota — as chaves novas do corpo, o motivo do
+# teto que nunca volta, o step-up do override (o controller lê o interruptor e
+# o step-up fora da transação) e a reserva devolvida no cancelamento mesmo com
+# o interruptor desligado.
+RSpec.describe "Regulação — authorize por laudo (26b)", type: :request do
+  include ActiveSupport::Testing::TimeHelpers
+
+  let(:now) { Time.zone.local(2026, 11, 10, 10, 0) }
+
+  before { travel_to now }
+
+  let!(:city) { apac_city! }
+  let(:regulator) { apac_regulator! }
+  let(:provider) { external_provider! }
+  let(:request_row) { laudo_request!(kind: "apac", code: "0305010107") }
+  let(:offer) { offer!(provider: provider, target_type: "procedure", target_code: "0305010107") }
+  let(:reason) { "Paciente em diálise de urgência com vaga confirmada" }
+
+  before do
+    city_profile!.update!(ibge_code: "4106902")
+    number_range!(kind: "apac", fifth_digit: "2")
+  end
+
+  def line!(amount_cents) = fpo_line!(provider: provider, code: "0305010107", financing: "faec", faec_program: "040017", amount_cents: amount_cents)
+  def authorize(**body) = json_post("/regulation/requests/#{request_row.id}/authorize", { offer_id: offer.id, version: request_row.version }.merge(body))
+
+  it "o corpo aceita financing, faec_program, budget_source e ceiling_override_reason; outra chave → 422 path" do
+    line!(1_000_000)
+    sign_in_as(regulator)
+    authorize(fpo_line_id: SecureRandom.uuid)
+    expect([ response.status, json_body ]).to eq([ 422, { "error" => "invalid_request", "path" => "fpo_line_id" } ])
+    authorize(financing: "faec", faec_program: "040017", budget_source: nil, ceiling_override_reason: nil)
+    expect(response).to have_http_status(:ok)
+    expect(json_body["authorization"]).to include("authorization_kind" => "apac", "stage" => "issued", "financing" => "faec",
+                                                  "faec_program" => "040017", "reserved_cents" => 25_157, "ceiling_overridden" => false,
+                                                  "valid_from_competence" => "202611", "valid_until_competence" => "202612")
+    expect(json_body.dig("authorization", "number")).to match(/\A41262\d{8}\z/)
+  end
+
+  it "409 ceiling_exhausted; override sem step-up → 401 mfa_required; com step-up passa e a resposta não traz o motivo" do
+    line!(10_000)
+    sign_in_as(regulator)
+    authorize
+    expect([ response.status, json_body ]).to eq([ 409, { "error" => "ceiling_exhausted" } ])
+    authorize(ceiling_override_reason: reason)
+    expect([ response.status, json_body ]).to eq([ 401, { "error" => "mfa_required" } ])
+    stepped_up!(regulator)
+    log = StringIO.new
+    capture = ActiveSupport::Logger.new(log).tap { |l| l.level = Logger::DEBUG }
+    Rails.logger.broadcast_to(capture)
+    authorize(ceiling_override_reason: reason)
+    Rails.logger.stop_broadcasting_to(capture)
+    expect(response).to have_http_status(:ok)
+    expect(json_body.dig("authorization", "ceiling_overridden")).to be(true)
+    expect(response.body).not_to include("urgência")
+    expect(log.string).not_to include("urgência")
+    expect(RegulationAuthorization.sole.ceiling_override_reason).to eq(reason)
+  end
+
+  it "Q37: prestador só com linha FAEC → MAC autorizado sem reserva; com linha MAC sem saldo → 409 ceiling_exhausted" do
+    line!(1_000_000)
+    request_row
+    # Promovido depois (relógio parado: o mesmo requested_at desempataria pelo uuid).
+    travel_to(now + 1.minute)
+    second = laudo_request!(kind: "apac", code: "0305010107")
+    travel_to now
+    sign_in_as(regulator)
+    authorize(financing: "mac")
+    expect(response).to have_http_status(:ok)
+    expect(json_body["authorization"]).to include("financing" => "mac", "reserved_cents" => nil, "fpo_line" => nil)
+    expect(FpoReservation.count).to eq(0)
+
+    fpo_line!(provider: provider, code: "03", level: "group", financing: "mac", amount_cents: 10_000)
+    json_post "/regulation/requests/#{second.id}/authorize", offer_id: offer.id, version: second.version, financing: "mac"
+    expect([ response.status, json_body ]).to eq([ 409, { "error" => "ceiling_exhausted" } ])
+    expect([ RegulationAuthorization.count, FpoReservation.count ]).to eq([ 1, 0 ])
+  end
+
+  it "403 authorizer_not_allowed (regulador sem vínculo de nível superior); 409 settings_missing sem IBGE (Q36)" do
+    line!(1_000_000)
+    sign_in_as(care_regulator!)
+    authorize
+    expect([ response.status, json_body ]).to eq([ 403, { "error" => "authorizer_not_allowed" } ])
+    CityProfile.current.update!(ibge_code: nil)
+    sign_in_as(regulator)
+    authorize
+    expect([ response.status, json_body ]).to eq([ 409, { "error" => "settings_missing" } ])
+    expect([ RegulationAuthorization.count, FpoReservation.count ]).to eq([ 0, 0 ])
+  end
+
+  it "interruptor desligado: cancelar o pedido apac autorizado devolve a reserva (e authorize por laudo → 422 invalid_target)" do
+    line = line!(1_000_000)
+    # O outro é promovido depois (relógio parado: mesmo requested_at desempataria pelo uuid) e não fica à frente na fila.
+    request_row
+    travel_to(now + 1.minute)
+    other = laudo_request!(kind: "apac", code: "0305010107")
+    travel_to now
+    sign_in_as(regulator)
+    authorize
+    expect(response).to have_http_status(:ok)
+    expect(Regulation::Reservations.balance(line)).to eq(1_000_000 - 25_157)
+    Platform::Features.set!(city: city, key: Regulation::ApacGate::KEY, enabled: false, maintainer: ledi_maintainer!)
+    json_post "/regulation/requests/#{request_row.id}/cancel", reason: "Paciente mudou de cidade", version: request_row.reload.version
+    expect(response).to have_http_status(:ok)
+    expect(Regulation::Reservations.balance(line)).to eq(1_000_000)
+    expect(FpoReservation.sole.released_at).to be_present
+
+    json_post "/regulation/requests/#{other.id}/authorize", offer_id: offer.id, version: other.version
+    expect([ response.status, json_body ]).to eq([ 422, { "error" => "invalid_target", "path" => "authorization_kind" } ])
   end
 end

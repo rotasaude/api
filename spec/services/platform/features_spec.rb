@@ -4,6 +4,8 @@ require "rails_helper"
 # falta lê a plataforma (modo, PEC) e o banco da cidade (IBGE, credenciais). Com
 # a cidade fora do ar, o liga/desliga continua e o resto degrada.
 RSpec.describe Platform::Features do
+  include ActiveSupport::Testing::TimeHelpers
+
   # A mesma linha de catálogo dos request specs: CityConnection.with(city) cai na
   # sessão de TEST_CITY_A da transação, onde as linhas abaixo são criadas.
   let!(:city) do
@@ -112,20 +114,20 @@ RSpec.describe Platform::Features do
     expect(entry.key).to eq("psychosocial_care")
     expect(entry.requires).to eq(%w[feature:clinical_record])
     expect(entry.description).to start_with("Atenção psicossocial (CAPS)")
-    expect(described_class::CITIZEN_HIDDEN).to eq(%w[psychosocial_care collective_activities vector_control zoonoses bnafar bnafar_medications bnafar_vector_supplies bnafar_vaccines rnds_regulation pharmacy_supplies supply_programs])
+    expect(described_class::CITIZEN_HIDDEN).to eq(%w[psychosocial_care collective_activities vector_control zoonoses bnafar bnafar_medications bnafar_vector_supplies bnafar_vaccines rnds_regulation pharmacy_supplies supply_programs care_regulation_apac])
     expect(described_class::CITIZEN_HIDDEN).to be_frozen
   end
 
   it "módulo 32a: urgency_care exige o prontuário; waiting_room_display é independente" do
     keys = Platform::Features::CATALOG.map(&:key)
-    expect(keys.last(17).first(2)).to eq(%w[urgency_care waiting_room_display])
+    expect(keys.last(18).first(2)).to eq(%w[urgency_care waiting_room_display])
     expect(Platform::Features::CATALOG.find { |e| e.key == "urgency_care" }.requires).to eq(%w[feature:clinical_record])
     expect(Platform::Features::CATALOG.find { |e| e.key == "waiting_room_display" }.requires).to eq([])
     expect(Platform::Features::CITIZEN_HIDDEN).not_to include("urgency_care", "waiting_room_display")
   end
 
   it "módulo 32b: urgency_stock_deduction exige a urgência e a farmácia" do
-    entry = Platform::Features::CATALOG[-15]
+    entry = Platform::Features::CATALOG[-16]
     expect(entry.key).to eq("urgency_stock_deduction")
     expect(entry.requires).to eq(%w[feature:urgency_care feature:pharmacy])
     expect(entry.description).to eq("Atendimentos da UPA com prescrição de medicação atualizam o estoque")
@@ -134,7 +136,7 @@ RSpec.describe Platform::Features do
 
   it "módulo 33: ombudsman fecha o catálogo; a denúncia anônima exige a ouvidoria; as duas vão ao cidadão" do
     keys = Platform::Features::CATALOG.map(&:key)
-    expect(keys.last(14).first(2)).to eq(%w[ombudsman ombudsman_anonymous_web])
+    expect(keys.last(15).first(2)).to eq(%w[ombudsman ombudsman_anonymous_web])
     expect(described_class.find("ombudsman").requires).to eq([])
     expect(described_class.find("ombudsman").description).to eq("Ouvidoria do SUS municipal")
     expect(described_class.find("ombudsman_anonymous_web").requires).to eq(%w[feature:ombudsman])
@@ -150,7 +152,7 @@ RSpec.describe Platform::Features do
 
   it "módulo 24b: home_visits e collective_activities fecham o catálogo; só home_visits vai ao cidadão (Q24)" do
     keys = Platform::Features::CATALOG.map(&:key)
-    expect(keys.last(12).first(2)).to eq(%w[home_visits collective_activities])
+    expect(keys.last(13).first(2)).to eq(%w[home_visits collective_activities])
     expect(described_class.find("home_visits").requires).to eq(%w[feature:territory_registry])
     expect(described_class.find("collective_activities").requires).to eq(%w[feature:clinical_record])
     expect(described_class::CITIZEN_HIDDEN).not_to include("home_visits")
@@ -168,7 +170,7 @@ RSpec.describe Platform::Features do
   end
 
   it "módulo 35a: vector_control vem antes do zoonoses, exige home_visits e não vai ao cidadão" do
-    expect(Platform::Features::CATALOG[-10].key).to eq("vector_control")
+    expect(Platform::Features::CATALOG[-11].key).to eq("vector_control")
     expect(described_class.find("vector_control").requires).to eq(%w[feature:home_visits])
     expect(described_class.find("vector_control").description)
       .to eq("Boletim do agente na visita, quarteirões, ciclos, ovitrampas, LIRAa e bloqueio de transmissão") # Q12
@@ -179,7 +181,7 @@ RSpec.describe Platform::Features do
   # catálogo, exige o cadastro territorial (sem cascata para o vector_control)
   # e não vai ao cidadão.
   it "módulo 35b: zoonoses fecha o catálogo do 35, exige feature:territory_registry, a descrição da Q27 e está em CITIZEN_HIDDEN" do
-    expect(Platform::Features::CATALOG[-9].key).to eq("zoonoses")
+    expect(Platform::Features::CATALOG[-10].key).to eq("zoonoses")
     expect(described_class.find("zoonoses").requires).to eq(%w[feature:territory_registry])
     expect(described_class.find("zoonoses").description)
       .to eq("Animal com tutor, vacinação antirrábica, demandas da ouvidoria, observação do agressor, leishmaniose canina e canil")
@@ -212,7 +214,7 @@ RSpec.describe Platform::Features do
 
   # Módulo 27b (contrato §1; Q6): cinco interruptores fecham o catálogo.
   it "módulo 27b: os cinco bnafar precedem o rnds_regulation, nessa ordem, com os requires do Valor 1" do
-    expect(described_class::CATALOG.last(8).first(5).map(&:key))
+    expect(described_class::CATALOG.last(9).first(5).map(&:key))
       .to eq(%w[bnafar bnafar_medications bnafar_vector_supplies bnafar_vaccines bnafar_mock])
     expect(described_class.find("bnafar").requires).to eq(%w[credential:bnafar ibge_code])
     expect(described_class.find("bnafar").description).to eq("Envio diário da posição de estoque e das saídas ao SI-BNAFAR")
@@ -272,7 +274,7 @@ RSpec.describe Platform::Features do
   # Módulo 26c (Valor 1; Q14): o envio da regulação fecha o catálogo; rnds_mock
   # serve os dois envios pelo requisito alternativo rnds_sending.
   it "módulo 26c: rnds_regulation fecha o catálogo com os requires do Valor 1 e some do cidadão" do
-    expect(described_class::CATALOG.last(3).first.key).to eq("rnds_regulation")
+    expect(described_class::CATALOG.last(4).first.key).to eq("rnds_regulation")
     entry = described_class.find("rnds_regulation")
     expect(entry.requires).to eq(%w[feature:care_regulation credential:rnds_regulation ibge_code uf])
     expect(entry.description).to eq("Envio da regulação à RNDS")
@@ -282,12 +284,64 @@ RSpec.describe Platform::Features do
 
   # Módulo 27 (insumos; Valor 1; Q13, Q17): dois interruptores fecham o catálogo.
   it "módulo 27: pharmacy_supplies e supply_programs fecham o catálogo, nessa ordem, com os requires do Valor 1" do
-    expect(described_class::CATALOG.last(2).map(&:key)).to eq(%w[pharmacy_supplies supply_programs])
+    expect(described_class::CATALOG.last(3).first(2).map(&:key)).to eq(%w[pharmacy_supplies supply_programs])
     expect(described_class.find("pharmacy_supplies").requires).to eq(%w[feature:pharmacy])
     expect(described_class.find("pharmacy_supplies").description).to eq("Insumos na farmácia")
     expect(described_class.find("supply_programs").requires).to eq(%w[feature:pharmacy_supplies feature:clinical_record])
     expect(described_class.find("supply_programs").description).to eq("Programas de insumos (diabetes e estomia)")
     expect(described_class::CITIZEN_HIDDEN).to include("pharmacy_supplies", "supply_programs")
+  end
+
+  # Módulo 26b (Valor 1; Q30): a regulação por laudo fecha o catálogo e some do cidadão.
+  it "módulo 26b: care_regulation_apac fecha o catálogo com os requires do Valor 1 e some do cidadão" do
+    expect(described_class::CATALOG.last.key).to eq("care_regulation_apac")
+    entry = described_class.find("care_regulation_apac")
+    expect(entry.requires).to eq(%w[feature:care_regulation sigtap_billing_data])
+    expect(entry.description).to eq("Laudo, numeração da faixa da SES, teto do prestador e remessa da APAC, da OCI e do laudo de AIH")
+    expect(described_class::CITIZEN_HIDDEN).to include("care_regulation_apac")
+  end
+
+  context "módulo 26b: requisito sigtap_billing_data" do
+    let(:state) { { credentials: {}, ibge_code: "4106902", uf: "PR", pec_origin: false, pec_hmac_key: false } }
+
+    def release!(version, financing:)
+      release = TerminologyRelease.create!(kind: "sigtap", version: version, source_sha256: "c" * 64,
+                                           imported_by: "rspec", imported_at: Time.current, status: "importing")
+      SigtapFinancing.create!(release: release, code: "06", name: "MAC") if financing
+      release.update!(status: "active", activated_at: Time.current)
+      release
+    end
+
+    before do
+      allow(described_class).to receive(:usable?).and_call_original
+      allow(described_class).to receive(:usable?).with(city, "care_regulation", anything).and_return(true)
+    end
+
+    it "sem release com financiamento → sigtap_billing_data_missing; com → vazio" do
+      expect(described_class.missing(city, "care_regulation_apac", state: state)).to eq(%w[sigtap_billing_data_missing])
+      release!(Time.zone.today.strftime("%Y%m"), financing: true)
+      expect(described_class.missing(city, "care_regulation_apac", state: state)).to eq([])
+    end
+
+    it "care_regulation desligado → care_regulation_disabled" do
+      allow(described_class).to receive(:usable?).with(city, "care_regulation", anything).and_return(false)
+      release!(Time.zone.today.strftime("%Y%m"), financing: true)
+      expect(described_class.missing(city, "care_regulation_apac", state: state)).to eq(%w[care_regulation_disabled])
+    end
+
+    it "release antiga com financiamento e a da competência corrente sem → missing" do
+      release!(Time.zone.today.prev_month.strftime("%Y%m"), financing: true)
+      release!(Time.zone.today.strftime("%Y%m"), financing: false)
+      expect(described_class.missing(city, "care_regulation_apac", state: state)).to eq(%w[sigtap_billing_data_missing])
+    end
+
+    it "passa o 'hoje' do fuso da cidade, não o do app (virada do mês)" do
+      allow(city).to receive(:time_zone).and_return("America/Manaus") # cities.time_zone é imutável por trigger
+      expect(Terminology::SigtapBilling).to receive(:loaded?).with(today: Date.new(2026, 11, 30)).and_return(true)
+      travel_to(Time.utc(2026, 12, 1, 3, 30)) do
+        expect(described_class.missing(city, "care_regulation_apac", state: state)).to eq([])
+      end
+    end
   end
 
   it "módulo 27: pharmacy desligado → pharmacy_supplies com pharmacy_disabled" do

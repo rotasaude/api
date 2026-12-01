@@ -12,6 +12,9 @@
 # agendamento (fuso da cidade); antes → Result.fail(:outcome_before_schedule)
 # (422 no controller), conferido sob a trava depois de stale_version e
 # invalid_transition. No próprio dia vale.
+#
+# Módulo 26b (Q43): OCI encerrada (oci_outcome gravado) → invalid_transition
+# (falta e atendimento), sem gravar nada.
 module CareRegulation
   module RecordOutcome
     RESULTS = %w[completed missed].freeze
@@ -28,6 +31,7 @@ module CareRegulation
         request.lock!(Decide::LOCK)
         next Result.fail(:stale_version) if version != request.version
         next Result.fail(:invalid_transition) unless request.status == "scheduled" && ScheduleExternal.external_network?(request)
+        next Result.fail(:invalid_transition) unless request.oci_outcome.nil?
         next Result.fail(:outcome_before_schedule) if before_schedule_day?(request)
 
         if result == "missed"

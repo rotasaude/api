@@ -8,6 +8,13 @@
 # com step-up, linha em clinical_record_administrative_reads e trilha
 # administrative. Quem tem os dois papéis tenta primeiro como profissional.
 # Toda leitura deixa trilha clinical_record.viewed.
+#
+# Módulo 26b (Task 15; Q50, Q25): a assinatura do laudo de regulação
+# (RegulationLaudo) só se lê pelo regulador e por quem pediu
+# (RegulationRequest#laudo_reader?, a regra da rota laudo.pdf), em todas as
+# ações; qualquer outro recebe o mesmo 404 do id que não existe — nem a
+# abertura do prontuário nem a leitura administrativa alcançam o laudo. O
+# regulador só com o care_regulator lê só o laudo. Trilha access "regulation".
 module Signatures
   class SignaturesController < BaseController
     include ClinicalRecordGate
@@ -40,20 +47,36 @@ module Signatures
 
     def policy = (@policy ||= CitizenVerificationPolicy.new(Current.user, nil))
 
+    def reader? = policy.care? || policy.manage?
+
     def require_reader_role
-      forbid("missing_role") unless policy.care? || policy.manage?
+      forbid("missing_role") unless reader? || Current.user.has_role?("care_regulator")
     end
 
     def set_signature
       @signature = Signature.find_by(id: params[:id])
-      return render(json: { error: "not_found" }, status: :not_found) unless @signature
+      laudo = @signature&.document_type == "RegulationLaudo"
+      # Só com o care_regulator: só o laudo (o resto, como antes, missing_role).
+      return forbid("missing_role") unless laudo || reader?
+      return not_found unless @signature
+      return laudo_request if laudo
       # ADR 0037: a assinatura do laudo (sem consulta) se lê por /lab.
-      return render(json: { error: "not_found" }, status: :not_found) unless @signature.signature_request.consultation_id
+      return not_found unless @signature.signature_request.consultation_id
 
       @consultation = Consultation.find(@signature.signature_request.consultation_id)
     end
 
+    # O pedido do laudo assinado, se quem lê o alcança; senão o mesmo 404.
+    def laudo_request
+      @laudo_request = RegulationRequest.joins(:laudo).find_by(regulation_laudos: { id: @signature.document_id })
+      not_found unless @laudo_request&.laudo_reader?(Current.user)
+    end
+
+    def not_found = render(json: { error: "not_found" }, status: :not_found)
+
     def authorize_read
+      return CareRegulation::Trail.person_viewed!(user: Current.user, patient_id: @laudo_request.patient_id) if @laudo_request
+
       if policy.care?
         grant = ClinicalRecord::Access.for_consultation(user: Current.user, consultation: @consultation)
         return ClinicalRecord::Trail.viewed!(patient: @consultation.patient, user: Current.user, grant: grant) if grant.allowed?

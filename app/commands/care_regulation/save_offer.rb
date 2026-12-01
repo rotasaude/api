@@ -8,6 +8,10 @@
 # (Q12): `performer_cbo` (6 dígitos ou nulo; `invalid_cbo`). No POST, ausente
 # = herda o da oferta do mês anterior (mesmo prestador, alvo); no PATCH vale
 # sozinho (sem `quantity`) e o PATCH vazio é 422 path quantity. Evento `care_offer.changed` só com ids, e só quando algo mudou.
+# Módulo 26b (pré-voo B3): com o interruptor care_regulation_apac utilizável
+# (lido fora da transação), o procedimento que não resolve pelo BPA vale se
+# resolver por algum de LAUDO_KINDS (a vaga é a oferta do principal da OCI, do
+# procedimento da APAC ou da AIH). A oferta não guarda o tipo.
 module CareRegulation
   module SaveOffer
     IMMUTABLE = %w[provider_id target_type target_code month].freeze
@@ -26,7 +30,7 @@ module CareRegulation
       provider = attrs["provider_id"].is_a?(String) ? CareProvider.find_by(id: attrs["provider_id"]) : nil
       return refuse("provider_id") unless provider&.active
 
-      resolved = Targets.resolve(type: attrs["target_type"], code: attrs["target_code"], on: today)
+      resolved = resolve_target(attrs, today, Regulation::ApacGate.usable?(Current.city))
       return resolved if resolved.failure?
 
       month = Catalog.parse_month(attrs["month"])
@@ -75,6 +79,18 @@ module CareRegulation
       end
     end
 
+    # BPA primeiro (o 26a); depois, com o interruptor, os caminhos por laudo.
+    def resolve_target(attrs, today, apac)
+      resolved = Targets.resolve(type: attrs["target_type"], code: attrs["target_code"], on: today)
+      return resolved if resolved.ok? || !apac || attrs["target_type"] != "procedure"
+
+      Regulation::ApacCatalog::LAUDO_KINDS.each do |kind|
+        laudo = Targets.resolve(type: "procedure", code: attrs["target_code"], on: today, kind: kind)
+        return laudo if laudo.ok?
+      end
+      resolved
+    end
+
     def valid_cbo?(value) = value.nil? || (value.is_a?(String) && value.match?(Catalog::SPECIALTY_CODE))
 
     # O CBO da oferta do mês anterior do mesmo prestador e alvo (nulo se não há).
@@ -88,6 +104,6 @@ module CareRegulation
     def refuse(path) = Result.fail(:invalid_request, details: { path: path })
     def refuse_cbo = Result.fail(:invalid_cbo, details: { path: "performer_cbo" })
 
-    private_class_method :create, :update, :valid_cbo?, :inherited_cbo, :valid_quantity?, :publish, :refuse, :refuse_cbo
+    private_class_method :create, :update, :resolve_target, :valid_cbo?, :inherited_cbo, :valid_quantity?, :publish, :refuse, :refuse_cbo
   end
 end
