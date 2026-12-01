@@ -84,10 +84,13 @@ module CareRegulation
     end
 
     # O laudo do pedido por laudo (o cid_principal é o cid10 do pedido, Q6); nulo no BPA.
+    # Q74: `signed_at` é o instante da assinatura gravada (RegulationLaudo#signed_signature,
+    # a mesma do `laudo_signed` do complemento); nulo enquanto não assinado.
     def laudo_json(r)
       found = r.laudo
       found && { version: found.version, clinical_summary: found.clinical_summary, cid_principal: found.cid_principal,
-                 cid_secondary: found.cid_secondary, findings: found.findings, character: found.character, clinic: found.clinic }
+                 cid_secondary: found.cid_secondary, findings: found.findings, character: found.character, clinic: found.clinic,
+                 signed_at: found.signed_signature&.signed_at&.iso8601 }
     end
 
     # Os procedimentos solicitados, na ordem gravada, com o nome da SIGTAP de hoje.
@@ -161,6 +164,7 @@ module CareRegulation
         fpo_line: line && { id: line.id, level: line.level, code: line.code, amount_cents: line.amount_cents,
                             complement_cents_per_unit: line.complement_cents_per_unit,
                             balance_cents: balance },
+        budget_source: found.budget_source,
         ceiling_overridden: found.read_attribute_before_type_cast("ceiling_override_reason").present?,
         reservation_mismatch: mismatch?(r, live) }
     end

@@ -56,7 +56,7 @@ RSpec.describe "Regulação — decisões do regulador", type: :request do
         # Módulo 26b (Task 8): as chaves da autorização por laudo, vazias no BPA sem o interruptor.
         "authorization_kind" => "bpa", "number" => nil, "stage" => nil, "valid_from_competence" => nil, "valid_until_competence" => nil,
         "financing" => nil, "faec_program" => nil, "reserved_cents" => nil, "fpo_line" => nil, "ceiling_overridden" => false,
-        "reservation_mismatch" => false
+        "reservation_mismatch" => false, "budget_source" => nil
       )
       expect(json_body.dig("authorization", "by").keys).to eq([ "name" ])
       expect(json_body["events"].map { |e| e["status"] }).to eq(%w[pending authorized])
@@ -330,10 +330,22 @@ RSpec.describe "Regulação — authorize por laudo (26b)", type: :request do
     expect([ response.status, json_body ]).to eq([ 422, { "error" => "invalid_request", "path" => "fpo_line_id" } ])
     authorize(financing: "faec", faec_program: "040017", budget_source: nil, ceiling_override_reason: nil)
     expect(response).to have_http_status(:ok)
+    expect(json_body["authorization"]).to include("budget_source" => nil) # Q74: a chave sempre vai; nula quando não há
     expect(json_body["authorization"]).to include("authorization_kind" => "apac", "stage" => "issued", "financing" => "faec",
                                                   "faec_program" => "040017", "reserved_cents" => 25_157, "ceiling_overridden" => false,
                                                   "valid_from_competence" => "202611", "valid_until_competence" => "202612")
     expect(json_body.dig("authorization", "number")).to match(/\A41262\d{8}\z/)
+  end
+
+  it "Q74: o bloco authorization traz budget_source — a fonte gravada nos créditos, nula fora deles" do
+    fpo_line!(provider: provider, code: "03", level: "group", financing: "credits", amount_cents: 10_000_000)
+    number_range!(kind: "apac", fifth_digit: "9")
+    sign_in_as(regulator)
+    authorize(financing: "credits", budget_source: "03")
+    expect([ response.status, json_body["error"] ]).to eq([ 200, nil ])
+    expect(json_body["authorization"]).to include("financing" => "credits", "budget_source" => "03")
+    get "/regulation/requests/#{request_row.id}"
+    expect(json_body["authorization"]).to include("financing" => "credits", "budget_source" => "03")
   end
 
   it "409 ceiling_exhausted; override sem step-up → 401 mfa_required; com step-up passa e a resposta não traz o motivo" do
