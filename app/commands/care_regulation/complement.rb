@@ -41,6 +41,11 @@
 #   pedido de assinatura é travado (FOR UPDATE, lock_timeout curto como o
 #   ReturnToPaper) antes da conferência: o laudo não muda entre o canônico
 #   assinado e a gravação; assinatura em curso → stale_version (409).
+# - onda final (item 1): os procedimentos são regravados pelo código
+#   (Regulation::SaveLaudo) e o realizado mantém as marcas; tirar da lista o
+#   solicitado já realizado, ou trocar o papel dele, → 422
+#   procedure_already_performed (path procedures / procedures[i]), antes de
+#   qualquer escrita (Q9).
 module CareRegulation
   module Complement
     KEYS = %w[justification cid10 ciap2 suggested_color laudo procedures].freeze
@@ -54,7 +59,7 @@ module CareRegulation
     # fail(:missing_role | :not_found | :cbo_not_allowed | :stale_version | :invalid_transition |
     # :invalid_cid10 | :invalid_ciap2 | :diagnosis_required | :cid10_not_allowed_for_cbo | :invalid_target |
     # :incompatible_secondary | :oci_principal_not_group_09 | :oci_needs_two_secondaries | :oci_needs_consultation |
-    # :laudo_signed)
+    # :laudo_signed | :procedure_already_performed)
     # Trava do pedido de assinatura do laudo esgotada (assinatura em curso) → :stale_version.
     def call(request:, attrs:, version:, by:)
       attrs = shape(attrs)
@@ -182,8 +187,26 @@ module CareRegulation
                                  procedures: attrs.fetch("procedures") { LaudoRequest.stored_procedures(request) },
                                  release: Terminology::Sigtap.release_in_force(now))
       return rules if rules.failure?
+      return :touch unless sent || changed_cid
 
-      sent || changed_cid ? rules.payload : :touch
+      performed = performed_refusal(request, rules.payload.fetch(:procedures))
+      performed || rules.payload
+    end
+
+    # Onda final (item 1): o solicitado já realizado (performed_at) fica na
+    # lista e no mesmo papel — as marcas são do realizado ligado ou da marca à
+    # mão da regulação. Tirar → path procedures; trocar o papel → path
+    # procedures[i]. Lido sob a trava do pedido (quem marca trava o pedido antes).
+    def performed_refusal(request, procedures)
+      performed = RegulationRequestedProcedure.where(regulation_request_id: request.id).where.not(performed_at: nil)
+                                              .pluck(:sigtap_code, :role).to_h
+      return nil if performed.empty?
+
+      sent = procedures.map { |item| item[:sigtap_code] }
+      return Result.fail(:procedure_already_performed, details: { path: "procedures" }) unless (performed.keys - sent).empty?
+
+      index = procedures.index { |item| performed.key?(item[:sigtap_code]) && performed[item[:sigtap_code]] != item[:role] }
+      index && Result.fail(:procedure_already_performed, details: { path: "procedures[#{index}]" })
     end
 
     # Q35: trava o pedido de assinatura do laudo e diz se está concluída. Espera
@@ -239,7 +262,7 @@ module CareRegulation
     end
 
     def invalid(path) = Result.fail(:invalid_request, details: { path: path })
-    private_class_method :shape, :values, :requester_cbo, :laudo_values, :signed_laudo?, :same_laudo?, :comparable,
-                         :laudo_signed, :target_of, :invalid
+    private_class_method :shape, :values, :requester_cbo, :laudo_values, :performed_refusal, :signed_laudo?, :same_laudo?,
+                         :comparable, :laudo_signed, :target_of, :invalid
   end
 end

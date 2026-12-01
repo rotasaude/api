@@ -5918,11 +5918,17 @@ END
 $do$;
 
 -- Módulo 26b (regulação por laudo: APAC, OCI e AIH; plano do api, Task 3;
--- contrato §3–§8; Q8–Q10, Q16, Q17; pré-voo B2, B6). Nada some (DELETE e
--- TRUNCATE recusados), salvo o laudo e os procedimentos do rascunho, que o
--- descarte apaga com o pedido (Q16, Task 5: as FKs ficam sem cascade e o
--- delete é explícito). As colunas novas de tabelas antigas são lidas por
--- to_jsonb (N-n5: o arquivo roda em migrações anteriores a elas).
+-- contrato §3–§8; Q8–Q10, Q16, Q17; pré-voo B2, B6). TRUNCATE recusado em
+-- todas as tabelas do bloco. DELETE recusado em todas, salvo:
+--   - regulation_laudos: o descarte do rascunho apaga o laudo com o pedido
+--     (Q16, Task 5: as FKs ficam sem cascade e o delete é explícito);
+--   - regulation_requested_procedures: o descarte do rascunho e o
+--     complemento que tira um solicitado da lista apagam a linha, MENOS a
+--     realizada (onda final, item 1; migração 20261201900003): com
+--     performed_at, o DELETE é recusado, e o UPDATE nunca limpa o
+--     performed_at (a marca e a trilha do realizado ficam).
+-- As colunas novas de tabelas antigas são lidas por to_jsonb (N-n5: o arquivo
+-- roda em migrações anteriores a elas).
 --   - regulation_authorizations (Q17, B2): a guarda do 26a é redefinida aqui.
 --     Nunca some; o que muda, e só assim:
 --       1. released_at/release_reason, uma vez, como no 26a;
@@ -5986,6 +5992,22 @@ BEGIN
      AND NOT COALESCE(old_row ->> 'valid_until_competence' IS NULL AND new_row ->> 'valid_until_competence' IS NOT NULL
                       AND old_row ->> 'authorization_kind' = 'aih', false) THEN
     RAISE EXCEPTION 'regulation_authorizations: valid_until_competence only goes from NULL to a value, on an aih authorization';
+  END IF;
+  RETURN NEW;
+END;
+$fn$ LANGUAGE plpgsql;
+
+-- O solicitado realizado (performed_at gravado) não some nem perde a marca.
+CREATE OR REPLACE FUNCTION rota_regulation_requested_procedure_guard() RETURNS trigger AS $fn$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF to_jsonb(OLD) ->> 'performed_at' IS NOT NULL THEN
+      RAISE EXCEPTION 'regulation_requested_procedures: DELETE refused (performed)';
+    END IF;
+    RETURN OLD;
+  END IF;
+  IF to_jsonb(OLD) ->> 'performed_at' IS NOT NULL AND to_jsonb(NEW) ->> 'performed_at' IS NULL THEN
+    RAISE EXCEPTION 'regulation_requested_procedures: performed_at is never cleared';
   END IF;
   RETURN NEW;
 END;
@@ -6060,6 +6082,11 @@ DO $do$
 DECLARE
   item text;
 BEGIN
+  IF to_regclass('public.regulation_requested_procedures') IS NOT NULL THEN
+    EXECUTE 'DROP TRIGGER IF EXISTS regulation_requested_procedures_performed_guard ON regulation_requested_procedures';
+    EXECUTE 'CREATE TRIGGER regulation_requested_procedures_performed_guard BEFORE UPDATE OR DELETE ON regulation_requested_procedures
+      FOR EACH ROW EXECUTE FUNCTION rota_regulation_requested_procedure_guard()';
+  END IF;
   IF to_regclass('public.authorization_number_ranges') IS NOT NULL THEN
     EXECUTE 'DROP TRIGGER IF EXISTS authorization_number_ranges_guard ON authorization_number_ranges';
     EXECUTE 'CREATE TRIGGER authorization_number_ranges_guard BEFORE UPDATE OR DELETE ON authorization_number_ranges
