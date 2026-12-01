@@ -27,8 +27,14 @@
 # - chave ausente mantém o guardado (A13); o resultado (enviado ou guardado,
 #   com o cid10 resultante) passa pelo LaudoRules; com laudo, procedimentos ou
 #   cid10 novos, o Regulation::SaveLaudo substitui os dois (laudo.version + 1);
-# - laudo já assinado (SignatureRequest `signed` do RegulationLaudo) não troca
-#   o cid10 → invalid_request path cid10: a assinatura guarda o canônico do ato.
+# - Q35 (Task 15): laudo com a assinatura CONCLUÍDA (SignatureRequest `signed`
+#   do RegulationLaudo) não muda — CID principal (cid10), CID secundário,
+#   resumo, achados, caráter, clínica e procedimentos; só a justificativa do
+#   26a. Mudança → laudo_signed path laudo (o laudo reenviado igual passa e não
+#   sobe a versão). Pendente ou de volta ao papel: a regra da Task 5 (o pedido
+#   pendente assina o laudo novo). O pedido de assinatura é travado (FOR UPDATE)
+#   antes da conferência: assinatura em curso termina antes, e o laudo não muda
+#   entre o canônico assinado e a gravação.
 module CareRegulation
   module Complement
     KEYS = %w[justification cid10 ciap2 suggested_color laudo procedures].freeze
@@ -40,7 +46,8 @@ module CareRegulation
     # -> Result.ok(request:) | fail(:invalid_request, details: { path: }) |
     # fail(:missing_role | :not_found | :cbo_not_allowed | :stale_version | :invalid_transition |
     # :invalid_cid10 | :invalid_ciap2 | :diagnosis_required | :cid10_not_allowed_for_cbo | :invalid_target |
-    # :incompatible_secondary | :oci_principal_not_group_09 | :oci_needs_two_secondaries | :oci_needs_consultation)
+    # :incompatible_secondary | :oci_principal_not_group_09 | :oci_needs_two_secondaries | :oci_needs_consultation |
+    # :laudo_signed)
     def call(request:, attrs:, version:, by:)
       attrs = shape(attrs)
       return attrs if attrs.is_a?(Result)
@@ -138,18 +145,37 @@ module CareRegulation
     def laudo_values(request, attrs, cid10)
       sent = LAUDO_ONLY.any? { |key| attrs.key?(key) }
       changed_cid = cid10 != request.cid10
-      if changed_cid && request.laudo && SignatureRequest.exists?(document_type: "RegulationLaudo", document_id: request.laudo.id,
-                                                                  status: "signed")
-        return invalid("cid10")
-      end
+      signed = signed_laudo?(request)
+      return laudo_signed if signed && changed_cid
 
       rules = LaudoRequest.check(kind: request.authorization_kind, target_code: request.target_code, cid10: cid10,
                                  laudo: attrs.fetch("laudo") { LaudoRequest.stored_laudo(request) },
                                  procedures: attrs.fetch("procedures") { LaudoRequest.stored_procedures(request) })
+      # Assinado: o que veio e não passa, ou passa diferente do guardado, mudaria o laudo.
+      return laudo_signed if signed && sent && (rules.failure? || rewrites?(request, rules.payload))
       return rules if rules.failure?
+      return nil if signed
 
       sent || changed_cid ? rules.payload : nil
     end
+
+    # Q35: trava o pedido de assinatura do laudo (espera a assinatura em curso) e diz se está concluída.
+    def signed_laudo?(request)
+      laudo = request.laudo
+      laudo.present? && SignatureRequest.lock.find_by(document_type: "RegulationLaudo", document_id: laudo.id)&.status == "signed"
+    end
+
+    # O payload do LaudoRules difere do laudo e dos procedimentos guardados?
+    def rewrites?(request, payload)
+      laudo = request.laudo
+      stored = { clinical_summary: laudo.clinical_summary, cid_secondary: laudo.cid_secondary, findings: laudo.findings,
+                 character: laudo.character, clinic: laudo.clinic }
+      procedures = request.requested_procedures.map { |row| { sigtap_code: row.sigtap_code, role: row.role, quantity: row.quantity } }
+      payload.fetch(:laudo).slice(*stored.keys) != stored ||
+        payload.fetch(:procedures).map { |item| item.slice(:sigtap_code, :role, :quantity) } != procedures
+    end
+
+    def laudo_signed = Result.fail(:laudo_signed, details: { path: "laudo" })
 
     # O alvo do pedido para o Requesters.check (tipo, código e grupo), sem
     # revalidar a regulabilidade: o pedido já foi aceito e o alvo nunca muda.
@@ -163,6 +189,6 @@ module CareRegulation
     end
 
     def invalid(path) = Result.fail(:invalid_request, details: { path: path })
-    private_class_method :shape, :values, :requester_cbo, :laudo_values, :target_of, :invalid
+    private_class_method :shape, :values, :requester_cbo, :laudo_values, :signed_laudo?, :rewrites?, :laudo_signed, :target_of, :invalid
   end
 end
