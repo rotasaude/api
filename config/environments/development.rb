@@ -1,11 +1,16 @@
 require "active_support/core_ext/integer/time"
 
 Rails.application.configure do
-  config.enable_reloading = true
+  # O processo do bin/city_workers não recarrega código (M1, nota
+  # 2026-11-30-jobs-e-workers-evolucao): um reload roda de novo o `connects_to`
+  # de SolidQueue::Record e zera CityWorkers::Context, o fork da cidade volta
+  # para o banco de plataforma e morre no heartbeat. Como em staging e
+  # produção, código novo no worker só entra com restart (docker restart
+  # worker-dev). O servidor web segue recarregando.
+  config.enable_reloading = ENV["CITY_WORKERS_PROCESS"] != "1"
   config.eager_load = false
   config.consider_all_requests_local = true
 
-  config.cache_classes = false
   config.cache_store = :solid_cache_store
 
   config.active_record.migration_error = :page_load
