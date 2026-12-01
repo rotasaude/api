@@ -10,7 +10,8 @@ module CareRegulation
     # list_item é a mesma forma sem `events`.
     # Módulo 26b (contrato §3, §11; pré-voo A-n12; Q13, Q25): o list_item ganha
     # só o `authorization_kind`; a forma com `events` ganha os `procedures`
-    # (código SIGTAP, sem dado clínico) e, só com `laudo: true`, o `laudo`
+    # (código SIGTAP, sem dado clínico), na OCI o `oci` (encerramento, Task
+    # 11) e, só com `laudo: true`, o `laudo`
     # (nulo no BPA). `laudo: true` só na lista da consulta da autora, no
     # detalhe do regulador, na resposta das decisões e nos devolvidos de quem
     # pediu (Q25). A fila (list_item) nunca traz o laudo.
@@ -24,6 +25,7 @@ module CareRegulation
       return json unless events
 
       json = json.merge(procedures: procedures(r, today))
+      json = json.merge(oci: oci(r)) if r.authorization_kind == "oci"
       json = json.merge(laudo: laudo_json(r)) if laudo
       json.merge(events: r.events.map { |e| event(e, review_reason: review_reason) })
     end
@@ -36,6 +38,12 @@ module CareRegulation
         due_on: r.due_on&.iso8601, overdue: r.overdue?(today), requester: requester(r), consultation_id: r.consultation_id,
         authorization: authorization(r), appointment_request_id: r.appointment_request_id, schedule: schedule(r),
         outcome: outcome(r), misses: r.misses, external: external(r), state_regulated: r.state_regulated, version: r.version }
+    end
+
+    # Encerramento da OCI (Task 11; Q7): só no pedido `oci` (as outras formas
+    # não mudam); campos nulos enquanto aberta.
+    def oci(r)
+      { outcome: r.oci_outcome, exit_reason: r.oci_exit_reason, closed_at: r.oci_closed_at&.iso8601 }
     end
 
     # O laudo do pedido por laudo (o cid_principal é o cid10 do pedido, Q6); nulo no BPA.

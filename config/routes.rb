@@ -549,6 +549,10 @@ Rails.application.routes.draw do
     # Módulo 26b (contrato §5; Q10): revisão no modo "autorizar depois" (gate care_regulation_apac).
     get    "authorizations",            to: "authorizations#index"
     post   "authorizations/:id/review", to: "authorizations#review"
+    # Módulo 26b (contrato §6; Q7): OCI em andamento — lista, marca à mão e encerramento (gate care_regulation_apac).
+    get    "oci",                                  to: "oci#index"
+    post   "requests/:id/procedures/:pid/performed", to: "oci#performed"
+    post   "requests/:id/oci_close",               to: "oci#close"
   end
 
   # Módulo 28 (ADR 0046; contrato §16 O1): saúde bucal, sessão do dashboard.
