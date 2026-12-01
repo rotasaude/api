@@ -20,8 +20,12 @@ module CareRegulation
     # motivo do `review_denied` aparece como os do 26a. Escondido (nulo) só na
     # resposta do POST da revisão, no complemento (lado de quem pede) e nas
     # listas (da consulta e dos devolvidos).
-    def request(r, events: true, today: Time.zone.today, laudo: false, review_reason: false)
-      json = list_item(r, today: today)
+    # Q62 (b): `clinical: false` (a fila; nos devolvidos, a linha de quem não lê
+    # o laudo, RegulationRequest#laudo_reader?) devolve `cid10` e
+    # `justification` nulos no pedido por laudo (LAUDO_KINDS); as chaves ficam e
+    # o BPA do 26a não muda.
+    def request(r, events: true, today: Time.zone.today, laudo: false, review_reason: false, clinical: true)
+      json = list_item(r, today: today, clinical: clinical)
       return json unless events
 
       json = json.merge(procedures: procedures(r, today))
@@ -30,10 +34,11 @@ module CareRegulation
       json.merge(events: r.events.map { |e| event(e, review_reason: review_reason) })
     end
 
-    def list_item(r, today: Time.zone.today)
+    def list_item(r, today: Time.zone.today, clinical: true)
+      shown = clinical || !Regulation::ApacCatalog::LAUDO_KINDS.include?(r.authorization_kind)
       { id: r.id, patient: patient(r.patient), type: r.target_type, authorization_kind: r.authorization_kind,
         target: { code: r.target_code, name: r.target_name },
-        cid10: r.cid10, ciap2: r.ciap2, justification: r.justification, suggested_color: r.suggested_color,
+        cid10: shown ? r.cid10 : nil, ciap2: r.ciap2, justification: shown ? r.justification : nil, suggested_color: r.suggested_color,
         color: r.color, color_reason: r.color_reason, status: r.status, requested_at: r.requested_at&.iso8601,
         due_on: r.due_on&.iso8601, overdue: r.overdue?(today), requester: requester(r), consultation_id: r.consultation_id,
         authorization: authorization(r), appointment_request_id: r.appointment_request_id, schedule: schedule(r),
