@@ -7,6 +7,11 @@
 # antes disso) e as linhas de assinatura quando não há rodapé (com rodapé, o
 # PDF vai à assinatura digital, Task 15). O conteúdo do laudo sai só nos bytes:
 # nunca em log, exceção nem inspect.
+#
+# Q51 (Task 15): o nome e a competência de cada procedimento saem do canônico
+# (Signatures::Canonical.laudo_procedures: a SIGTAP vigente no ato do pedido),
+# nunca da release ativa mais nova. O laudo já assinado não passa por aqui: a
+# rota devolve os bytes PAdES gravados.
 require "prawn"
 
 module Regulation
@@ -31,7 +36,7 @@ module Regulation
       establishment(pdf, request.requester_unit)
       patient(pdf, request.patient)
       procedures(pdf, request)
-      diagnosis(pdf, request, laudo)
+      diagnosis(pdf, laudo)
       aih(pdf, laudo) if kind == "aih"
       requester(pdf, request)
       authorizer(pdf, request.current_authorization)
@@ -61,22 +66,25 @@ module Regulation
       section(pdf, "Paciente")
       field(pdf, "Nome", patient.display_name)
       patient.cpf.present? ? field(pdf, "CPF", patient.cpf) : field(pdf, "CNS", patient.cns)
-      birth = patient.birth_date.present? ? Date.iso8601(patient.birth_date).strftime("%d/%m/%Y") : nil
-      field(pdf, "Nascimento", birth || "não informado")
+      field(pdf, "Nascimento", birth(patient.birth_date) || "não informado")
     end
 
     def procedures(pdf, request)
       section(pdf, "Procedimentos")
-      rows = request.requested_procedures.sort_by { |item| [ item.role == "principal" ? 0 : 1, item.created_at ] }
-      rows.each do |item|
-        name = SigtapProcedure.find_by(release_id: sigtap_release_id, code: item.sigtap_code)&.name
-        pdf.text s("#{item.sigtap_code} — #{name || NONE} (quantidade #{item.quantity}; #{ROLES.fetch(item.role)})")
+      Signatures::Canonical.laudo_procedures(request).each do |item|
+        pdf.text s("#{item['sigtap_code']} — #{item['label'] || NONE} (competência #{competence(item['competence'])}; " \
+                   "quantidade #{item['quantity']}; #{ROLES.fetch(item['role'])})")
       end
     end
 
-    def sigtap_release_id = TerminologyRelease.active.find_by(kind: "sigtap")&.id
+    # Data malformada não levanta (a mensagem do Date poderia carregar o valor): fica "não informado".
+    def birth(value)
+      value.present? ? Date.iso8601(value.to_s).strftime("%d/%m/%Y") : nil
+    rescue ArgumentError, TypeError
+      nil
+    end
 
-    def diagnosis(pdf, request, laudo)
+    def diagnosis(pdf, laudo)
       section(pdf, "Diagnóstico e justificativa")
       field(pdf, "CID principal", laudo.cid_principal)
       field(pdf, "CID secundário", laudo.cid_secondary)
@@ -125,7 +133,7 @@ module Regulation
         pdf.move_down 30
       end
     end
-    private_class_method :section, :field, :establishment, :patient, :procedures, :sigtap_release_id, :diagnosis, :aih,
+    private_class_method :section, :field, :establishment, :patient, :procedures, :birth, :diagnosis, :aih,
                          :requester, :authorizer, :competence, :signatures
   end
 end

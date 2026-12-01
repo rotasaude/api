@@ -1,7 +1,8 @@
 # Laudo do pedido de regulação por laudo (módulo 26b; contrato §3): um por
 # pedido (APAC, OCI e AIH). Resumo clínico, CIDs, achados e, na AIH, caráter e
 # clínica, todos cifrados com a chave da cidade (CityEncryption); a `version`
-# sobe a cada edição. Autor e consulta são os do pedido (assinatura, Task 15).
+# sobe a cada edição. Autor e consulta são os do pedido (assinatura, Task 15;
+# rotasaude.regulation_laudo.v1, Signatures::Canonical.regulation_laudo).
 # O texto nunca sai em inspect, to_s, pretty_print nem as_json (contrato §11):
 # só id e versão.
 class RegulationLaudo < ApplicationRecord
@@ -11,6 +12,9 @@ class RegulationLaudo < ApplicationRecord
 
   def author_user_id = regulation_request.requester_user_id
   def consultation_id = regulation_request.consultation_id
+
+  # Task 15 (Q35, Q51): a assinatura concluída (pedido `signed`) do laudo, ou nil.
+  def signed_signature = SignatureRequest.find_by(document_type: "RegulationLaudo", document_id: id, status: "signed")&.signature
 
   def inspect = "#<RegulationLaudo id=#{id} version=#{version}>"
   def to_s = inspect
