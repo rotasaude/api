@@ -20,10 +20,15 @@ module CareRegulation
     # motivo do `review_denied` aparece como os do 26a. Escondido (nulo) só na
     # resposta do POST da revisão, no complemento (lado de quem pede) e nas
     # listas (da consulta e dos devolvidos).
-    # Q62 (b): `clinical: false` (a fila; nos devolvidos, a linha de quem não lê
-    # o laudo, RegulationRequest#laudo_reader?) devolve `cid10` e
-    # `justification` nulos no pedido por laudo (LAUDO_KINDS); as chaves ficam e
-    # o BPA do 26a não muda.
+    # Q62 (b): `clinical: false` (a fila; nos devolvidos e na resposta do
+    # complemento, a linha de quem não lê o laudo, RegulationRequest#laudo_reader?:
+    # quem pediu OU o regulador — Q64) devolve `cid10` e `justification` nulos
+    # no pedido por laudo (LAUDO_KINDS); as chaves ficam e o BPA do 26a não
+    # muda. Onda final (item 3 b): no mesmo caso, o `reason` do andamento
+    # `pending` sai nulo — o do complemento é a justificativa nova
+    # (CareRegulation::Complement); o da criação e o da volta à fila depois da
+    # falta já são nulos. Os motivos do regulador (returned, denied, cancelled)
+    # não são do laudo e ficam.
     def request(r, events: true, today: Time.zone.today, laudo: false, review_reason: false, clinical: true)
       json = list_item(r, today: today, clinical: clinical)
       return json unless events
@@ -31,7 +36,8 @@ module CareRegulation
       json = json.merge(procedures: procedures(r, today))
       json = json.merge(oci: oci(r)) if r.authorization_kind == "oci"
       json = json.merge(laudo: laudo_json(r)) if laudo
-      json.merge(events: r.events.map { |e| event(e, review_reason: review_reason) })
+      hide_complement = !clinical && Regulation::ApacCatalog::LAUDO_KINDS.include?(r.authorization_kind)
+      json.merge(events: r.events.map { |e| event(e, review_reason: review_reason, complement_reason: !hide_complement) })
     end
 
     def list_item(r, today: Time.zone.today, clinical: true)
@@ -188,9 +194,11 @@ module CareRegulation
     # decisões do regulador); senão reason nulo. Nunca em lista, log, URL nem
     # evento.
     HIDDEN_REASON_STATUSES = %w[review_denied].freeze
+    # O andamento do complemento (Transition: pending ← complemented) leva a justificativa.
+    COMPLEMENT_STATUS = "pending".freeze
 
-    def event(e, review_reason: false)
-      hidden = HIDDEN_REASON_STATUSES.include?(e.status) && !review_reason
+    def event(e, review_reason: false, complement_reason: true)
+      hidden = (HIDDEN_REASON_STATUSES.include?(e.status) && !review_reason) || (e.status == COMPLEMENT_STATUS && !complement_reason)
       { status: e.status, at: e.created_at.iso8601, by: e.by_user_id ? { name: Screenings::Json.staff_name(e.by_user) } : nil,
         reason: hidden ? nil : e.reason }
     end

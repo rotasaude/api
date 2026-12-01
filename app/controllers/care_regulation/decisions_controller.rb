@@ -13,8 +13,8 @@
 # sem dado de outros pedidos (G5).
 # Módulo 26b (Q13; A-n12; Q25): o complemento aceita `laudo` e `procedures`
 # (pedido por laudo); a resposta traz os procedimentos e o laudo, como o
-# detalhe — no complemento, o laudo só a quem pediu (requester_user_id): a
-# colega da unidade que complementa recebe a linha sem ele, como nos devolvidos.
+# detalhe — no complemento, o laudo, o CID-10 e a justificativa só a quem lê o
+# laudo (RegulationRequest#laudo_reader?: quem pediu OU o regulador; Q25, Q64).
 module CareRegulation
   class DecisionsController < BaseController
     # Módulo 26b (Q9, Q13; Valor 11): financiamento, programa FAEC, fonte
@@ -114,9 +114,12 @@ module CareRegulation
       saved = RegulationRequest.preload(Queue::PRELOAD, :laudo, :requested_procedures, events: { by_user: :professional })
                                .find(result.payload.fetch(:request).id)
       Trail.person_viewed!(user: Current.user, patient_id: saved.patient_id)
-      laudo = action_name != "complement" || saved.requester_user_id == Current.user.id
+      # Q25/Q64 (onda final, item 3 a): no complemento, o laudo, o CID, a
+      # justificativa e o reason do andamento do complemento só a quem lê o laudo.
+      reader = action_name != "complement" || saved.laudo_reader?(Current.user)
       # Q38: o regulador vê o motivo do review_denied; o complemento é do lado de quem pede.
-      render json: Json.request(saved, events: true, today: Time.zone.today, laudo: laudo, review_reason: action_name != "complement")
+      render json: Json.request(saved, events: true, today: Time.zone.today, laudo: reader, clinical: reader,
+                                       review_reason: action_name != "complement")
     end
   end
 end

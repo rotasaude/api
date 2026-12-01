@@ -720,6 +720,9 @@ RSpec.describe "Regulação — pedido por laudo na consulta (26b)", type: :requ
       expect(response).to have_http_status(:ok)
       expect(json_body).to include("id" => colleague_case.id, "status" => "pending")
       expect(json_body.keys).not_to include("laudo")
+      # Onda final (item 3 a): quem não lê o laudo também não recebe o CID nem a justificativa.
+      expect(json_body).to include("cid10" => nil, "justification" => nil)
+      expect(json_body["events"].map { |e| e["reason"] }).not_to include("Mamografia anterior anexada ao prontuário")
       expect(json_body["procedures"].size).to eq(3)
       expect(response.body).not_to include(summary)
 
