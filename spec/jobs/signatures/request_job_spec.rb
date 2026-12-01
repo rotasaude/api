@@ -112,3 +112,54 @@ RSpec.describe Signatures::RequestJob do
     expect(consultation.reload).to be_finalized
   end
 end
+
+# Módulo 26b (Task 15; Q56 ii): a rede de segurança também abre o pedido do
+# laudo de regulação promovido; a leitura do interruptor que falha levanta e o
+# ActiveJob tenta de novo (a transação desfaz o dedup) — nunca termina sem abrir.
+RSpec.describe Signatures::RequestJob, "laudo de regulação" do
+  include ActiveJob::TestHelper
+  include ActiveSupport::Testing::TimeHelpers
+
+  before { travel_to Time.zone.local(2026, 11, 10, 10, 0) }
+
+  let!(:city) do
+    apac_city!.tap do |city|
+      Platform::Features.set!(city: city, key: Signatures::Gate::KEY, enabled: true, maintainer: ledi_maintainer!)
+      CityCatalog.reset_cache!
+    end
+  end
+  let!(:profile) { city_profile! }
+  let(:unit) { create_unit("UBS Laudo Rede #{SecureRandom.hex(2)}") }
+  let(:doctor) { signer_doctor!(unit) }
+
+  def laudo_requests = SignatureRequest.where(document_type: "RegulationLaudo")
+  def finalized_event = DomainEvent.where(name: "consultation.finalized").order(:occurred_at).last
+
+  def consume!(event)
+    described_class.perform_now(event_id: event.id, event_name: event.name, city_slug: city.slug, payload: event.payload)
+  end
+
+  it "certificado ativado depois da promoção: o consumidor abre o pedido do laudo" do
+    request = laudo_request!(kind: "apac", code: "0305010107", unit: unit, doctor: doctor)
+    expect(laudo_requests).to be_empty
+    linked_certificate!(doctor)
+    consume!(finalized_event)
+    expect(laudo_requests.sole).to have_attributes(document_id: request.laudo.id, status: "pending", author_user_id: doctor.id)
+  end
+
+  it "a 1ª rodada falha na leitura do interruptor (levanta e reenfileira, sem dedup); a 2ª abre o pedido do laudo" do
+    request = laudo_request!(kind: "apac", code: "0305010107", unit: unit, doctor: doctor)
+    linked_certificate!(doctor)
+    event = finalized_event
+    unreadable = true
+    allow(Platform::Features).to receive(:city_state).and_wrap_original { |original, *args, **opts| unreadable ? nil : original.call(*args, **opts) }
+
+    expect { consume!(event) }.to have_enqueued_job(described_class)
+    expect(laudo_requests).to be_empty
+    expect(ProcessedEvent.where(event_id: event.id, consumer: described_class.name)).to be_empty
+
+    unreadable = false
+    perform_enqueued_jobs(only: described_class)
+    expect(laudo_requests.sole).to have_attributes(document_id: request.laudo.id, status: "pending")
+  end
+end
