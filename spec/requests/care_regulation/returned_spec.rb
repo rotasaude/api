@@ -280,3 +280,44 @@ RSpec.describe "Regulação — devolvidos e complemento", type: :request do
     end
   end
 end
+
+# Módulo 26b, Q62 (b): nos devolvidos, o item por laudo só traz `cid10` e
+# `justification` na linha de quem pediu (a mesma regra do laudo, Q25); a
+# colega da unidade recebe os dois nulos. O BPA do 26a fica como está.
+RSpec.describe "Regulação — devolvidos com pedido por laudo (26b, Q62)", type: :request do
+  let!(:city) { apac_city! }
+  let(:unit) { create_unit("UBS Devolvidos Laudo #{SecureRandom.hex(2)}") }
+  let(:author) { doctor!(unit) }
+  let(:colleague) { doctor!(unit) }
+
+  def return!(request)
+    result = CareRegulation::Decide.call(request: request, decision: "return", reason: "Falta o exame de imagem anterior",
+                                         version: request.version, by: apac_regulator!)
+    raise "devolução recusada: #{result.reason}" if result.failure?
+
+    request.reload
+  end
+
+  def rows_for(user)
+    sign_in_as(user)
+    get "/regulation/returned", params: { unit_id: unit.id }
+    expect(response).to have_http_status(:ok)
+    json_body["requests"].index_by { |item| item["id"] }
+  end
+
+  it "a linha da colega vem sem cid10 e justification; a de quem pediu traz os dois; o BPA traz para as duas" do
+    laudo = return!(laudo_request!(kind: "apac", code: "0305010107", unit: unit, doctor: author))
+    bpa = return!(regulation_request!(unit: unit, doctor: author))
+
+    theirs = rows_for(colleague)
+    expect(theirs.fetch(laudo.id)).to include("cid10" => nil, "justification" => nil)
+    expect(theirs.fetch(laudo.id)).not_to have_key("laudo")
+    expect(theirs.fetch(bpa.id)).to include("cid10" => bpa.cid10, "justification" => bpa.justification)
+    expect(response.body).not_to include(laudo.justification)
+
+    mine = rows_for(author)
+    expect(mine.fetch(laudo.id)).to include("cid10" => laudo.cid10, "justification" => laudo.justification)
+    expect(mine.fetch(laudo.id)["laudo"]).to include("clinical_summary" => RegulationApacHelpers::LAUDO_SUMMARY)
+    expect(mine.fetch(bpa.id)).to include("cid10" => bpa.cid10, "justification" => bpa.justification)
+  end
+end

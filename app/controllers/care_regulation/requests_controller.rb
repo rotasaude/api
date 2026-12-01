@@ -24,7 +24,9 @@ module CareRegulation
       page = Queue.page(filters: query.slice(*Queue::FILTERS), before: query["before"], limit: limit, today: today)
       rows = page.fetch(:rows)
       Trail.listed!(user: Current.user, regulation_request_ids: rows.map(&:id)) if rows.any?
-      render json: { requests: rows.map { |r| Json.request(r, events: false, today: today) }, next_before: page.fetch(:next_before) }
+      # Q62 (b): o pedido por laudo sai da fila sem cid10 e justificativa (o detalhe os traz).
+      items = rows.map { |r| Json.request(r, events: false, today: today, clinical: false) }
+      render json: { requests: items, next_before: page.fetch(:next_before) }
     rescue Queue::InvalidFilter => e
       render json: { error: "invalid_request", path: e.field }, status: :unprocessable_entity
     rescue Cursor::Invalid

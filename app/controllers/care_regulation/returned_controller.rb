@@ -8,9 +8,10 @@
 # inválido: invalid_cursor) com `next_before` (nulo no fim), e cada página grava
 # UMA trilha de lista (só os ids dos pedidos da página). Na URL só a unidade e
 # a paginação.
-# Módulo 26b (Q25): o `laudo` vem só nas linhas em que quem pediu
-# (requester_user_id) é o usuário atual — o complemento lê dali; a colega da
-# mesma unidade vê a linha sem o laudo.
+# Módulo 26b (Q25, Q62 b): o `laudo`, o `cid10` e a `justification` do pedido
+# por laudo vêm só nas linhas em que o usuário atual lê o laudo
+# (RegulationRequest#laudo_reader?: quem pediu) — o complemento lê dali; a
+# colega da mesma unidade vê a linha sem os três. O BPA do 26a não muda.
 module CareRegulation
   class ReturnedController < BaseController
     before_action { forbid unless Current.user.has_role?("health_professional") }
@@ -37,9 +38,13 @@ module CareRegulation
       next_before = Cursor.encode_page(rows.last.requested_at, rows.last.id) if fetched.size > limit
       Trail.listed!(user: Current.user, regulation_request_ids: rows.map(&:id)) if rows.any?
       today = Time.zone.today
-      mine = Current.user.id
-      render json: { requests: rows.map { |r| Json.request(r, events: true, today: today, laudo: r.requester_user_id == mine) },
-                     next_before: next_before }
+      # Q25 e Q62 (b): o laudo, o cid10 e a justificativa do pedido por laudo só
+      # na linha de quem lê o laudo (laudo_reader?: quem pediu; o regulador).
+      items = rows.map do |r|
+        reader = r.laudo_reader?(Current.user)
+        Json.request(r, events: true, today: today, laudo: reader, clinical: reader)
+      end
+      render json: { requests: items, next_before: next_before }
     rescue Cursor::Invalid
       render_error("invalid_cursor")
     end
