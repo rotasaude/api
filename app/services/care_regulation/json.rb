@@ -29,25 +29,49 @@ module CareRegulation
     # (CareRegulation::Complement); o da criação e o da volta à fila depois da
     # falta já são nulos. Os motivos do regulador (returned, denied, cancelled)
     # não são do laudo e ficam.
-    def request(r, events: true, today: Time.zone.today, laudo: false, review_reason: false, clinical: true)
-      json = list_item(r, today: today, clinical: clinical)
+    # Onda final (item 5): as listas passam `batch` (Json.batch das linhas da
+    # página): a reserva viva, a linha da FPO, o saldo, os solicitados e os
+    # nomes SIGTAP lidos em lote. Sem `batch` (uma linha), lê na hora.
+    def request(r, events: true, today: Time.zone.today, laudo: false, review_reason: false, clinical: true, batch: nil)
+      json = list_item(r, today: today, clinical: clinical, batch: batch)
       return json unless events
 
-      json = json.merge(procedures: procedures(r, today))
+      json = json.merge(procedures: procedures(r, today, batch))
       json = json.merge(oci: oci(r)) if r.authorization_kind == "oci"
       json = json.merge(laudo: laudo_json(r)) if laudo
       hide_complement = !clinical && Regulation::ApacCatalog::LAUDO_KINDS.include?(r.authorization_kind)
       json.merge(events: r.events.map { |e| event(e, review_reason: review_reason, complement_reason: !hide_complement) })
     end
 
-    def list_item(r, today: Time.zone.today, clinical: true)
+    # O lote de uma página de pedidos (onda final, item 5): reservas vivas das
+    # autorizações mostradas (com a linha), saldos das linhas, os solicitados
+    # dos pedidos com reserva viva e, com `procedures: true`, os nomes SIGTAP de
+    # todos os solicitados — um punhado de consultas, qualquer que seja o
+    # tamanho da página.
+    Batch = Data.define(:reservations, :balances, :names)
+
+    def batch(rows, today: Time.zone.today, procedures: false)
+      rows = rows.to_a
+      shown = rows.filter_map { |r| shown_authorization(r) }.select(&:financing)
+      live = shown.empty? ? {} : FpoReservation.live.where(regulation_authorization_id: shown.map(&:id)).preload(:fpo_line)
+                                                .index_by(&:regulation_authorization_id)
+      balances = Regulation::Reservations.balances(live.values.map(&:fpo_line).uniq)
+      with_live = rows.select { |r| (found = shown_authorization(r)) && live.key?(found.id) }
+      wanted = procedures ? rows : with_live
+      ActiveRecord::Associations::Preloader.new(records: wanted, associations: :requested_procedures).call if wanted.any?
+      codes = procedures ? rows.flat_map { |r| r.requested_procedures.map { |row| [ "procedure", row.sigtap_code ] } }.uniq : []
+      names = codes.empty? ? {} : Targets.names_for(codes, on: today)
+      Batch.new(reservations: live, balances: balances, names: names)
+    end
+
+    def list_item(r, today: Time.zone.today, clinical: true, batch: nil)
       shown = clinical || !Regulation::ApacCatalog::LAUDO_KINDS.include?(r.authorization_kind)
       { id: r.id, patient: patient(r.patient), type: r.target_type, authorization_kind: r.authorization_kind,
         target: { code: r.target_code, name: r.target_name },
         cid10: shown ? r.cid10 : nil, ciap2: r.ciap2, justification: shown ? r.justification : nil, suggested_color: r.suggested_color,
         color: r.color, color_reason: r.color_reason, status: r.status, requested_at: r.requested_at&.iso8601,
         due_on: r.due_on&.iso8601, overdue: r.overdue?(today), requester: requester(r), consultation_id: r.consultation_id,
-        authorization: authorization(r), appointment_request_id: r.appointment_request_id, schedule: schedule(r),
+        authorization: authorization(r, batch), appointment_request_id: r.appointment_request_id, schedule: schedule(r),
         outcome: outcome(r), misses: r.misses, external: external(r), state_regulated: r.state_regulated, version: r.version }
     end
 
@@ -65,11 +89,11 @@ module CareRegulation
     end
 
     # Os procedimentos solicitados, na ordem gravada, com o nome da SIGTAP de hoje.
-    def procedures(r, today)
+    def procedures(r, today, batch = nil)
       rows = r.requested_procedures.to_a
       return [] if rows.empty?
 
-      names = Targets.names_for(rows.map { |row| [ "procedure", row.sigtap_code ] }, on: today)
+      names = batch ? batch.names : Targets.names_for(rows.map { |row| [ "procedure", row.sigtap_code ] }, on: today)
       rows.map do |row|
         { id: row.id, sigtap_code: row.sigtap_code, name: names[[ "procedure", row.sigtap_code ]], role: row.role,
           quantity: row.quantity, performed_at: row.performed_at&.iso8601, performed_source: row.performed_source }
@@ -96,20 +120,25 @@ module CareRegulation
 
     # Regulado pelo estado (state_regulated) não usa a cota municipal: nunca
     # mostra autorização, mesmo a antiga e consumida de antes da falta.
-    def authorization(r)
-      return nil if r.state_regulated
-
-      found = case r.status
-              when *VIGENTE_STATUSES then r.current_authorization
-              when *LAST_STATUSES then r.authorizations.last
-              end
+    def authorization(r, batch = nil)
+      found = shown_authorization(r)
       return nil unless found
 
       offer = found.care_offer
       provider = offer.care_provider
       { offer_id: offer.id, provider: { id: provider.id, name: provider.name, kind: provider.kind }, month: offer.month_label,
         skip_reason: found.skip_reason, at: found.created_at.iso8601,
-        by: { name: Screenings::Json.staff_name(found.authorized_by_user) } }.merge(apac_authorization(r, found))
+        by: { name: Screenings::Json.staff_name(found.authorized_by_user) } }.merge(apac_authorization(r, found, batch))
+    end
+
+    # A autorização que a forma mostra (ou nil).
+    def shown_authorization(r)
+      return nil if r.state_regulated
+
+      case r.status
+      when *VIGENTE_STATUSES then r.current_authorization
+      when *LAST_STATUSES then r.authorizations.last
+      end
     end
 
     # Módulo 26b (contrato §4; Q9; pré-voo B2): número, estágio, validade,
@@ -120,15 +149,16 @@ module CareRegulation
     # (Regulation::PerformedLink.reservation_competence, a mesma do move!: na
     # AIH o principal realizado; senão o realizado mais recente — Q9, Q40).
     # Autorização do 26a (sem financiamento) não lê reserva.
-    def apac_authorization(r, found)
-      live = found.financing && FpoReservation.live.find_by(regulation_authorization_id: found.id)
+    def apac_authorization(r, found, batch = nil)
+      live = found.financing && (batch ? batch.reservations[found.id] : FpoReservation.live.find_by(regulation_authorization_id: found.id))
       line = live&.fpo_line
+      balance = line && (batch ? batch.balances.fetch(line.id) : Regulation::Reservations.balance(line))
       { authorization_kind: found.authorization_kind, number: found.number, stage: found.stage,
         valid_from_competence: found.valid_from_competence, valid_until_competence: found.valid_until_competence,
         financing: found.financing, faec_program: found.faec_program, reserved_cents: live&.cents,
         fpo_line: line && { id: line.id, level: line.level, code: line.code, amount_cents: line.amount_cents,
                             complement_cents_per_unit: line.complement_cents_per_unit,
-                            balance_cents: Regulation::Reservations.balance(line) },
+                            balance_cents: balance },
         ceiling_overridden: found.read_attribute_before_type_cast("ceiling_override_reason").present?,
         reservation_mismatch: mismatch?(r, live) }
     end
