@@ -65,6 +65,24 @@ RSpec.describe Regulation::LaudoPdf, type: :model do
     expect(signed).not_to include("Assinatura e carimbo")
   end
 
+  it "nome e competência do procedimento saem do canônico (SIGTAP do ato), nunca da release ativa mais nova (Q51)" do
+    request = laudo_request!(kind: "apac", code: "0305010107")
+    apac_release!("202612", procedures: { "0305010107" => [ "HEMODIALISE NOME NOVO DE DEZEMBRO", %w[06] ] })
+    travel_to Time.zone.local(2026, 12, 3, 10, 0)
+    text = flat(RegulationLaudo.find(request.laudo.id))
+    expect(text).to include("0305010107 — HEMODIALISE (MAXIMO 3 SESSOES POR SEMANA)", "competência 11/2026")
+    expect(text).not_to include("NOME NOVO DE DEZEMBRO")
+  end
+
+  it "nascimento malformado não levanta nem mostra o valor" do
+    request = laudo_request!(kind: "apac", code: "0305010107")
+    laudo = request.laudo
+    allow(laudo.regulation_request.patient).to receive(:birth_date).and_return("1961-02-31")
+    text = flat(laudo)
+    expect(text).to include("Nascimento: não informado")
+    expect(text).not_to include("1961-02-31")
+  end
+
   it "o PDF não vai ao inspect do laudo" do
     request = laudo_request!(kind: "apac", code: "0305010107")
     expect(request.laudo.inspect).not_to include(RegulationApacHelpers::LAUDO_SUMMARY)
