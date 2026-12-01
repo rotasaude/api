@@ -207,6 +207,8 @@ end
 # rascunho por laudo vale na finalização com o interruptor (lido fora da
 # transação); o complemento troca o laudo e os procedimentos.
 RSpec.describe "Pedido por laudo: promoção e complemento (26b)" do
+  include ActiveSupport::Testing::TimeHelpers
+
   let!(:city) { apac_city! }
   let(:unit) { HealthUnit.create!(name: "UBS Laudo #{SecureRandom.hex(2)}", kind: "ubs") }
   let(:doctor) { doctor!(unit) }
@@ -408,6 +410,47 @@ RSpec.describe "Pedido por laudo: promoção e complemento (26b)" do
       laudo_signature!(request, status: "returned_to_paper")
       expect(complement(request, cid10: "E119")).to be_ok
       expect(request.reload.laudo).to have_attributes(cid_principal: "E119", version: 2)
+    end
+
+    it "laudo assinado: outro ciap2 é aceito (Q54: fora do canônico); outro cid10 → laudo_signed" do
+      request = returned!
+      laudo_signature!(request)
+      expect_laudo_signed(request, cid10: "E119")
+      result = complement(request.reload, ciap2: "K86")
+      expect(result).to be_ok
+      expect(request.reload).to have_attributes(status: "pending", ciap2: "K86", cid10: "I10")
+      expect(request.laudo.version).to eq(1)
+    end
+
+    it "laudo assinado e SIGTAP nova que invalida um código: o complemento só com a justificativa passa (item 2)" do
+      request = returned!
+      laudo_signature!(request)
+      # A OCI de dezembro perde a compatibilidade com a mamografia (0204030030).
+      apac_release!(Time.zone.today.next_month.strftime("%Y%m"),
+                    procedures: { "0901010014" => [ "OCI DE DEZEMBRO", %w[06] ], "0301010072" => [ "CONSULTA", %w[07] ] },
+                    compatibilities: [ [ "0901010014", "06", "0301010072", "07", "1" ] ])
+      travel_to Time.zone.today.next_month.beginning_of_month.in_time_zone.change(hour: 10)
+      expect(complement(request)).to be_ok
+      expect(request.reload).to have_attributes(status: "pending", justification: "Mamografia anterior anexada ao prontuário")
+      expect(request.laudo.version).to eq(1)
+    end
+
+    it "laudo assinado: procedimentos reenviados em outra ordem passam (item 4)" do
+      request = returned!
+      laudo_signature!(request)
+      result = complement(request, laudo: oci_attrs["laudo"],
+                                   procedures: [ secondary("0301010072"), principal("0901010014"), secondary("0204030030") ])
+      expect(result).to be_ok
+      expect(request.reload.laudo.version).to eq(1)
+    end
+
+    it "laudo AIH assinado reenviado idêntico, com caráter e clínica: passa (item 4)" do
+      request = returned!(aih_attrs)
+      laudo_signature!(request)
+      result = complement(request, cid10: "I10", laudo: aih_attrs["laudo"].merge("clinical_summary" => " #{aih_attrs['laudo']['clinical_summary']} "),
+                                   procedures: aih_attrs["procedures"])
+      expect(result).to be_ok
+      expect(request.reload.laudo).to have_attributes(version: 1, character: "elective", clinic: "01")
     end
 
     it "sem assinatura, o cid10 troca" do

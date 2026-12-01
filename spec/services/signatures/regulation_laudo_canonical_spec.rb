@@ -84,6 +84,48 @@ RSpec.describe "Assinatura do laudo de regulação (rotasaude.regulation_laudo.v
     expect(Signatures::Canonical.regulation_laudo(RegulationLaudo.find(laudo.id)).json).to eq(before.json)
   end
 
+  it "Q56: código só na release nova; rascunho na competência anterior, promovido depois da carga → o canônico leva o rótulo e o pedido abre" do
+    linked_certificate!(doctor, leaf: fake_psc.leaf(SignatureHelpers::DOCTOR_CPF))
+    travel_to Time.zone.local(2026, 11, 30, 10, 0)
+    consultation = started_consultation!(unit: unit, doctor: doctor, citizen: regulation_patient!(exam_seq!).last)
+    principal = { "sigtap_code" => "0305010107", "role" => "principal", "quantity" => 1 }
+    attrs = { "type" => "procedure", "target_code" => "0305010107", "authorization_kind" => "apac", "cid10" => "I10",
+              "justification" => "Indicação documentada no prontuário", "suggested_color" => "yellow",
+              "laudo" => { "clinical_summary" => RegulationApacHelpers::LAUDO_SUMMARY }, "procedures" => [ principal ] }
+    draft = CareRegulation::SaveDraft.call(consultation: consultation, attrs: attrs, by: doctor, apac: true).payload.fetch(:request)
+    expect(Consultations::SaveDraft.call(consultation: consultation.reload, params: draft_body, by: doctor)).to be_ok
+
+    travel_to Time.zone.local(2026, 12, 2, 10, 0)
+    apac_release!("202612", procedures: { "0305010107" => [ "HEMODIALISE DE DEZEMBRO", %w[06] ],
+                                          "0202010999" => [ "EXAME SO EM DEZEMBRO", %w[07] ] },
+                            compatibilities: [ [ "0305010107", "06", "0202010999", "07", "1" ] ])
+    secondary = { "sigtap_code" => "0202010999", "role" => "secondary", "quantity" => 1 }
+    saved = CareRegulation::SaveDraft.call(consultation: consultation, attrs: attrs.merge("procedures" => [ principal, secondary ]),
+                                           by: doctor, request: draft, apac: true)
+    expect(saved).to be_ok
+    finalized = Consultations::Finalize.call(consultation: consultation.reload, outcome_params: { "outcome" => "discharged" }, by: doctor)
+    expect(finalized).to be_ok
+    expect(finalized.payload[:regulation_not_sent]).to eq([])
+
+    laudo = draft.reload.laudo
+    procedures = Signatures::Canonical.regulation_laudo(laudo).document.dig("request", "procedures")
+    expect(procedures).to eq([
+      { "sigtap_code" => "0305010107", "competence" => "202612", "label" => "HEMODIALISE DE DEZEMBRO", "role" => "principal", "quantity" => 1 },
+      { "sigtap_code" => "0202010999", "competence" => "202612", "label" => "EXAME SO EM DEZEMBRO", "role" => "secondary", "quantity" => 1 }
+    ])
+    expect(laudo_requests.where(document_id: laudo.id)).to exist
+  end
+
+  it "Q56: a release ativada depois da promoção não muda o canônico (a em vigor no ato)" do
+    travel_to Time.zone.local(2026, 12, 2, 10, 0) # só a 202611 em vigor
+    laudo = laudo_of("apac", "0305010107")
+    before = Signatures::Canonical.regulation_laudo(laudo)
+    expect(before.document.dig("request", "procedures", 0, "competence")).to eq("202611")
+    travel_to Time.zone.local(2026, 12, 3, 10, 0)
+    apac_release!("202612", procedures: { "0305010107" => [ "HEMODIALISE NOME NOVO DE DEZEMBRO", %w[06] ] })
+    expect(Signatures::Canonical.regulation_laudo(RegulationLaudo.find(laudo.id)).json).to eq(before.json)
+  end
+
   it "rascunho não se assina (Canonical::Invalid, sem o texto)" do
     consultation = started_consultation!(unit: unit, doctor: doctor, citizen: regulation_patient!(exam_seq!).last)
     attrs = { "type" => "procedure", "target_code" => "0305010107", "authorization_kind" => "apac", "cid10" => "I10",

@@ -15,6 +15,14 @@ module Terminology
       scope.order(version: :desc).first
     end
 
+    # A release em vigor num instante (módulo 26b, Q56): a de release_for na
+    # competência do instante (fuso da cidade), entre as já ativadas até ele.
+    # Determinística para um instante passado: release ativada depois não conta.
+    def release_in_force(at)
+      TerminologyRelease.active.where(kind: "sigtap").where("version <= ?", at.in_time_zone.strftime("%Y%m"))
+                        .where("activated_at <= ?", at).order(version: :desc).first
+    end
+
     def compatible?(code, competence:, cbo: nil, age_months: nil, sex: nil, cid: nil)
       raise ArgumentError, "competência inválida: #{competence.inspect}" unless competence.nil? || competence.to_s.match?(COMPETENCE)
 

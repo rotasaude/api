@@ -106,6 +106,20 @@ RSpec.describe "Regulação — laudo em PDF", type: :request do
     end
   end
 
+  it "complemento que muda o laudo assinado → 422 { error: laudo_signed, path: laudo } (item 5)" do
+    returned = CareRegulation::Decide.call(request: laudo_row, decision: "return", reason: "Falta o exame anterior",
+                                           version: laudo_row.version, by: apac_regulator!)
+    expect(returned).to be_ok
+    SignatureRequest.create!(document_type: "RegulationLaudo", document_id: laudo_row.laudo.id, author_user_id: author.id,
+                             consultation_id: laudo_row.consultation_id, status: "signed", resolved_at: Time.current)
+    sign_in_as(author)
+    json_post "/regulation/requests/#{laudo_row.id}/complement",
+              { version: laudo_row.reload.version, justification: "Exame anterior anexado ao prontuário",
+                laudo: { clinical_summary: "Resumo clínico novo com outro achado relevante" } }
+    expect([ response.status, json_body ]).to eq([ 422, { "error" => "laudo_signed", "path" => "laudo" } ])
+    expect(response.body).not_to include("Resumo clínico novo")
+  end
+
   describe "laudo assinado (Q51)" do
     before do
       Platform::Features.set!(city: city, key: Signatures::Gate::KEY, enabled: true, maintainer: ledi_maintainer!)
