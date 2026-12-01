@@ -280,3 +280,68 @@ RSpec.describe "Regulação — devolvidos e complemento", type: :request do
     end
   end
 end
+
+# Módulo 26b, Q62 (b): nos devolvidos, o item por laudo só traz `cid10` e
+# `justification` na linha de quem pediu (a mesma regra do laudo, Q25); a
+# colega da unidade recebe os dois nulos. O BPA do 26a fica como está.
+RSpec.describe "Regulação — devolvidos com pedido por laudo (26b, Q62)", type: :request do
+  let!(:city) { apac_city! }
+  let(:unit) { create_unit("UBS Devolvidos Laudo #{SecureRandom.hex(2)}") }
+  let(:author) { doctor!(unit) }
+  let(:colleague) { doctor!(unit) }
+
+  def return!(request)
+    result = CareRegulation::Decide.call(request: request, decision: "return", reason: "Falta o exame de imagem anterior",
+                                         version: request.version, by: apac_regulator!)
+    raise "devolução recusada: #{result.reason}" if result.failure?
+
+    request.reload
+  end
+
+  def rows_for(user)
+    sign_in_as(user)
+    get "/regulation/returned", params: { unit_id: unit.id }
+    expect(response).to have_http_status(:ok)
+    json_body["requests"].index_by { |item| item["id"] }
+  end
+
+  # Q72: a CIAP-2 segue o CID-10.
+  it "a linha da colega vem sem cid10, ciap2 e justification; a de quem pediu traz os três; o BPA traz para as duas" do
+    laudo = return!(laudo_request!(kind: "apac", code: "0305010107", unit: unit, doctor: author).tap { |r| r.update!(ciap2: "K86") })
+    bpa = return!(regulation_request!(unit: unit, doctor: author).tap { |r| r.update!(ciap2: "K86") })
+
+    theirs = rows_for(colleague)
+    expect(theirs.fetch(laudo.id)).to include("cid10" => nil, "ciap2" => nil, "justification" => nil)
+    expect(theirs.fetch(laudo.id)).not_to have_key("laudo")
+    expect(theirs.fetch(bpa.id)).to include("cid10" => bpa.cid10, "ciap2" => "K86", "justification" => bpa.justification)
+    expect(response.body).not_to include(laudo.justification)
+
+    mine = rows_for(author)
+    expect(mine.fetch(laudo.id)).to include("cid10" => laudo.cid10, "ciap2" => "K86", "justification" => laudo.justification)
+    expect(mine.fetch(laudo.id)["laudo"]).to include("clinical_summary" => RegulationApacHelpers::LAUDO_SUMMARY)
+    expect(mine.fetch(bpa.id)).to include("cid10" => bpa.cid10, "ciap2" => "K86", "justification" => bpa.justification)
+  end
+
+  # Onda final (item 3 b): o andamento `pending` do complemento leva a
+  # justificativa no reason (CareRegulation::Complement) — nulo na linha de
+  # quem não lê o laudo; o motivo da devolução (do regulador) fica. O BPA não muda.
+  it "o reason do complemento (a justificativa) é nulo nos eventos da linha da colega; o de quem pediu e o do BPA ficam" do
+    marker = "Justificativa-do-complemento-#{SecureRandom.hex(3)} com exames"
+    laudo = return!(laudo_request!(kind: "apac", code: "0305010107", unit: unit, doctor: author))
+    expect(CareRegulation::Complement.call(request: laudo, attrs: { "justification" => marker }, version: laudo.version, by: author)).to be_ok
+    laudo = return!(laudo.reload)
+    bpa = return!(regulation_request!(unit: unit, doctor: author))
+    expect(CareRegulation::Complement.call(request: bpa, attrs: { "justification" => marker }, version: bpa.version, by: author)).to be_ok
+    bpa = return!(bpa.reload)
+
+    reasons = ->(row) { row.fetch("events").to_h { |e| [ e["status"], e["reason"] ] } }
+    theirs = rows_for(colleague)
+    expect(theirs.fetch(laudo.id)["events"].select { |e| e["status"] == "pending" }.map { |e| e["reason"] }).to all(be_nil)
+    expect(reasons.call(theirs.fetch(laudo.id))).to include("returned" => "Falta o exame de imagem anterior")
+    expect(theirs.fetch(bpa.id)["events"].map { |e| e["reason"] }).to include(marker)
+    expect(theirs.fetch(laudo.id).to_json).not_to include(marker)
+
+    mine = rows_for(author)
+    expect(mine.fetch(laudo.id)["events"].map { |e| e["reason"] }).to include(marker)
+  end
+end

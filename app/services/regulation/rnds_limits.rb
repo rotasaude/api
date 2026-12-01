@@ -12,7 +12,9 @@ module Regulation
     PAYLOAD_DAYS = 30
     LATE_HOUR = 23
     DEFAULT_SIGTAP = "0301010072".freeze
-    MODALITY = "09".freeze
+    # Modalidade da regulação por tipo de pedido (26b, Q11): a AIH é "04"; BPA,
+    # APAC e OCI seguem "09". Pedido sem authorization_kind (26a) é bpa.
+    MODALITY_BY_KIND = { "bpa" => "09", "apac" => "09", "oci" => "09", "aih" => "04" }.freeze
     CBO_GROUPS = %w[03 04].freeze
     SPECIALTY_SIGTAP_MAX = 500
     ERROR_CODE = Rnds::Errors::CODE

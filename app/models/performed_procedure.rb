@@ -37,6 +37,8 @@ class PerformedProcedure < ApplicationRecord
   belongs_to :dispensation_item, optional: true
   belongs_to :billing_period, optional: true
   belongs_to :billing_export, optional: true
+  # Módulo 26b (contrato §7): a autorização APAC/OCI/AIH ligada (Task 10).
+  belongs_to :regulation_authorization, optional: true
 
   scope :recorded, -> { where(status: "recorded") }
   # Módulo 31 (P45, P51): fora a linha do CAPS — a da fonte `psychosocial` e a
@@ -47,6 +49,12 @@ class PerformedProcedure < ApplicationRecord
       .where("performed_procedures.health_unit_id IS NULL OR performed_procedures.health_unit_id NOT IN " \
              "(SELECT health_units.id FROM health_units WHERE health_units.kind = 'caps')")
   }
+
+  # Módulo 26b (pré-voo A-c8, regra (a)): o número da autorização no BPA-I e
+  # no Json — o gravado no INSERT (autorização já numerada) ou, no modo
+  # "depois", o que a revisão deu à autorização ligada. O procedimento não
+  # muda depois do INSERT (a guarda do 22 fica intacta).
+  def billing_authorization_number = authorization_number.presence || regulation_authorization&.number
 
   def inspect = "#<PerformedProcedure id=#{id} source=#{source} status=#{status} billable=#{billable}>"
 end

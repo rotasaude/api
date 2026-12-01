@@ -29,9 +29,9 @@ RSpec.describe CareRegulation::Json do
   describe ".request" do
     it "rascunho: chaves na ordem do contrato, sem dado de autorização nem de agendamento" do
       json = described_class.request(request)
-      expect(json.keys).to eq(%i[id patient type target cid10 ciap2 justification suggested_color color color_reason status
-                                 requested_at due_on overdue requester consultation_id authorization appointment_request_id
-                                 schedule outcome misses external state_regulated version events])
+      expect(json.keys).to eq(%i[id patient type authorization_kind target cid10 ciap2 justification suggested_color color
+                                 color_reason status requested_at due_on overdue requester consultation_id authorization
+                                 appointment_request_id schedule outcome misses external state_regulated version procedures events])
       expect(json).to include(status: "draft", requested_at: nil, due_on: nil, overdue: false, authorization: nil, schedule: nil,
                               outcome: nil, external: nil, events: [])
     end
@@ -46,7 +46,11 @@ RSpec.describe CareRegulation::Json do
       shown = described_class.request(RegulationRequest.find(row.id))[:authorization]
       expect(shown).to eq(offer_id: live.care_offer_id, provider: { id: live.care_offer.care_provider_id, name: "Clínica de Olhos Araucária", kind: "contracted" },
                           month: today.strftime("%Y-%m"), skip_reason: "Paciente com urgência documentada",
-                          at: live.created_at.iso8601, by: { name: Screenings::Json.staff_name(live.authorized_by_user) })
+                          at: live.created_at.iso8601, by: { name: Screenings::Json.staff_name(live.authorized_by_user) },
+                          # Módulo 26b (Task 8): as chaves da autorização por laudo, vazias no BPA sem o interruptor.
+                          authorization_kind: "bpa", number: nil, stage: nil, valid_from_competence: nil, valid_until_competence: nil,
+                          financing: nil, faec_program: nil, reserved_cents: nil, fpo_line: nil, ceiling_overridden: false,
+                          reservation_mismatch: false)
       expect(auth).to be_persisted
     end
 

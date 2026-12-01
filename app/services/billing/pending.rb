@@ -39,8 +39,12 @@ module Billing
     def outcomes(period)
       establishment = Establishment.of(BillingPeriod.find(period.id)) # cadastro de agora, nunca a associação em cache
       cache = SigtapCache.new
-      PerformedProcedure.recorded.where(billing_period_id: period.id).includes(:patient, professional_user: :professional)
-                        .order(:performed_on, :id).map { |procedure| [ procedure, Recalculate.outcome(procedure, establishment: establishment, cache: cache) ] }
+      procedures = PerformedProcedure.recorded.where(billing_period_id: period.id).includes(:patient, professional_user: :professional)
+                                     .order(:performed_on, :id).to_a
+      candidates = Regulation::OciBlock.candidates(procedures) # módulo 26b: uma consulta, não uma por procedimento
+      procedures.map do |procedure|
+        [ procedure, Recalculate.outcome(procedure, establishment: establishment, cache: cache, oci_candidates: candidates) ]
+      end
     end
 
     def listed?(outcome) = !outcome.billable && outcome.instrument != "not_bpa" && !outcome.reasons.include?("establishment_is_aps")

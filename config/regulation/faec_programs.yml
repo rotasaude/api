@@ -1,0 +1,50 @@
+# Fonte: SIGTAP 202611, tabela tb_rubrica (CO_RUBRICA 6 posições, NO_RUBRICA), ZIP em vendor/regulation/2026-11-30/.
+# Na 202611 só os procedimentos com CO_FINANCIAMENTO 04 (FAEC) têm CO_RUBRICA (547 de 5068). Nomes como na SIGTAP.
+source: "SIGTAP competência 202611 — vendor/regulation/2026-11-30/TabelaUnificada_202611_v2611051737.zip (tb_rubrica)"
+programs:
+  - { code: "040009", name: "Atendimento/acompanhamento em reabilitação física, mental, visual, auditiva e múltiplas deficiências" }
+  - { code: "040013", name: "Atendimento/acompanhamento de diagnóstico de doenças endocrinas/metabólicas e nutricionais" }
+  - { code: "040017", name: "Nefrologia" }
+  - { code: "040024", name: "Cirurgia do aparelho digestivo, orgãos anexos e parede abdominal(inclui pré e pós operatório)" }
+  - { code: "040028", name: "Outras cirurgias plásticas/reparadoras" }
+  - { code: "040030", name: "Sequenciais" }
+  - { code: "040032", name: "Transplantes de orgãos, tecidos e células" }
+  - { code: "040033", name: "Medicamentos para transplante" }
+  - { code: "040038", name: "OPM para transplantes" }
+  - { code: "040041", name: "Central Nacional de Regulação de Alta Complexidade (CNRAC)" }
+  - { code: "040044", name: "Redesignação e Acompanhamento" }
+  - { code: "040049", name: "Implementar Cirg. CV Pediátrica" }
+  - { code: "040055", name: "Transplante - Histocompatibilidade" }
+  - { code: "040062", name: "Doenças Raras" }
+  - { code: "040063", name: "Cadeiras de Rodas" }
+  - { code: "040065", name: "Medicamentos em Urgência" }
+  - { code: "040066", name: "Cirurgias Eletivas - Componente Único" }
+  - { code: "040067", name: "Atenção Especializada em Saúde Auditiva" }
+  - { code: "040068", name: "Terapias Especializadas em Angiologia" }
+  - { code: "040069", name: "Tratamento de Doença Macular" }
+  - { code: "040070", name: "OPME Não Relacionados ao Ato Cirúrgico" }
+  - { code: "040071", name: "Diagnóstico/tratamento em oncologia" }
+  - { code: "040072", name: "Diagnóstico de trombofilia em gestante" }
+  - { code: "040073", name: "Reabilitação Pós-COVID-19" }
+  - { code: "040074", name: "Telemedicina em Urgência" }
+  - { code: "040075", name: "Fisioterapia Cardiovascular" }
+  - { code: "040076", name: "Hemodinâmica em atendimento de urgência" }
+  - { code: "040077", name: "Exames Sorológicos e Imunológicos" }
+  - { code: "040078", name: "QualiSUS Cardio" }
+  - { code: "040079", name: "Pré-cirúrgico em Cirurgias Prioritárias" }
+  - { code: "040080", name: "Programa Agora Tem Especialistas -Componente Cirúrgico" }
+  - { code: "040081", name: "Síndrome Respiratória Aguda Grave - SRAG" }
+  - { code: "040082", name: "Alta Complexidade em Cardiologia" }
+  - { code: "040083", name: "Cirurgia da Face e do Sistema Estomatognático" }
+  - { code: "040084", name: "Neurocirurgias" }
+  - { code: "040085", name: "Exames coprológicos" }
+  - { code: "040086", name: "Programa Agora Tem Especialistas -Componente Ambulatorial" }
+  - { code: "040087", name: "Saúde Bucal" }
+  - { code: "040088", name: "Radioterapia" }
+  - { code: "040089", name: "Recursos Vinculados a Parcela Única" }
+  - { code: "040090", name: "Recursos Vinculados a Emendas Parlamentares" }
+  - { code: "040091", name: "Materno Infântil" }
+  - { code: "040092", name: "Saúde da Mulher" }
+  - { code: "040093", name: "Tratamento da anemia por deficiência de ferro" }
+  - { code: "040094", name: "Anatomia Patológica" }
+  - { code: "040095", name: "Hanseníase" }

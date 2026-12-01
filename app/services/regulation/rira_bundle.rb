@@ -84,7 +84,7 @@ module Regulation
       composition = {
         "resourceType" => "Composition", "meta" => meta(profile.profiles[:composition]), "status" => "final",
         "type" => { "coding" => [ coding(systems[:document_type], DOCUMENT_TYPE) ] },
-        "category" => [ { "coding" => [ coding(systems[:modality], RndsLimits::MODALITY) ] } ],
+        "category" => [ { "coding" => [ coding(systems[:modality], facts.modality) ] } ],
         "subject" => { "identifier" => patient },
         # date-1 do perfil: só a data (AAAA-MM-DD).
         "date" => now.in_time_zone.to_date.iso8601,
@@ -104,7 +104,7 @@ module Regulation
       systems = profile.code_systems
       {
         "resourceType" => "Appointment", "meta" => meta(profile.profiles[:appointment]), "status" => status,
-        "serviceCategory" => [ { "coding" => [ coding(systems[:modality], RndsLimits::MODALITY) ] } ],
+        "serviceCategory" => [ { "coding" => [ coding(systems[:modality], facts.modality) ] } ],
         "serviceType" => [ { "coding" => [ coding(systems[:sigtap], facts.sigtap) ] } ],
         "specialty" => (facts.performer_cbo ? [ { "coding" => [ coding(systems[:cbo], facts.performer_cbo) ] } ] : nil),
         "appointmentType" => (facts.priority ? { "coding" => [ coding(profile.priority_system, facts.priority) ] } : nil),
@@ -120,7 +120,7 @@ module Regulation
       {
         "resourceType" => "ServiceRequest", "meta" => meta(profile.profiles[:service_request]), "status" => status,
         "intent" => INTENT,
-        "category" => [ { "coding" => [ coding(systems[:modality], RndsLimits::MODALITY) ] } ],
+        "category" => [ { "coding" => [ coding(systems[:modality], facts.modality) ] } ],
         "priority" => facts.priority,
         "code" => { "coding" => [ coding(systems[:sigtap], facts.sigtap) ] },
         "subject" => { "identifier" => patient },

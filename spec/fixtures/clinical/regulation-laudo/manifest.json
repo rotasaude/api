@@ -1,0 +1,24 @@
+{
+  "cases": [
+    {"file": "laudo-oci.json", "expect": "valid"},
+    {"file": "laudo-aih.json", "expect": "valid"},
+    {"file": "laudo-apac.json", "expect": "valid"},
+    {"file": "laudo-apac-minimal.json", "expect": "valid"},
+    {"file": "invalid-schema-name.json", "expect": "/schema const"},
+    {"file": "invalid-extra-root-key.json", "expect": "/authorization schema"},
+    {"file": "invalid-kind-bpa.json", "expect": "/request/authorization_kind enum"},
+    {"file": "invalid-requested-at-offset.json", "expect": "/request/requested_at pattern"},
+    {"file": "invalid-summary-short.json", "expect": "/laudo/clinical_summary minLength"},
+    {"file": "invalid-cid-dotted.json", "expect": "/laudo/cid_principal pattern"},
+    {"file": "invalid-laudo-without-cid-secondary-key.json", "expect": "/laudo required"},
+    {"file": "invalid-findings-empty.json", "expect": "/laudo/findings minLength"},
+    {"file": "invalid-aih-without-character.json", "expect": "/laudo required"},
+    {"file": "invalid-apac-with-clinic.json", "expect": "/laudo not"},
+    {"file": "invalid-clinic-letters.json", "expect": "/laudo/clinic pattern"},
+    {"file": "invalid-two-principals.json", "expect": "/request/procedures maxContains"},
+    {"file": "invalid-no-principal.json", "expect": "/request/procedures contains"},
+    {"file": "invalid-oci-one-secondary.json", "expect": "/request/procedures contains"},
+    {"file": "invalid-oci-principal-not-09.json", "expect": "/request/procedures contains"},
+    {"file": "invalid-procedure-quantity-zero.json", "expect": "/request/procedures/0/quantity minimum"}
+  ]
+}

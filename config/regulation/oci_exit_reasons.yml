@@ -1,0 +1,13 @@
+# Fonte: Portaria SAES/MS nº 1.640, de 7 de maio de 2024, art. 15, § 3º ("Somente serão admitidos os motivos de Saída"),
+# texto em https://bvsms.saude.gov.br/bvs/saudelegis/saes/2024/prt1640_08_05_2024.html (lido em 2026-11-30).
+# Os códigos são os do motivo de saída/permanência da Portaria SAS 719/2007 (campo apa_motsaida, 2 posições, no layout
+# de exportação da APAC). A forma gravada no arquivo (ex.: "11" para 1.1) não está escrita no layout e fica com a task da remessa.
+source: "Portaria SAES/MS nº 1.640/2024, art. 15, § 3º"
+reasons:
+  - { code: "1.1", name: "Alta Curado" }
+  - { code: "1.2", name: "Alta Melhorado" }
+  - { code: "1.4", name: "Alta a pedido" }
+  - { code: "1.5", name: "Alta com previsão de retorno para acompanhamento do paciente" }
+  - { code: "4.1", name: "Óbito - Com declaração de óbito fornecida pelo médico assistente" }
+  - { code: "4.2", name: "Óbito - Com declaração de óbito fornecida pelo Instituto Médico Legal - IML" }
+  - { code: "4.3", name: "Óbito - Com declaração de óbito fornecida pelo Serviço de Verificação de óbito - SVO" }

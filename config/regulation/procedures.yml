@@ -4,6 +4,33 @@ source: "SIGTAP competência 202610 — vendor/regulation/2026-10-28/ (tb_regist
 groups: ["02", "03", "04"]
 bpa_instruments: ["01", "02"]        # BPA consolidado e individualizado
 apac_principal_instruments: ["06"]   # só referência (26b): não exclui quando há BPA (G11)
+# 26b (Valor 4/5, contrato Q6), conferidos na SIGTAP 202611 — vendor/regulation/2026-11-30/ (tb_registro, tb_grupo):
+# 06 = "APAC (Proc. Principal)", 03 = "AIH (Proc. Principal)", grupo 09 = "Procedimentos para Ofertas de Cuidados Integrados".
+apac_instruments: ["06"]
+aih_instruments: ["03"]
+oci_group: "09"
+# Validade da APAC de OCI, em competências, igual para TODAS as OCIs (Portaria SAES/MS 1.640/2024; contrato 26b Q22).
+# O detalhe SIGTAP 054 ("APAC com validade fixa de 2 competências") só aparece em 10 das 52 OCIs na 202611 e não muda a regra.
+oci_validity_competences: 2
+# Remessa APAC (contrato 26b Q23/Q31). Os dois valores são INFERÊNCIA, provisórios, com gate de go-live
+# (conferir no SIA real, no VERSIA ou com a SES antes da primeira remessa):
+# - motivo de saída da APAC não-OCI: tabela da Portaria SAS/MS 719/2007, art. 5 (1.2 = "Alta melhorado"); o código
+#   com ponto vira 2 dígitos sem o ponto (1.2 -> "12"), e a mesma conversão vale para o exit_reason da OCI;
+# - tipo de atendimento: o layout (layout_Exportacao_APAC.pdf, p. 2) só diz "Tipo de atendimento NUM", e o Manual
+#   PMAE (vendor/regulation/2026-11-30/4_Manual-PMAE-OCIs.pdf) não trata do campo; "00" vem de um manual do SIA.
+apac_single_exit_reason: "12"
+apac_care_type: "00"
+# Padrões da remessa (contrato 26b Q23 B8, confirmados pelo coordenador; gate de go-live com a SES/VERSIA, como acima):
+# - apa_tipapac: 3 = APAC única (layout, campo 10; Manual PMAE p. 13: OCI "não admite APAC de continuidade");
+# - apa_carate: 01 = eletivo (layout, campo 34; Manual PMAE p. 16: OCI "necessariamente Eletivo");
+# - apa_nascpcnte: 010 = brasileiro (Anexo VIII da PT/MS/SAS 205/96) enquanto o paciente não tiver nacionalidade;
+# - apa_codemis (Portaria SAS 637/2005): prefixo + IBGE de 6 dígitos da cidade (CityProfile) + sufixo — formato
+#   proposto, a conferir com a SES (o código do órgão emissor da cidade).
+apac_type: "3"
+apac_character: "01"
+apac_nationality: "010"
+apac_issuer_prefix: "M"
+apac_issuer_suffix: "001"
 examples:
   # código — nome (instrumentos de registro, competência 202610)
   regulable:
@@ -15,3 +42,20 @@ examples:
     - "0101010010"   # Atividade educativa / orientação em grupo na atenção primária (grupo 01)
     - "0407030026"   # Colecistectomia (03: só AIH)
     - "0409050083"   # Postectomia (03 06: AIH + APAC, sem BPA)
+  # 26b (Valor 5, Q6): um exemplo de cada caminho por laudo, conferido contra a SIGTAP 202611
+  # (vendor/regulation/2026-11-30, rl_procedimento_registro). Regra: apac/aih = grupo em `groups`, algum
+  # instrumento em `apac_instruments`/`aih_instruments` e nenhum em `bpa_instruments`; oci = grupo `oci_group`
+  # com algum em `apac_instruments`.
+  laudo:
+    apac:
+      - "0305010107"   # Hemodiálise (06: só APAC)
+      - "0409050083"   # Postectomia (03 06: AIH + APAC, sem BPA)
+    aih:
+      - "0407030026"   # Colecistectomia (03: só AIH)
+      - "0409050083"   # Postectomia (03 06)
+    oci:
+      - "0901010014"   # OCI avaliação diagnóstica inicial de câncer de mama (06)
+    none:
+      - "0209010037"   # Esofagogastroduodenoscopia (02 04 06 07: tem BPA, segue o BPA)
+      - "0406010129"   # Colocação de balão intra-aórtico (04: só AIH especial, Q6)
+      - "0506010015"   # Acompanhamento pós-transplante de córnea (06, mas grupo 05)

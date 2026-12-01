@@ -7,6 +7,8 @@ module CareRegulation
     include Authentication
     include MfaStepUp
     include ::CareRegulationGate
+    # Módulo 26b: as rotas só do laudo declaram `before_action :require_care_regulation_apac!`.
+    include ::RegulationApacGate
 
     wrap_parameters false
 
@@ -16,7 +18,12 @@ module CareRegulation
                        quota_exhausted: :conflict, citizen_not_verified: :conflict,
                        duplicate_offer: :conflict, cnes_taken: :conflict, unit_taken: :conflict,
                        duplicate_item: :conflict, rnds_settings_changed: :conflict, not_retryable: :conflict,
+                       number_range_overlap: :conflict, number_range_exhausted: :conflict,
+                       duplicate_fpo_line: :conflict, fpo_line_changed: :conflict, fpo_import_changed: :conflict,
+                       ceiling_exhausted: :conflict, apac_settings_changed: :conflict, settings_missing: :conflict,
+                       file_too_large: :content_too_large, mfa_required: :unauthorized,
                        cbo_not_allowed: :forbidden, not_author: :forbidden, missing_role: :forbidden,
+                       authorizer_not_allowed: :forbidden,
                        not_found: :not_found }.freeze
     DEFAULT_LIMIT = 50
     MAX_LIMIT = 100
@@ -26,10 +33,11 @@ module CareRegulation
 
     private
 
-    # `{ error, path?, hint?, used? }`: só quando o resultado traz.
+    # `{ error, path?, hint?, used?, skipped? }`: só quando o resultado traz
+    # (skipped: a remessa APAC, Q46).
     def render_failure(result)
       payload = { error: result.reason.to_s }
-      %i[path hint used].each { |key| payload[key] = result.details[key] if result.details[key] }
+      %i[path hint used skipped].each { |key| payload[key] = result.details[key] if result.details[key] }
       render json: payload, status: FAILURE_STATUS.fetch(result.reason, :unprocessable_entity)
     end
 

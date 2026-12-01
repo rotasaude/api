@@ -7,6 +7,8 @@
 # (`clinical_record.viewed`, access "regulation"). Sem cache; o nome do arquivo
 # leva o id inteiro e nenhum dado pessoal. Nenhuma chave na query (nada pessoal
 # na URL nem no log).
+# Módulo 26b (Q66 b, Q72): os mesmos leitores baixam a guia do pedido por
+# laudo, que sai sem o CID-10, sem a CIAP-2 e sem a justificativa (CareRegulation::GuidePdf).
 module CareRegulation
   class GuidesController < BaseController
     def show

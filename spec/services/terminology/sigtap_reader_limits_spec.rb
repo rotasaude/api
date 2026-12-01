@@ -17,7 +17,7 @@ RSpec.describe Terminology::SigtapReader do
     consult = SigtapProcedure.find_by!(release_id: release.id, code: "0301010064")
     expect([ consult.max_quantity, consult.max_stay_days ]).to eq([ nil, nil ])
     expect(SigtapProcedureAttribute.where(release_id: release.id, procedure_code: "0301080291").pluck(:attribute_code)).to eq(%w[036])
-    expect(result.payload[:counts]).to include(sigtap_procedure_attributes: 1)
+    expect(result.payload[:counts]).to include(sigtap_procedure_attributes: 35)
   end
 
   it "Review Focus 4: pacote sem o arquivo de atributos importa com zero atributos" do

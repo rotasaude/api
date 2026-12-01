@@ -21,6 +21,12 @@ class RegulationRequest < ApplicationRecord
                                                     dependent: :restrict_with_error
   has_many :authorizations, -> { order(:created_at, :id) }, class_name: "RegulationAuthorization", inverse_of: :regulation_request,
                                                             dependent: :restrict_with_error
+  # Módulo 26b: o laudo e os procedimentos do pedido por laudo
+  # (`authorization_kind` apac, oci ou aih). Sem cascade no banco (Q16): o
+  # descarte do rascunho os apaga explicitamente antes do pedido.
+  has_one :laudo, class_name: "RegulationLaudo", inverse_of: :regulation_request, dependent: :restrict_with_error
+  has_many :requested_procedures, -> { order(:created_at, :id) }, class_name: "RegulationRequestedProcedure",
+                                                                  inverse_of: :regulation_request, dependent: :restrict_with_error
 
   # Vencido: prazo passado e ainda esperando (Desvio 5). A ÚNICA definição em
   # SQL: a fila (CareRegulation::Queue: ordem, filtro e contadores) usa este
@@ -30,6 +36,13 @@ class RegulationRequest < ApplicationRecord
                          today, CareRegulation::Catalog::WAITING_STATUSES ])
   end
   scope :overdue_at, ->(today) { where(overdue_sql(today)) }
+
+  # Q50/Q25 (26b): quem lê o laudo — o regulador (care_regulator) e quem pediu.
+  # Única regra: a rota laudo.pdf e as rotas da assinatura gravada do laudo.
+  # `regulator:` (listas, onda final item 5): o papel já lido uma vez pela página; nil → lê aqui.
+  def laudo_reader?(user, regulator: nil)
+    user.present? && (requester_user_id == user.id || (regulator.nil? ? user.has_role?("care_regulator") : regulator))
+  end
 
   def effective_color = color || suggested_color
 

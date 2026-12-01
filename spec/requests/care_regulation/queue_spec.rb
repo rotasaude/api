@@ -200,3 +200,110 @@ RSpec.describe "Regulação — fila do regulador", type: :request do
     end
   end
 end
+
+# Módulo 26b, Q62 (b): na fila, o item por laudo (apac, oci, aih) vem com
+# `cid10` e `justification` nulos (as chaves ficam: a forma não muda); o item
+# BPA do 26a fica como está. O detalhe do regulador segue com os dois.
+RSpec.describe "Regulação — fila do regulador com pedido por laudo (26b, Q62)", type: :request do
+  let!(:city) { apac_city! }
+
+  # Q72: a CIAP-2 segue o CID-10 (nula no item por laudo; o BPA e o detalhe mantêm).
+  it "o item apac vem com cid10, ciap2 e justification nulos; o item bpa traz os três; o detalhe do laudo traz os três" do
+    laudo = laudo_request!(kind: "apac", code: "0305010107")
+    laudo.update!(ciap2: "K86")
+    bpa = regulation_request!
+    bpa.update!(ciap2: "K86")
+    sign_in_as(apac_regulator!)
+
+    get "/regulation/requests"
+    expect(response).to have_http_status(:ok)
+    items = json_body["requests"].index_by { |item| item["id"] }
+    expect(items.fetch(laudo.id)).to include("authorization_kind" => "apac", "cid10" => nil, "ciap2" => nil, "justification" => nil)
+    expect(items.fetch(laudo.id).keys).to eq(items.fetch(bpa.id).keys)
+    expect(items.fetch(bpa.id)).to include("cid10" => bpa.cid10, "ciap2" => "K86", "justification" => bpa.justification)
+    expect(bpa.cid10).to be_present
+    expect(response.body).not_to include(laudo.justification)
+
+    get "/regulation/requests/#{laudo.id}"
+    expect(json_body).to include("cid10" => laudo.cid10, "ciap2" => "K86", "justification" => laudo.justification)
+  end
+end
+
+# Módulo 26b, onda final (item 5): a fila (autorização com a reserva viva, a
+# linha da FPO, o saldo e a competência dos solicitados) e os devolvidos (os
+# nomes SIGTAP dos solicitados) leem em lote — o número de consultas não cresce
+# com as linhas da página.
+RSpec.describe "Regulação — fila e devolvidos do pedido por laudo sem N+1 (26b)", type: :request do
+  include ActiveSupport::Testing::TimeHelpers
+
+  before { travel_to Time.zone.local(2026, 11, 10, 10, 0) }
+
+  let!(:city) { apac_city! }
+  let(:regulator) { apac_regulator! }
+  let(:unit) { create_unit("Policlínica #{SecureRandom.hex(3)}", kind: "other", cnes: regulation_cnes) }
+  let!(:own) { own_provider!(unit) }
+  let(:requester_unit) { create_unit("UBS Fila Laudo #{SecureRandom.hex(2)}") }
+  let(:author) { doctor!(requester_unit) }
+
+  before do
+    city_profile!.update!(ibge_code: "4106902")
+    number_range!(kind: "apac", fifth_digit: "7")
+    number_range!(kind: "apac", fifth_digit: "2")
+    fpo_line!(provider: own, code: "0901010014", financing: "faec", faec_program: "040086", amount_cents: 5_000_000)
+    fpo_line!(provider: own, code: "0305010107", financing: "faec", faec_program: "040017", amount_cents: 5_000_000)
+  end
+
+  def authorized!(kind, code)
+    request = laudo_request!(kind: kind, code: code, unit: requester_unit, doctor: author)
+    offer = CareOffer.find_by(care_provider: own, target_code: code) ||
+            offer!(provider: own, target_type: "procedure", target_code: code, month: Date.new(2026, 11, 1), quantity: 10)
+    result = CareRegulation::Authorize.call(request: request, offer_id: offer.id, version: request.version, by: regulator, apac: true)
+    raise "autorização recusada: #{result.reason}" if result.failure?
+
+    request.reload
+  end
+
+  def returned!(kind, code)
+    request = laudo_request!(kind: kind, code: code, unit: requester_unit, doctor: author)
+    result = CareRegulation::Decide.call(request: request, decision: "return", reason: "Falta o exame anterior", version: request.version,
+                                         by: regulator)
+    raise "devolução recusada: #{result.reason}" if result.failure?
+
+    request.reload
+  end
+
+  TABLES = /FROM "(fpo_reservations|fpo_lines|regulation_requested_procedures|sigtap_procedures|terminology_releases)"/
+
+  # [total, por tabela do 26b] das consultas da requisição.
+  def queries
+    sql = []
+    callback = ->(*, payload) { sql << payload[:sql] unless payload[:name] == "SCHEMA" || payload[:sql].match?(/\A(BEGIN|COMMIT|SAVEPOINT|RELEASE|ROLLBACK)/) }
+    ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { yield }
+    [ sql.size, sql.grep(TABLES).map { |q| q[TABLES, 1] }.tally ]
+  end
+
+  it "a fila: autorizações com financiamento não fazem uma consulta por linha" do
+    authorized!("apac", "0305010107")
+    sign_in_as(regulator)
+    get "/regulation/requests", params: { status: "authorized" } # aquece sessão e catálogos
+    one = queries { get "/regulation/requests", params: { status: "authorized" } }
+    2.times { authorized!("oci", "0901010014") }
+    three = queries { get "/regulation/requests", params: { status: "authorized" } }
+    expect(json_body["requests"].size).to eq(3)
+    expect(json_body["requests"].map { |r| r.dig("authorization", "fpo_line", "balance_cents") }).to all(be_an(Integer))
+    expect(json_body["requests"].map { |r| r.dig("authorization", "reserved_cents") }).to all(be_positive)
+    expect(three).to eq(one)
+  end
+
+  it "os devolvidos: os nomes dos solicitados não fazem uma consulta por linha" do
+    returned!("apac", "0305010107")
+    sign_in_as(author)
+    get "/regulation/returned", params: { unit_id: requester_unit.id }
+    one = queries { get "/regulation/returned", params: { unit_id: requester_unit.id } }
+    2.times { returned!("oci", "0901010014") }
+    three = queries { get "/regulation/returned", params: { unit_id: requester_unit.id } }
+    expect(json_body["requests"].size).to eq(3)
+    expect(json_body["requests"].flat_map { |r| r["procedures"].map { |p| p["name"] } }).to all(be_present)
+    expect(three).to eq(one)
+  end
+end

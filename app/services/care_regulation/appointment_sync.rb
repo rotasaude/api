@@ -37,6 +37,11 @@
 #   consome a vaga (Desvio 3), então o resultado não depende de o job rodar
 #   antes ou depois da remarcação.
 #   closed moved                    → segue para o pedido novo
+# Módulo 26b (Q43 c; fix round 2): com a OCI encerrada (oci_outcome), TODO
+# alvo (scheduled, authorized, missed, completed, cancelled) só fecha o pedido
+# de agendamento aberto com falta (nota do alvo) e segue o ponteiro: nenhuma
+# transição do pedido, nenhuma falta contada (Misses), nenhuma cota nem reserva
+# devolvida.
 #
 # Rede de segurança (corrida Cancelar × Drain): pedido de regulação já
 # encerrado (TERMINAL_STATUSES) com pedido de agendamento regulado vivo e
@@ -49,7 +54,9 @@
 # sob as travas — divergiu, refaz) → pedido de regulação FOR NO KEY UPDATE
 # (não conflita com o FOR KEY SHARE da FK que o Drain pede ao criar o pedido
 # novo) → pedidos de agendamento da cadeia (FOR UPDATE), na ordem da cadeia.
-# A cota só é liberada por UPDATE em regulation_authorizations.
+# A cota só é liberada por UPDATE em regulation_authorizations. Módulo 26b
+# (Q9; A-n5): a reserva de teto da FPO sai na Transition para cancelled/closed
+# — também quando a falta consumiu a vaga e a cota fica usada.
 #
 # Roda com o interruptor em qualquer estado (R16, G6): é consistência do que
 # já existe. Eventos publicados (pela Transition) só com ids; `by` nulo.
@@ -109,6 +116,8 @@ module CareRegulation
 
     def apply!(request, plan, seen, now)
       current = plan.current
+      return closed_oci!(request, plan) if request.oci_outcome
+
       case plan.target
       when :scheduled then schedule!(request, plan)
       when :authorized then back_to_authorized!(request, current)
@@ -203,6 +212,22 @@ module CareRegulation
       request.status
     end
 
+    # Módulo 26b (Q43 c; fix round 2): OCI já encerrada (oci_outcome gravado) —
+    # qualquer alvo só fecha o pedido de agendamento reaberto pela falta (com a
+    # nota do alvo; o horário vivo, o atendido e o encerrado pelo 17 ficam como
+    # estão) e segue o ponteiro: nenhuma transição do pedido, nenhuma falta
+    # contada, nenhuma cota nem reserva devolvida (a APAC da OCI é única e já
+    # foi decidida).
+    CLOSED_OCI_NOTES = { missed: :missed, cancelled: :cancelled }.freeze
+
+    def closed_oci!(request, plan)
+      note = CLOSED_OCI_NOTES[plan.target]
+      if note && plan.current.status == "open"
+        AppointmentRequests::Lifecycle.close!(plan.current, reason: "dismissed", dismiss_reason: Catalog::SYNC_NOTES.fetch(note))
+      end
+      point!(request, plan.current)
+    end
+
     # Encerramento do 17 fora da regulação: cancelled sem autor; a cota é
     # liberada (só UPDATE na autorização) quando a autorização vigente não teve
     # falta. Liberando, a autorização relida sob a trava do pedido precisa ser
@@ -262,6 +287,7 @@ module CareRegulation
     # A leitura sem trava: o caminho é liberar a cota?
     def releasing_preview?(request)
       return false unless ACTIVE.include?(request.status) && request.appointment_request_id
+      return false if request.oci_outcome # Q43 c: OCI encerrada nunca devolve a cota aqui
 
       plan(request, lock: false).release
     end
@@ -299,7 +325,7 @@ module CareRegulation
       room.positive? ? "#{unit.name} — #{address[0, room].rstrip}" : unit.name
     end
     private_class_method :reconcile, :apply!, :plan, :target_for, :closed_target, :uncounted_misses,
-                         :schedule!, :back_to_authorized!, :miss!, :cancel!, :transition!, :point!, :dismiss_orphans!,
+                         :schedule!, :back_to_authorized!, :miss!, :closed_oci!, :cancel!, :transition!, :point!, :dismiss_orphans!,
                          :walk, :releasing_preview?, :chain_ids, :backward_ids, :vigente, :place_for
   end
 end

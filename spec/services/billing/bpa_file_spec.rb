@@ -90,6 +90,21 @@ RSpec.describe Billing::BpaFile do
     expect { described_class.build(header: HEADER, c_lines: [ bad ], i_lines: []) }.to raise_error(ArgumentError) { |e| expect(e.message).not_to include("12345678") }
   end
 
+  # Módulo 26b, Task 10 (contrato §7; Layout_Exportacao_BPA.pdf, linha 03 seq 17
+  # Prd-naut, NUM 13, posições 97–109): o número da autorização APAC/OCI/AIH
+  # ligada; sem número, brancos como antes.
+  it "linha com authorization_number escreve os 13 dígitos na posição do layout; sem número, branco como hoje" do
+    with = i_lines.first.with(authorization_number: "4126700000013")
+    row = ->(line) { described_class.build(header: HEADER, c_lines: [], i_lines: [ line ]).bytes.split("\r\n")[1] }
+    expect(row.call(with)[96, 13]).to eq("4126700000013")
+    expect(row.call(with)[94, 2]).to eq(with.character)
+    expect(row.call(with)[109, 3]).to eq("BPA")
+    expect(row.call(with).length).to eq(351)
+    expect(i_lines.first.authorization_number).to be_nil
+    expect(row.call(i_lines.first)[96, 13]).to eq(" " * 13)
+    expect(row.call(with)[0, 96] + row.call(with)[109..]).to eq(row.call(i_lines.first)[0, 96] + row.call(i_lines.first)[109..])
+  end
+
   it "inspect/to_s de ILine e Built não vazam CPF, nome, CNS nem o conteúdo do arquivo" do
     line = i_lines.first
     built = described_class.build(header: HEADER, c_lines: [], i_lines: [ line ])

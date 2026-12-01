@@ -60,4 +60,34 @@ RSpec.describe "Catálogo de alvos reguláveis (Task 0)" do
     expect(procedures.dig("examples", "not_regulable").map { |c| instruments[c] }).to all(be_present)
     expect(Rails.root.join("vendor/regulation/2026-10-28/SOURCE").read).to include("sha256:", "competence:")
   end
+
+  # Módulo 26b, Task 4 (Valor 4/5, Q6): as chaves do segundo caminho do G11 e um
+  # exemplo de cada caminho, conferidos contra o rl_procedimento_registro da SIGTAP
+  # 202611 vendorizada (vendor/regulation/2026-11-30).
+  it "laudo: apac_instruments 06, aih_instruments 03, oci_group 09 e os exemplos de cada caminho seguem a regra" do
+    expect(procedures).to include("apac_instruments" => %w[06], "aih_instruments" => %w[03], "oci_group" => "09")
+    examples = procedures.dig("examples", "laudo")
+    expect(examples.keys).to contain_exactly("apac", "aih", "oci", "none")
+    expect(examples.values.flatten).to all(match(CareRegulation::Catalog::PROCEDURE_CODE))
+    expect(examples.values_at("apac", "aih", "oci", "none")).to all(be_present)
+
+    zip = Rails.root.join("vendor/regulation/2026-11-30/TabelaUnificada_202611_v2611051737.zip")
+    instruments = Hash.new { |h, k| h[k] = [] }
+    Zip::File.open(zip.to_s) do |archive|
+      archive.read("rl_procedimento_registro.txt").each_line(chomp: true) do |line|
+        instruments[line.byteslice(0, 10)] << line.byteslice(10, 2)
+      end
+    end
+    rule = lambda do |code|
+      regs = instruments[code]
+      bpa = (regs & procedures["bpa_instruments"]).any?
+      in_groups = procedures["groups"].include?(code[0, 2])
+      { "apac" => in_groups && !bpa && (regs & procedures["apac_instruments"]).any?,
+        "aih" => in_groups && !bpa && (regs & procedures["aih_instruments"]).any?,
+        "oci" => code[0, 2] == procedures["oci_group"] && (regs & procedures["apac_instruments"]).any? }
+    end
+    %w[apac aih oci].each { |kind| expect(examples[kind].map { |code| rule.(code)[kind] }).to all(be(true)), kind }
+    expect(examples["none"].map { |code| rule.(code).values.any? }).to all(be(false))
+    expect(examples.values.flatten.map { |code| instruments[code] }).to all(be_present)
+  end
 end

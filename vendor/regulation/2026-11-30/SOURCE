@@ -1,0 +1,123 @@
+# Insumos oficiais do módulo 26b (APAC/OCI, teto MAC, laudo de AIH). Baixados em 2026-11-30 com autorização do usuário.
+# Só dois downloads: o layout de exportação da APAC (PDF) e o ZIP completo da SIGTAP 202611 (contrato 26b Q6).
+fetched_on: 2026-11-30
+files:
+  layout_Exportacao_APAC.pdf:
+    url: ftp://arpoador.datasus.gov.br/siasus/APAC/layout_Exportacao_APAC.pdf
+    listed_at: http://sia.datasus.gov.br/versao/listar_ftp_apac.php ("Arquivo(s) de APAC para download", 09-Jul-2026, 416,0 KB)
+    bytes: 425951
+    sha256: 8eaca4f9bd360ee930ef49ea92aa10a7a2dae174d0c26abb969408f3ccfdead4
+    pdf_title: "layout_Exportacao_APAC-2026.xls"  # metadado; 21 páginas, "Microsoft: Print To PDF", criado 08/07/2026 12:18 -03
+    heading: "Layout da interface texto do APAC e do SIA - layout INTERNO"
+    version: "sem número de versão no documento; identificado pela data impressa no rodapé (08/07/2026-12:17)"
+    version_notes:
+      - "O PDF não traz número de versão do layout. A única versão citada é histórica: '* Excluidos do layout de APAC na verão 02.37' (radioterapia)."
+      - "O campo mais novo é apa_semcpf (corpo, pos. 537), 'Válido a partir da competência 07/2026'."
+      - "O cabeçalho tem cbc_versao (15 posições, texto livre): é a versão do sistema que gera, não do layout."
+      - "Por isso a transcrição chama-se apac_layout_2026-07-08.csv."
+  apac_layout_2026-07-08.csv:
+    derived_from: layout_Exportacao_APAC.pdf
+    tool: "pdftotext -layout (poppler, /opt/homebrew/bin/pdftotext) + parser próprio, conferido à mão contra o texto"
+    sha256: 791e5a72120ea06a3b65102448c5c0026477490ec0796a0a00f4cb59045f75d8
+    columns: "registro (indicador das colunas 1–2), secao, seq, campo, inicio, tamanho, fim, tipo (NUM/CHAR do PDF; vazio quando o PDF não diz), obrigatoriedade (SIM/NÃO do PDF; vazio quando o PDF não diz), observacao (nossa)"
+    rows: 339
+    records: "01 cabeçalho (13), 14 corpo (52, linha de 539 com CR+LF), 13 procedimentos (16, linha de 99), 07 quimioterapia (33), 08 radioterapia (33), 09 nefrologia (21), 10 medicamentos (10), 11 pós-bariátrica (42), 17 pré-bariátrica (37), 06 laudo geral (7), 12 prótese de mama (7), 18 tratamento dialítico (25), 19 acompanhamento DRC (26), 20 fístula arteriovenosa (17)"
+    anomalies_kept_as_in_pdf:
+      - "07 apa_fim em 113–114, sobrepondo apa_codmedant1..10 (113–142)"
+      - "11 apa_fim em 111–112, sobrepondo apa_0407010386 (111)"
+      - "06 apa_fim em 030–031, sobrepondo apa_dtiden (030–037)"
+      - "14 apa_nomediretor marcado NUM; 06/18/19/20 CID marcado NUM; 14 apa_dtobitoalta descrito AAMMDD com tamanho 8"
+    control_field: "cbc-smt-vrf = (Σ códigos de todos os procedimentos + quantidades + números de APAC) mod 1111 + 1111 (OBS do PDF, Portaria SAS 197/1998)"
+  check_digit_vectors.txt:
+    sha256: e8f2f50cc006f785573ac87dd6cf43da02c1c057df1539799ef413efb4346939
+    official_source: "AUSENTE. Não há fórmula oficial publicada (Portarias SAS 492/2008, 916/2006, 737/2010: 'DR SYSTEM'); o layout da APAC não traz o algoritmo."
+    rule: "Q19: 12 primeiros dígitos mod 11, resto 10 vira 0 (três fontes comunitárias concordam; 26b-fontes.md)"
+    vectors: 1  # 3508100000010, exemplo do blog "Meu hospital" (não oficial; só o ramo 10→0)
+    gate: "A conferência com números reais (Autorizador do DATASUS ou APAC/AIH processadas da cidade) é o gate de go-live do Q19. O 'pelo menos cinco números reais' do plano não pôde ser cumprido com fonte oficial."
+  TabelaUnificada_202611_v2611051737.zip:
+    url: ftp://ftp2.datasus.gov.br/pub/sistemas/tup/downloads/TabelaUnificada_202611_v2611051737.zip
+    competence: "202611"
+    bytes: 2173129
+    sha256: 06c074c360b0d3cdb814f19a3cdb169d9456946ba691a117982fb495505dad45
+    note: "Guardado inteiro (Q6). As tabelas não foram extraídas no repositório; ISO-8859-1, largura fixa, cada uma com o seu _layout.txt (CSV Coluna,Tamanho,Inicio,Fim,Tipo). Todas as linhas das tabelas abaixo têm DT_COMPETENCIA 202611. A página sigtap.datasus.gov.br/tabela-unificada/app/download.jsp estava indisponível; o FTP é a via."
+# Tabelas exigidas pela Task 0 (layout lido DESTE ZIP; as posições mudam entre versões):
+sigtap_tables:
+  tb_procedimento:
+    rows: 5068
+    layout: "CO_PROCEDIMENTO 10 (1–10), NO_PROCEDIMENTO 250 (11–260), TP_COMPLEXIDADE 1 (261), TP_SEXO 1 (262), QT_MAXIMA_EXECUCAO 4 (263–266), QT_DIAS_PERMANENCIA 4 (267–270), QT_PONTOS 4 (271–274), VL_IDADE_MINIMA 4 (275–278), VL_IDADE_MAXIMA 4 (279–282), VL_SH 12 (283–294) NUMBER, VL_SA 12 (295–306) NUMBER, VL_SP 12 (307–318) NUMBER, CO_FINANCIAMENTO 2 (319–320), CO_RUBRICA 6 (321–326), QT_TEMPO_PERMANENCIA 4 (327–330), DT_COMPETENCIA 6 (331–336)"
+    values_note: "VL_* em centavos sem separador (ex.: 0301010072 VL_SA 000000001000 = R$ 10,00)"
+    financing_counts: "06 MAC 3688, 04 FAEC 547, 02 Assist. Farmacêutica 363, 01 PAB 202, 07 Vigilância 187, 05 Incentivo MAC 69, 08 Gestão 12"
+  tb_financiamento:
+    rows: 7
+    layout: "CO_FINANCIAMENTO 2 (1–2), NO_FINANCIAMENTO 100 (3–102), DT_COMPETENCIA 6 (103–108)"
+    values: "01 Atenção Básica (PAB); 02 Assistência Farmacêutica; 04 Fundo de Ações Estratégicas e Compensações (FAEC); 05 Incentivo - MAC; 06 Média e Alta Complexidade (MAC); 07 Vigilância em Saúde; 08 Gestão do SUS"
+  tb_rubrica:
+    rows: 46
+    layout: "CO_RUBRICA 6 (1–6), NO_RUBRICA 100 (7–106), DT_COMPETENCIA 6 (107–112)"
+    note: "Só os 547 procedimentos FAEC (04) têm CO_RUBRICA; fonte do config/regulation/faec_programs.yml. As 52 OCI usam 040086."
+  rl_procedimento_compativel:
+    rows: 12765
+    layout: "CO_PROCEDIMENTO_PRINCIPAL 10 (1–10), CO_REGISTRO_PRINCIPAL 2 (11–12), CO_PROCEDIMENTO_COMPATIVEL 10 (13–22), CO_REGISTRO_COMPATIVEL 2 (23–24), TP_COMPATIBILIDADE 1 (25), QT_PERMITIDA 4 (26–29) NUMBER, DT_COMPETENCIA 6 (30–35)"
+  rl_procedimento_habilitacao:
+    rows: 11635
+    layout: "CO_PROCEDIMENTO 10 (1–10), CO_HABILITACAO 4 (11–14), NU_GRUPO_HABILITACAO 4 (15–18), DT_COMPETENCIA 6 (19–24)"
+  tb_detalhe:
+    rows: 69
+    layout: "CO_DETALHE 3 (1–3), NO_DETALHE 100 (4–103), DT_COMPETENCIA 6 (104–109)"
+    note: "051 'Programa Mais Acesso a Especialistas - Componente Cirurgias Hospitalares', 052 '... Componente Cirurgias Ambulatoriais.' (quinto dígito, Valor 7); 054 'APAC com validade fixa de 2 competências.'"
+  rl_procedimento_detalhe:
+    rows: 10750
+    layout: "CO_PROCEDIMENTO 10 (1–10), CO_DETALHE 3 (11–13), DT_COMPETENCIA 6 (14–19)"
+  tb_registro:
+    rows: 10
+    layout: "CO_REGISTRO 2 (1–2), NO_REGISTRO 50 (3–52), DT_COMPETENCIA 6 (53–58)"
+    values: "01 BPA (Consolidado); 02 BPA (Individualizado); 03 AIH (Proc. Principal); 04 AIH (Proc. Especial); 05 AIH (Proc. Secundário); 06 APAC (Proc. Principal); 07 APAC (Proc. Secundário); 08 RAAS (Atenção Domiciliar); 09 RAAS (Atenção Psicossocial); 10 e-SUS APS (Atenção Primária à Saúde)"
+    aih_instruments: "03 conferido (AIH (Proc. Principal))"
+  rl_procedimento_registro:
+    rows: 7838
+    layout: "CO_PROCEDIMENTO 10 (1–10), CO_REGISTRO 2 (11–12), DT_COMPETENCIA 6 (13–18)"
+  tb_grupo:
+    rows: 9
+    layout: "CO_GRUPO 2 (1–2), NO_GRUPO 100 (3–102), DT_COMPETENCIA 6 (103–108)"
+    note: "09 Procedimentos para Ofertas de Cuidados Integrados"
+  tb_tipo_leito:
+    rows: 41
+    layout: "CO_TIPO_LEITO 2 (1–2), NO_TIPO_LEITO 60 (3–62), DT_COMPETENCIA 6 (63–68)"
+    note: "Candidata ao domínio da clínica do laudo de AIH (01 Cirúrgico … 14 Leito Dia / Saúde Mental, 87 Saúde Mental (Clínico) …), mas a equivalência com o campo 'clínica' do laudo NÃO foi confirmada no manual do SIH (só em PDF, sem autorização de download). Depois do Q26 (b), sih_clinics.yml foi criado a partir desta tabela, com o gate de go-live."
+# Recontagem dos reguláveis por laudo (Valor 5; groups 02–04, bpa 01/02, apac 06, aih 03, oci_group 09), SIGTAP 202611,
+# universo = tb_procedimento, instrumentos = rl_procedimento_registro:
+regulable_by_laudo:
+  "02": { total: 1116, apac: 12, aih: 12, apac_and_aih: 1, apac_or_aih: 23, without_bpa: 63 }
+  "03": { total: 882, apac: 213, aih: 220, apac_and_aih: 0, apac_or_aih: 433, without_bpa: 517 }
+  "04": { total: 1697, apac: 77, aih: 1430, apac_and_aih: 63, apac_or_aih: 1444, without_bpa: 1475 }
+  total_02_04: { total: 3695, apac: 302, aih: 1662, apac_and_aih: 64, apac_or_aih: 1900, without_bpa: 2055 }
+  "09": { total: 52, oci: 52 }  # todas as 52 têm 06 (APAC principal)
+  without_bpa_and_without_laudo_kind: "02: 40, 03: 84, 04: 31 (sem BPA, sem 06 e sem 03, ex.: só RAAS ou só AIH especial/secundário)"
+# Recontagem da regra G11 do 26a nesta competência (para comparar com 2026-10-28/SOURCE, 202610):
+regulable_by_group_g11:
+  "02": "1053/1116"
+  "03": "365/882"
+  "04": "222/1697"
+# OCI (grupo 09) nesta competência: 52 principais, todos FAEC (04), rubrica 040086, instrumento 06, detalhe 053 (PMAE).
+# Secundários de consulta compatíveis: 0301010072 em 50/52, 0301010307 em 39/52; as duas OCI de saúde bucal
+# (0907010016, 0907010024) só têm 0301010048 (consulta de nível superior, exceto médico) — ver relato da Task 0.
+oci_consultation_codes:  # contrato 26b Q20 e Q24 -> config/regulation/oci_consultation_codes.yml
+  competence: "202611"
+  criterion: "Q24: CO_PROCEDIMENTO_COMPATIVEL de principal do grupo 09 em rl_procedimento_compativel com TP_COMPATIBILIDADE 1 ou 5 (5 só com principal do grupo 09), da forma 030101 e com 'consulta' no NO_PROCEDIMENTO, sem caixa nem acento (inclui 'teleconsulta'); 210 secundários distintos, 589 linhas"
+  result: "4 códigos, todos só com o tipo 1: 0301010048 (7 OCIs), 0301010072 (50), 0301010307 (39), 0301010315 (5); igual à extração do Q20; nenhum secundário de OCI fora da 030101 tem 'consulta' no nome"
+  compat_rows_by_type_group_09: { "1": 497, "2": 0, "3": 0, "4": 0, "5": 92, total: 589 }
+  compat_rows_by_type_all: { "1": 8157, "2": 1628, "3": 2435, "4": 425, "5": 120, total: 12765 }
+sih_clinics: "Q26 (b): config/regulation/sih_clinics.yml = as 41 linhas da tb_tipo_leito 202611 (código de 2 dígitos + nome). Gate de go-live: conferir a equivalência com o campo 'clínica' do laudo de AIH no manual do SIH."
+oci_oncology:  # contrato 26b Q21 -> config/regulation/oci_oncology.yml
+  codes: "subgrupo 0901 inteiro (10) + 0905010051"
+  name_search: "OCIs (grupo 09) com 'oncolog' ou 'neoplasi' no nome, sem caixa nem acento: só 0901010138 (já no 0901) e 0905010051 (já incluída); nenhuma outra"
+oci_validity: "Q22: validade de 2 competências para TODAS as OCIs (Portaria SAES/MS 1.640/2024), em config/regulation/procedures.yml oci_validity_competences. O detalhe 054 ('APAC com validade fixa de 2 competências.') está em só 10 das 52 OCIs na 202611 (todas do subgrupo 0901) e não muda a regra."
+esus_captacao_de_filas_layout: "AUSENTE — o layout do e-SUS Captação de Filas não está publicado em página HTML; só como arquivo (manual/PDF), sem autorização de download. A Task 14 fica parada até ele. (A Portaria SAES/MS 1.640/2024, art. 17, III, e art. 18 citam o aplicativo e o envio até o 5º dia útil.)"
+pmae_manual:  # contrato 26b Q23/Q31; download autorizado pelo usuário em 2026-11-30
+  file: 4_Manual-PMAE-OCIs.pdf
+  title: "Programa Mais Acesso a Especialistas (PMAE): Registro da Produção, Controle e Avaliação (Ministério da Saúde, 2024)"
+  url: https://www.cosemssc.org.br/wp-content/uploads/2024/08/4_Manual-PMAE-OCIs.pdf
+  note: "cópia hospedada pelo COSEMS-SC (Last-Modified 2025-10-25); pp. 13-14 admitem 1.1, 1.2, 1.4, 1.5 e 4.1-4.3 como motivo de saída em APAC de OCI"
+  bytes: 5160174
+  sha256: 758ed8ca8c29da6a150149728b956e8ac6b33d0329fd895a6e52e02b4e8dfc83
+apac_export_codes: "Q31 (a): apac_single_exit_reason '12' (Portaria SAS/MS 719/2007 art. 5, 1.2 Alta melhorado; ponto removido) e apac_care_type '00' (sem fonte no layout nem no PMAE), INFERÊNCIA, em config/regulation/procedures.yml. Gate de go-live junto da Q19/Q22/Q23: conferir no SIA real, VERSIA ou SES antes da primeira remessa."

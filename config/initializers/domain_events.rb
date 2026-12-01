@@ -251,6 +251,13 @@ Rails.application.config.to_prepare do
   %w[regulation_rnds.queued regulation_rnds.accepted regulation_rnds.blocked regulation_rnds.rejected
      regulation_rnds.excluded].each { |name| DomainEvents.bind name, to: [] }
   DomainEvents.bind "regulation_rnds.settings_changed", to: [ Regulation::RndsSyncJob ]
+  # Módulo 26b (pré-voo A-c13): regulação por laudo — número da autorização,
+  # revisão, reservas de teto da FPO, encerramento da OCI e remessas; só ids,
+  # sem consumidor. Nenhum muda a situação do pedido (o RndsStatus só a lê) e o
+  # RndsSync.affected_request_ids recusa evento que não conhece: nenhum vai ao
+  # Regulation::RndsSyncJob. Task 12: apac_export.generated (apac_export_id,
+  # user_id) ao gerar a remessa APAC — o conteúdo do arquivo nunca no evento.
+  Regulation::ApacCatalog::DOMAIN_EVENTS.each { |name| DomainEvents.bind name, to: [] }
   # Mudança do CNES da unidade (HealthUnit#publish_cnes_change: controller ou
   # Cnes::Apply; só health_unit_id): o envio à RNDS recalcula os pedidos da
   # unidade (solicitante, prestador `own`, horários).
