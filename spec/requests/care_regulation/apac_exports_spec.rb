@@ -84,6 +84,11 @@ RSpec.describe "Regulação — remessa APAC (26b)", type: :request do
   end
 
   def number_of(request) = request.reload.current_authorization.number
+  # Q74: um item de `skipped` — a autorização, o pedido (o `id` da fila do 26a), o principal e o motivo.
+  def skip_of(request, reason)
+    { "authorization_id" => request.reload.current_authorization.id, "id" => request.id,
+      "sigtap_code" => request.requested_procedures.find_by!(role: "principal").sigtap_code, "reason" => reason }
+  end
   def rows_of(bytes) = bytes.split("\r\n")
   def records(bytes, kind, number) = rows_of(bytes).select { |row| row.start_with?(kind) && row[8, 13] == number }
   # [código, CBO, quantidade] dos registros 13 da APAC.
@@ -252,7 +257,7 @@ RSpec.describe "Regulação — remessa APAC (26b)", type: :request do
     expect(idle.current_authorization.valid_until_competence).to eq("202612")
     travel_to Time.zone.local(2026, 12, 10, 10, 0)
     record!(good, "0305010107", on: Date.new(2026, 12, 3))
-    skipped = [ { "authorization_id" => idle.reload.current_authorization.id, "reason" => "principal_not_performed" } ]
+    skipped = [ skip_of(idle, "principal_not_performed") ]
     generate(competence: "202612")
     expect([ response.status, json_body["version"], json_body["skipped"] ]).to eq([ 201, 1, skipped ])
     generate(competence: "202612") # regeração
@@ -408,7 +413,7 @@ RSpec.describe "Regulação — remessa APAC (26b)", type: :request do
     travel_to Time.zone.local(2027, 2, 10, 10, 0)
     generate(competence: "202702")
     expect([ response.status, json_body ]).to eq([ 422, { "error" => "nothing_to_export", "skipped" => [
-      { "authorization_id" => y.current_authorization.id, "reason" => "principal_not_performed" }
+      skip_of(y, "principal_not_performed")
     ] }])
     expect(ApacExportLink.where(performed_procedure_id: p3.id).pluck(:regulation_authorization_id)).to eq([ x.current_authorization.id ])
   end
@@ -493,8 +498,8 @@ RSpec.describe "Regulação — remessa APAC (26b)", type: :request do
     generate(competence: "202612")
     expect(response).to have_http_status(:unprocessable_entity)
     expect(json_body).to match("error" => "nothing_to_export", "skipped" => match_array([
-      { "authorization_id" => request.current_authorization.id, "reason" => "principal_not_performed" },
-      { "authorization_id" => other.reload.current_authorization.id, "reason" => "principal_not_performed" }
+      skip_of(request, "principal_not_performed"),
+      skip_of(other, "principal_not_performed")
     ]))
 
     record!(other, "0305010107", on: Date.new(2026, 12, 3))
@@ -564,7 +569,7 @@ RSpec.describe "Regulação — remessa APAC (26b)", type: :request do
     x.laudo.update_columns(cid_principal: "I1099") # fora do formato do apa_cidpri
     generate
     expect(response).to have_http_status(:created)
-    expect(json_body["skipped"]).to eq([ { "authorization_id" => x.current_authorization.id, "reason" => "missing_cid" } ])
+    expect(json_body["skipped"]).to eq([ skip_of(x, "missing_cid") ])
     bytes = ApacExport.find(json_body["id"]).bytes
     expect(records(bytes, "14", number_of(x))).to be_empty
     expect(procedures_of(bytes, number_of(y))).to eq([ [ "0305010107", "225125", 2 ] ])
@@ -585,9 +590,9 @@ RSpec.describe "Regulação — remessa APAC (26b)", type: :request do
     generate
     expect(response).to have_http_status(:unprocessable_entity)
     expect(json_body).to match("error" => "nothing_to_export", "skipped" => match_array([
-      { "authorization_id" => manual.current_authorization.id, "reason" => "oci_without_secondary" },
-      { "authorization_id" => no_zip.reload.current_authorization.id, "reason" => "missing_demographics" },
-      { "authorization_id" => no_cns.reload.current_authorization.id, "reason" => "missing_patient_cns" }
+      skip_of(manual, "oci_without_secondary"),
+      skip_of(no_zip, "missing_demographics"),
+      skip_of(no_cns, "missing_patient_cns")
     ]))
     expect(ApacExport.count).to eq(0)
 
