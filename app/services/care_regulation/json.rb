@@ -23,7 +23,8 @@ module CareRegulation
     # listas (da consulta e dos devolvidos).
     # Q62 (b): `clinical: false` (a fila; nos devolvidos e na resposta do
     # complemento, a linha de quem não lê o laudo, RegulationRequest#laudo_reader?:
-    # quem pediu OU o regulador — Q64) devolve `cid10` e `justification` nulos
+    # quem pediu OU o regulador — Q64) devolve `cid10`, `ciap2` (Q72: a CIAP-2
+    # segue o CID-10) e `justification` nulos
     # no pedido por laudo (LAUDO_KINDS); as chaves ficam e o BPA do 26a não
     # muda. Onda final (item 3 b): no mesmo caso, o `reason` do andamento
     # `pending` sai nulo — o do complemento é a justificativa nova
@@ -69,7 +70,7 @@ module CareRegulation
       shown = clinical || !Regulation::ApacCatalog::LAUDO_KINDS.include?(r.authorization_kind)
       { id: r.id, patient: patient(r.patient), type: r.target_type, authorization_kind: r.authorization_kind,
         target: { code: r.target_code, name: r.target_name },
-        cid10: shown ? r.cid10 : nil, ciap2: r.ciap2, justification: shown ? r.justification : nil, suggested_color: r.suggested_color,
+        cid10: shown ? r.cid10 : nil, ciap2: shown ? r.ciap2 : nil, justification: shown ? r.justification : nil, suggested_color: r.suggested_color,
         color: r.color, color_reason: r.color_reason, status: r.status, requested_at: r.requested_at&.iso8601,
         due_on: r.due_on&.iso8601, overdue: r.overdue?(today), requester: requester(r), consultation_id: r.consultation_id,
         authorization: authorization(r, batch), appointment_request_id: r.appointment_request_id, schedule: schedule(r),
