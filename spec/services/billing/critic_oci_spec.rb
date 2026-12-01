@@ -62,7 +62,7 @@ RSpec.describe Billing::Critic, type: :model do
                               quantity: 1, cid10: nil, character: "elective", recorded_by: performer).reload
     end
 
-    def close!(request, outcome) = request.update_columns(oci_outcome: outcome, oci_exit_reason: "12", oci_closed_at: Time.current)
+    def close!(request, outcome, at: Time.current) = request.update_columns(oci_outcome: outcome, oci_exit_reason: "12", oci_closed_at: at)
     def recalculated(procedure) = Billing::Recalculate.outcome(procedure, establishment: Billing::Establishment.for_unit(unit))
 
     it "secundário de OCI ativa → oci_secondary_active, não faturável" do
@@ -89,9 +89,48 @@ RSpec.describe Billing::Critic, type: :model do
 
       concluded = oci!
       kept = record!(concluded)
-      close!(concluded, "concluded")
+      close!(concluded, "concluded", at: Time.zone.local(2026, 11, 20, 10, 0)) # depois do realizado de 12/11
       expect(Regulation::OciBlock.active?(kept)).to be(true)
       expect(recalculated(kept).reasons).to include("oci_secondary_active")
+    end
+
+    # Onda final (item 2): a OCI concluded ocupa vaga só até o encerramento
+    # (o dia do oci_closed_at no fuso da cidade). O realizado depois dele vai
+    # ao BPA-I (a remessa só leva a OCI na competência do encerramento); o de
+    # antes segue fora do BPA-I, na APAC.
+    it "OCI concluded em novembro (validade nov–dez): a consulta de dezembro na mesma unidade é faturável; a de novembro segue bloqueada" do
+      procedures = [ { "sigtap_code" => "0901010014", "role" => "principal", "quantity" => 1 },
+                     { "sigtap_code" => "0204030030", "role" => "secondary", "quantity" => 1 },
+                     { "sigtap_code" => "0301010072", "role" => "secondary", "quantity" => 2 } ]
+      request = laudo_request!(kind: "oci", code: "0901010014", procedures: procedures)
+      offer = offer!(provider: provider, target_type: "procedure", target_code: "0901010014", month: Date.new(2026, 11, 1), quantity: 10)
+      expect(CareRegulation::Authorize.call(request: request, offer_id: offer.id, version: request.version, by: regulator, apac: true)).to be_ok
+      request.patient.update!(BillingHelpers::DEMOGRAPHICS)
+      record!(request.reload, code: "0204030030")
+      november = record!(request)
+      travel_to Time.zone.local(2026, 11, 20, 10, 0)
+      closed = Regulation::CloseOci.call(request: request.reload, outcome: "concluded", exit_reason: "1.1", version: request.version,
+                                         by: regulator)
+      expect(closed).to be_ok
+      expect(Regulation::OciBlock.active?(november.reload)).to be(true)
+      expect(november.blocking_reasons).to include("oci_secondary_active")
+
+      travel_to Time.zone.local(2026, 12, 3, 10, 0)
+      establishment = Billing::Establishment.for_unit(unit)
+      expect(Regulation::OciBlock.blocks_new?(patient: request.patient, sigtap_code: "0301010072", performed_on: Date.new(2026, 12, 3),
+                                              establishment: establishment)).to be(false)
+      december = Billing::Record.insert!(patient: request.patient, establishment: establishment, professional: performer, cbo_code: "225125",
+                                         source: "manual", performed_on: Date.new(2026, 12, 3), sigtap_code: "0301010072", quantity: 1,
+                                         cid10: nil, character: "elective", recorded_by: performer).reload
+      expect(december).to have_attributes(billable: true, blocking_reasons: [])
+      expect(Regulation::OciBlock.active?(december)).to be(false)
+      expect(recalculated(december)).to have_attributes(billable: true, reasons: [])
+      expect(Regulation::OciBlock.allocation(request.patient_id, "0301010072").values.flatten(1).map(&:first)).to eq([ november.id ])
+      # O fechamento do dia: antes do encerramento (19/11) ainda bloqueia; no dia seguinte, não.
+      expect(Regulation::OciBlock.blocks_new?(patient: request.patient, sigtap_code: "0301010072", performed_on: Date.new(2026, 11, 19),
+                                              establishment: establishment)).to be(true)
+      expect(Regulation::OciBlock.blocks_new?(patient: request.patient, sigtap_code: "0301010072", performed_on: Date.new(2026, 11, 21),
+                                              establishment: establishment)).to be(false)
     end
 
     # Fix round 1 (Q41; Portaria 1.640/2024, art. 12): uma ligação por
