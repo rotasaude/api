@@ -14,7 +14,9 @@
 # adendo (CareRegulation::Promote, addendum_id); rascunho inválido nunca trava
 # o adendo — fica em draft e volta em `regulation_not_sent`.
 # Módulo 26b (pré-voo A-c17): o care_regulation_apac também é lido aqui fora e
-# vai ao Promote (`apac:`); o rascunho por laudo sem ele fica em draft.
+# vai ao Promote (`apac:`); o rascunho por laudo sem ele fica em draft. O
+# digital_signature (`signing`, já lido fora) também vai: a Task 15 abre ali a
+# assinatura de cada laudo promovido.
 # Módulo 28 (ADR 0046; contrato §16 O2; Task 8): `changes.dental` só em
 # consulta `dental` (senão invalid_changes) e só com `findings` (eventos do
 # odontograma com o addendum_id) e `plan_changes.cancel` (item `planned` do
@@ -86,7 +88,7 @@ module Consultations
         end
         if regulating && author
           promoted = CareRegulation::Promote.call(consultation: consultation, by: by, addendum: addendum, dental_care: dental_care,
-                                                  apac: apac)
+                                                  apac: apac, signing: signing)
         end
         Signatures::OpenRequest.call(addendum, usable: signing)
         DomainEvents.publish("consultation.addendum_added", consultation_id: consultation.id, addendum_id: addendum.id)

@@ -19,14 +19,20 @@
 # invalid_target, path authorization_kind. Com ele: Targets.resolve com o
 # `kind` → quem pede (LaudoRequest, Q34) → Diagnosis.check → LaudoRules sobre o
 # laudo e os procedimentos guardados, na release de hoje (fuso da cidade). A
-# promoção não muda o laudo. `signing` (a assinatura do laudo) abre na Task 15.
+# promoção não muda o laudo.
+#
+# Task 15 (Q10, Q12; A-c17): cada laudo promovido abre o pedido de assinatura
+# (Signatures::OpenRequest, com `signing` = digital_signature lido pelo
+# chamador fora da transação): sem certificado ativo do solicitante → :manual
+# (nada; o PDF sai para assinar à mão, Task 13). Paciente sem CPF → não abre (o
+# $defs/patient do esquema exige CPF): o laudo sai impresso e é assinado à mão.
 module CareRegulation
   module Promote
     module_function
 
     # -> Result.ok(count:, not_sent: [ { index:, id:, error:, path: } ])
     # `dental_care` (O40) e `apac` (26b): os interruptores lidos pelo chamador fora da transação.
-    # `signing` (26b): a assinatura do laudo, ainda sem efeito (Task 15).
+    # `signing` (26b, Task 15): o digital_signature utilizável, para abrir a assinatura do laudo.
     def call(consultation:, by:, addendum: nil, now: Time.current, dental_care: false, apac: false, signing: false)
       drafts = RegulationRequest.where(consultation_id: consultation.id, status: "draft").order(:created_at, :id).lock.to_a
       count = 0
@@ -39,6 +45,7 @@ module CareRegulation
         end
 
         promote!(draft, target, consultation, by, addendum, now)
+        open_signature!(draft, now, signing) if LaudoRequest.laudo_kind?(draft.authorization_kind)
         count += 1
       end
       Result.ok(count: count, not_sent: not_sent)
@@ -81,6 +88,15 @@ module CareRegulation
       # Sem versão esperada, Transition só falha por erro de programação: nunca conta.
       raise ArgumentError, "promoção recusada: #{promoted.reason}" unless promoted.ok?
     end
-    private_class_method :revalidate, :promote!
+    # O laudo relido depois da promoção (o autor do pedido é o solicitante de agora).
+    def open_signature!(draft, now, signing)
+      return unless signing
+
+      laudo = RegulationLaudo.find_by(regulation_request_id: draft.id)
+      return unless laudo && laudo.regulation_request.patient.cpf.present?
+
+      Signatures::OpenRequest.call(laudo, now: now, usable: signing)
+    end
+    private_class_method :revalidate, :promote!, :open_signature!
   end
 end

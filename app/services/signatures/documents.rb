@@ -32,6 +32,10 @@ module Signatures
                      pdf: ClinicalDocuments::Pdf.call(document, footer: footer))
       when LabReport
         Prepared.new(request: request, canonical: Canonical.lab_report(document), pdf: Lab::ReportPdf.call(document, footer: footer))
+      when RegulationLaudo
+        # Módulo 26b (Task 15): o PDF do laudo com o rodapé (sem as linhas de assinatura à mão).
+        Prepared.new(request: request, canonical: Canonical.regulation_laudo(document),
+                     pdf: Regulation::LaudoPdf.call(document, footer: footer))
       end
     end
   end

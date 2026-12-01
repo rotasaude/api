@@ -414,6 +414,15 @@ RSpec.describe "Esquema da regulação por laudo (módulo 26b)", type: :model do
       .not_to raise_error
   end
 
+  # Task 15 (migração 20261201900001): a assinatura gravada do laudo cabe na trava de signatures.
+  it "a assinatura gravada aceita o RegulationLaudo (ck_signatures_document_type)" do
+    laudo = laudo!(request_row)
+    request = SignatureRequest.create!(document_type: "RegulationLaudo", document_id: laudo.id, author_user: doctor,
+                                       consultation_id: consultation.id)
+    certificate = linked_certificate!(doctor.tap { |user| user.professional.update!(cpf: SignatureHelpers::DOCTOR_CPF) })
+    expect { signature_row!(request, certificate: certificate) }.not_to raise_error
+  end
+
   it "o andamento aceita review_denied (B7); o procedimento realizado liga à autorização" do
     request = request_row
     expect { RegulationRequestEvent.create!(regulation_request: request, status: "review_denied", reason: "Laudo incompleto") }.not_to raise_error
