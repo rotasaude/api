@@ -288,6 +288,24 @@ RSpec.describe "Regulation::CloseOci", type: :model do
       expect(live(other).size).to eq(1)
     end
 
+    # Onda final (item 8): o agendamento externo também respeita a OCI encerrada.
+    it "agendar a OCI encerrada no prestador externo → invalid_transition, nada muda" do
+      contracted = external_provider!
+      fpo_line!(provider: contracted, code: "0901010014", financing: "faec", faec_program: "040086", amount_cents: 500_000)
+      request = laudo_request!(kind: "oci", code: "0901010014")
+      offer = offer!(provider: contracted, target_type: "procedure", target_code: "0901010014", month: Date.new(2026, 11, 1), quantity: 10)
+      authorized = CareRegulation::Authorize.call(request: request, offer_id: offer.id, version: request.version, by: regulator, apac: true)
+      raise "autorização recusada: #{authorized.reason}" if authorized.failure?
+      expect(close(request, outcome: "not_concluded", exit_reason: "1.4")).to be_ok
+      version = request.reload.version
+
+      scheduled = CareRegulation::ScheduleExternal.call(request: request, at: (now + 1.day).iso8601, place: "Clínica contratada",
+                                                        notes: nil, version: version, by: regulator)
+      expect(scheduled.reason).to eq(:invalid_transition)
+      expect(request.reload).to have_attributes(status: "authorized", scheduled_at: nil, version: version)
+      expect(request.events.where(status: "scheduled")).to be_empty
+    end
+
     it "falta (missed) e cancelar a OCI encerrada no prestador externo agendado → invalid_transition" do
       contracted = external_provider!
       fpo_line!(provider: contracted, code: "0901010014", financing: "faec", faec_program: "040086", amount_cents: 500_000)

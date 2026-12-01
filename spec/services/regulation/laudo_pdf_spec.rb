@@ -57,6 +57,18 @@ RSpec.describe Regulation::LaudoPdf, type: :model do
     expect(text).to include("Número da autorização: 2611000000012", "Validade: 11/2026 a 12/2026", "Executante: #{offer.care_provider.name}")
   end
 
+  # Onda final (item 8; Q53): o PDF que vai à assinatura (com rodapé) sai com o
+  # bloco do autorizador em branco, mesmo com a autorização emitida — o número
+  # chega ao executante pela guia e pela tela.
+  it "com rodapé (o PDF assinado), o bloco do autorizador vem vazio mesmo emitida; sem rodapé, igual" do
+    request = laudo_request!(kind: "apac", code: "0305010107")
+    offer = issue!(request.reload)
+    signed = flat(request.reload.laudo, footer: footer)
+    expect(signed).to include("Autorizador", "Número da autorização: —", "Validade: —", "Executante: —")
+    expect(signed).not_to include("2611000000012", offer.care_provider.name)
+    expect(flat(request.laudo)).to include("Número da autorização: 2611000000012")
+  end
+
   it "sem rodapé, as linhas de assinatura; com rodapé, o rodapé em toda página e sem linhas" do
     request = laudo_request!(kind: "apac", code: "0305010107")
     expect(flat(request.laudo)).to include("Assinatura e carimbo do solicitante", "Assinatura e carimbo do autorizador")
