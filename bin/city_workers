@@ -3,6 +3,9 @@
 # Queue por cidade ativa, mais o da plataforma, geridos por CityWorkers::Manager.
 # Substitui bin/jobs. TERM/INT: repassa TERM aos supervisores, espera
 # SolidQueue.shutdown_timeout + 5 s e mata os grupos de quem sobrar.
+# Antes do boot: em development, este processo não recarrega código (ver
+# config/environments/development.rb, M1).
+ENV["CITY_WORKERS_PROCESS"] = "1"
 require_relative "../config/environment"
 
 stop = false

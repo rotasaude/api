@@ -1,0 +1,510 @@
+# Catálogo de jobs (J9, docs/pesquisa/2026-11-30-jobs-e-workers-evolucao.md §7).
+#
+# Nome humano e código estável de cada job e de cada tarefa command: dos
+# recurring*.yml. As telas de Filas e Saúde mostram "código · nome"; a API
+# (Admin::QueuesQuery) lê este arquivo pelo JobCatalog.
+#
+# Regras:
+# - jobs: por nome de classe; tasks: por chave da tarefa command: (vale para
+#   recurring.yml e recurring_platform.yml).
+# - code: PREFIXO-NN. Um prefixo por grupo. O código é estável e NUNCA é
+#   reaproveitado: job removido mantém a entrada (o número fica reservado).
+#   Job novo pega o próximo número livre do grupo.
+# - name: curto, no infinitivo. description: o que o job faz, por extenso.
+# - spec/architecture/job_catalog_spec.rb cobra entrada para todo job de
+#   app/jobs e toda tarefa command:.
+#
+# Prefixos:
+#   AGD   Agenda
+#   ASS   Assinatura digital
+#   BNF   Integrações (BNAFAR)
+#   BPA   Faturamento (BPA)
+#   CAPS  CAPS
+#   CMP   Campanhas
+#   EXA   Exames
+#   FAR   Farmácia e insumos
+#   LC    Linhas de cuidado
+#   LEDI  Integrações (LEDI/PEC)
+#   LGPD  Consentimento e LGPD
+#   OUV   Ouvidoria
+#   PLT   Plataforma e infraestrutura
+#   REG   Regulação
+#   REL   Relatórios e painel
+#   RET   Retenção e purga
+#   RNDS  Integrações (RNDS)
+#   TFD   Transporte e TFD
+#   TRI   Triagem e conversa
+#   VAC   Vacinação
+#   VD    Visita domiciliar
+#   VIG   Vigilância
+#   ZOO   Zoonoses e endemias
+
+jobs:
+
+  # Agenda
+  Appointments::RemindJob:
+    code: AGD-01
+    name: "Lembrar o cidadão da consulta na véspera"
+    group: "Agenda"
+    description: "Lembrete da véspera da consulta, das 17h às 20h no fuso da cidade."
+  ExpireUnconfirmedAppointmentsJob:
+    code: AGD-02
+    name: "Expirar os horários não confirmados no prazo"
+    group: "Agenda"
+    description: "Horário sem confirmação no prazo vira expired; o pedido volta à fila."
+  MarkNoShowAppointmentsJob:
+    code: AGD-03
+    name: "Marcar falta nos horários confirmados cujo dia acabou"
+    group: "Agenda"
+    description: "Horário confirmado cujo dia acabou vira no_show; o pedido volta à fila."
+  SendConfirmationRemindersJob:
+    code: AGD-04
+    name: "Lembrar o cidadão de confirmar o horário"
+    group: "Agenda"
+    description: "Lembrete de confirmação do horário, só das 8h às 20h no fuso da cidade."
+
+  # Assinatura digital
+  Signatures::RequestJob:
+    code: ASS-01
+    name: "Abrir o pedido de assinatura que a finalização não abriu"
+    group: "Assinatura digital"
+    description: "Rede de segurança: abre o pedido de assinatura se a finalização não abriu."
+  Signatures::SignJob:
+    code: ASS-02
+    name: "Assinar o documento no PSC"
+    group: "Assinatura digital"
+    description: "Assina o pedido no PSC/signer, com até 3 tentativas (fila signatures)."
+  Signatures::SweepJob:
+    code: ASS-03
+    name: "Revisar as assinaturas pendentes e as sessões vencidas"
+    group: "Assinatura digital"
+    description: "Pendentes voltam ao papel se o recurso desligou; sessões vencidas viram expired."
+
+  # Integrações (BNAFAR)
+  Bnafar::DailyJob:
+    code: BNF-01
+    name: "Montar a remessa diária ao SI-BNAFAR"
+    group: "Integrações (BNAFAR)"
+    description: "Fecha a janela e monta a remessa diária ao SI-BNAFAR, no fuso da cidade."
+  Bnafar::DeliverJob:
+    code: BNF-02
+    name: "Enviar os lotes ao SI-BNAFAR"
+    group: "Integrações (BNAFAR)"
+    description: "Envia os lotes ao SI-BNAFAR."
+
+  # Faturamento (BPA)
+  Billing::LabProductionJob:
+    code: BPA-01
+    name: "Lançar no BPA o laudo liberado"
+    group: "Faturamento (BPA)"
+    description: "Laudo liberado vira linha do BPA."
+  Billing::PsychosocialProductionJob:
+    code: BPA-02
+    name: "Lançar no BPA as ações do CAPS"
+    group: "Faturamento (BPA)"
+    description: "Ação BPA-C/BPA-I do CAPS vira linha do BPA."
+  Billing::SupplyProductionJob:
+    code: BPA-03
+    name: "Lançar no BPA a entrega de insumo"
+    group: "Faturamento (BPA)"
+    description: "Entrega de insumo pela inscrição vira linhas BPA-I."
+  Billing::TfdProductionJob:
+    code: BPA-04
+    name: "Lançar no BPA as ajudas de custo do TFD"
+    group: "Faturamento (BPA)"
+    description: "Ajudas de custo do trecho de TFD viram linhas do BPA."
+  Billing::UrgencyProductionJob:
+    code: BPA-05
+    name: "Lançar no BPA o atendimento fechado da UPA"
+    group: "Faturamento (BPA)"
+    description: "Encontro fechado da UPA vira linhas do BPA."
+
+  # CAPS
+  Psychosocial::CarePlanReviewJob:
+    code: CAPS-01
+    name: "Avisar as revisões de PTS vencidas"
+    group: "CAPS"
+    description: "Avisa as revisões de PTS vencidas (um aviso por versão)."
+  Psychosocial::OpenMonthJob:
+    code: CAPS-02
+    name: "Abrir o RAAS do mês das matrículas abertas"
+    group: "CAPS"
+    description: "Abre o registro RAAS do mês de cada matrícula aberta."
+
+  # Campanhas
+  Campaigns::DueJob:
+    code: CMP-01
+    name: "Disparar as campanhas agendadas que venceram"
+    group: "Campanhas"
+    description: "Pega as campanhas agendadas que venceram (SKIP LOCKED) e dispara o DispatchJob."
+  Campaigns::DispatchJob:
+    code: CMP-02
+    name: "Congelar o público da campanha e preparar os envios"
+    group: "Campanhas"
+    description: "Congela o público da campanha numa transação e cria as linhas de envio."
+  Campaigns::SmsBatchJob:
+    code: CMP-03
+    name: "Enviar o SMS da campanha em lotes"
+    group: "Campanhas"
+    description: "Entrega o SMS da campanha em lotes travados; recebe só ids e decifra dentro."
+
+  # Exames
+  Exams::DailyJob:
+    code: EXA-01
+    name: "Escalar a ciência de exame vencida e apagar uploads abandonados"
+    group: "Exames"
+    description: "Escala para a equipe a ciência vencida e apaga uploads abandonados."
+
+  # Farmácia e insumos
+  SupplyEnrollmentImports::ExpireJob:
+    code: FAR-01
+    name: "Descartar as importações de pacientes não aplicadas"
+    group: "Farmácia e insumos"
+    description: "Descarta a importação de pacientes que não foi aplicada no prazo."
+  SupplyPrograms::InactivateJob:
+    code: FAR-02
+    name: "Inativar as inscrições sem retirada há 180 dias"
+    group: "Farmácia e insumos"
+    description: "Inscrição sem retirada há 180 dias vira inactive."
+
+  # Linhas de cuidado
+  CareLines::ConditionDeclaredJob:
+    code: LC-01
+    name: "Sugerir inscrições a partir da condição declarada"
+    group: "Linhas de cuidado"
+    description: "Gera sugestões de inscrição a partir da condição declarada."
+  CareLines::SuggestJob:
+    code: LC-02
+    name: "Gerar as sugestões diárias das linhas de cuidado"
+    group: "Linhas de cuidado"
+    description: "Gera as sugestões diárias das linhas de cuidado."
+  CareLines::ProblemChangedJob:
+    code: LC-03
+    name: "Atualizar as inscrições quando o problema muda"
+    group: "Linhas de cuidado"
+    description: "Sugere ou encerra inscrições do paciente quando o problema muda."
+  CareLines::RegistrationExitedJob:
+    code: LC-04
+    name: "Encerrar as inscrições por óbito ou mudança"
+    group: "Linhas de cuidado"
+    description: "Óbito ou mudança encerra inscrições e dispensa sugestões pendentes."
+
+  # Integrações (LEDI/PEC)
+  Ledi::DeliverJob:
+    code: LEDI-01
+    name: "Enviar as fichas LEDI ao PEC"
+    group: "Integrações (LEDI/PEC)"
+    description: "Envia continuamente as fichas LEDI da cidade ao PEC."
+  Ledi::ConsultationFichaJob:
+    code: LEDI-02
+    name: "Gerar a ficha LEDI da consulta"
+    group: "Integrações (LEDI/PEC)"
+    description: "Gera a ficha da consulta na finalização e depois de adendo estruturado."
+  Ledi::ScreeningFichaJob:
+    code: LEDI-03
+    name: "Gerar a ficha LEDI da escuta"
+    group: "Integrações (LEDI/PEC)"
+    description: "Gera a ficha da escuta no fechamento do atendimento."
+  Ledi::ScreeningFichaSweepJob:
+    code: LEDI-04
+    name: "Gerar a ficha das escutas que ficaram abertas"
+    group: "Integrações (LEDI/PEC)"
+    description: "Às 23h locais, gera a ficha das escutas cujo atendimento ficou aberto."
+  Ledi::PublishProductionJob:
+    code: LEDI-05
+    name: "Publicar as contagens da fila LEDI no console"
+    group: "Integrações (LEDI/PEC)"
+    description: "Publica na plataforma as contagens da fila LEDI para o console."
+  Ledi::PurgeStalePayloadsJob:
+    code: LEDI-06
+    name: "Apagar o conteúdo das fichas recusadas há 90 dias"
+    group: "Integrações (LEDI/PEC)"
+    description: "Apaga o conteúdo de ficha recusada ou que desistiu, 90 dias depois."
+
+  # Consentimento e LGPD
+  AnonymizeRevokedTriageJob:
+    code: LGPD-01
+    name: "Anonimizar a triagem com consentimento revogado"
+    group: "Consentimento e LGPD"
+    description: "Apaga o conteúdo clínico da triagem revogada e mantém a casca de auditoria (ADRs 0005, 0023, 0024, 0026)."
+  ForgetRevokedTriageMetricsJob:
+    code: LGPD-02
+    name: "Tirar do painel a triagem revogada"
+    group: "Consentimento e LGPD"
+    description: "Recalcula da fonte os dias do painel em que a triagem revogada contava."
+  ReconcileConsentsJob:
+    code: LGPD-03
+    name: "Conferir os consentimentos em versão antiga do termo"
+    group: "Consentimento e LGPD"
+    description: "Só informa as conversas com consentimento ativo em versão antiga do termo."
+  RecordConsentRevocationJob:
+    code: LGPD-04
+    name: "Contar a revogação no painel de consentimento"
+    group: "Consentimento e LGPD"
+    description: "Incrementa a métrica de revogações do painel de consentimento."
+
+  # Ouvidoria
+  Ombudsman::DeadlinesJob:
+    code: OUV-01
+    name: "Conferir os prazos e mandar o resumo diário da ouvidoria"
+    group: "Ouvidoria"
+    description: "Prazos da ouvidoria e resumo diário, às 10h de Brasília."
+  Ombudsman::CapAlertJob:
+    code: OUV-02
+    name: "Avisar o bloqueio pelo teto de denúncia anônima"
+    group: "Ouvidoria"
+    description: "Primeiro bloqueio do dia pelo teto de denúncia anônima enfileira o e-mail."
+  Ombudsman::MailJob:
+    code: OUV-03
+    name: "Enviar os e-mails da ouvidoria"
+    group: "Ouvidoria"
+    description: "Envia os e-mails da ouvidoria (teto anônimo, resumo diário)."
+
+  # Plataforma e infraestrutura
+  ProvisionCityJob:
+    code: PLT-01
+    name: "Provisionar uma cidade nova"
+    group: "Plataforma e infraestrutura"
+    description: "Provisiona a cidade: banco, role, migrações em subprocesso e semente."
+  ReencryptionJob:
+    code: PLT-02
+    name: "Recifrar os dados com a chave atual da cidade"
+    group: "Plataforma e infraestrutura"
+    description: "Recifra as colunas Active Record Encryption com a chave atual da cidade."
+  CityMailDeliveryJob:
+    code: PLT-03
+    name: "Enviar um e-mail da cidade"
+    group: "Plataforma e infraestrutura"
+    description: "deliver_later de mailer de cidade, com a guarda de fila da cidade."
+  FieldMaps::BuildJob:
+    code: PLT-04
+    name: "Recortar o mapa offline do município"
+    group: "Plataforma e infraestrutura"
+    description: "Recorta o mapa offline de um município a partir da base (CLI de tiles)."
+  FieldMaps::RefreshBaseJob:
+    code: PLT-05
+    name: "Atualizar a base de mapas"
+    group: "Plataforma e infraestrutura"
+    description: "Atualiza a base de mapas lendo a build do Protomaps por intervalos HTTP."
+
+  # Regulação
+  CareRegulation::AppointmentSyncJob:
+    code: REG-01
+    name: "Sincronizar o pedido de regulação com a agenda"
+    group: "Regulação"
+    description: "Reconcilia o pedido da rede própria da regulação com o estado da agenda."
+
+  # Relatórios e painel
+  GenerateReportJob:
+    code: REL-01
+    name: "Gerar o relatório da triagem concluída"
+    group: "Relatórios e painel"
+    description: "Cria o ReportSnapshot imutável da triagem concluída."
+  UpdateDashboardJob:
+    code: REL-02
+    name: "Atualizar o painel"
+    group: "Relatórios e painel"
+    description: "Atualiza dashboard_metrics de forma incremental."
+  RebuildDashboardMetricsJob:
+    code: REL-03
+    name: "Reconstruir o painel a partir das fontes"
+    group: "Relatórios e painel"
+    description: "Reconstrói o dashboard inteiro a partir das fontes, por cidade."
+  ConsolidateAnalyticsJob:
+    code: REL-04
+    name: "Consolidar o Analytics dos últimos 30 dias"
+    group: "Relatórios e painel"
+    description: "Consolida o Analytics da janela de hoje − 30 dias até ontem."
+
+  # Retenção e purga
+  PurgeExpiredReportsJob:
+    code: RET-01
+    name: "Apagar os relatórios expirados"
+    group: "Retenção e purga"
+    description: "Apaga ReportSnapshot expirado há mais de 30 dias."
+  PurgeProcessedEventsJob:
+    code: RET-02
+    name: "Apagar os eventos processados com mais de 60 dias"
+    group: "Retenção e purga"
+    description: "Purga processed_events com mais de 60 dias."
+  PurgeDomainEventsJob:
+    code: RET-03
+    name: "Apagar os eventos de domínio com mais de 12 meses"
+    group: "Retenção e purga"
+    description: "Purga domain_events com mais de 12 meses (o trigger recusa janela menor)."
+  PurgeInboundRawJob:
+    code: RET-04
+    name: "Apagar o conteúdo bruto das mensagens com mais de 90 dias"
+    group: "Retenção e purga"
+    description: "Zera o raw (dado pessoal) das mensagens recebidas com mais de 90 dias."
+  PurgeCitizenChannelJob:
+    code: RET-05
+    name: "Aplicar a retenção do canal web do cidadão"
+    group: "Retenção e purga"
+    description: "Retenção do canal web do cidadão: apaga linhas inteiras por tabela."
+  PurgeOperatorCitySessionsJob:
+    code: RET-06
+    name: "Apagar as sessões de operador vencidas na cidade"
+    group: "Retenção e purga"
+    description: "Purga sessões de operador vencidas em cada cidade."
+  PurgePlatformAccessJob:
+    code: RET-07
+    name: "Apagar os acessos e as sessões vencidos na plataforma"
+    group: "Retenção e purga"
+    description: "Purga grants e sessões de operador vencidos na plataforma."
+
+  # Integrações (RNDS)
+  Rnds::DeliverJob:
+    code: RNDS-01
+    name: "Enviar as doses de vacina à RNDS"
+    group: "Integrações (RNDS)"
+    description: "Envia continuamente as doses de vacina à RNDS."
+  Regulation::RndsDeliverJob:
+    code: RNDS-02
+    name: "Enviar os pedidos de regulação à RNDS"
+    group: "Integrações (RNDS)"
+    description: "Envia continuamente os pedidos de regulação à RNDS."
+  Regulation::RndsSyncJob:
+    code: RNDS-03
+    name: "Recalcular o estado do pedido na RNDS"
+    group: "Integrações (RNDS)"
+    description: "Recalcula o que cada pedido afetado deve ter na RNDS."
+  Regulation::RndsInitialLoadJob:
+    code: RNDS-04
+    name: "Fazer a carga inicial dos pedidos na RNDS"
+    group: "Integrações (RNDS)"
+    description: "Carga inicial dos pedidos já existentes quando o interruptor da RNDS liga."
+  Regulation::RndsRecomputeAllJob:
+    code: RNDS-05
+    name: "Recalcular todos os pedidos da cidade na RNDS"
+    group: "Integrações (RNDS)"
+    description: "Recalcula todos os pedidos da cidade depois de mudar os ajustes da RNDS."
+
+  # Transporte e TFD
+  Transport::MaterializeSeriesJob:
+    code: TFD-01
+    name: "Gerar as viagens das séries recorrentes"
+    group: "Transporte e TFD"
+    description: "Gera as viagens a partir das séries recorrentes ativas."
+  Transport::NoticeJob:
+    code: TFD-02
+    name: "Repartir o aviso da viagem entre os passageiros"
+    group: "Transporte e TFD"
+    description: "Reparte o aviso da viagem: um PassengerNoticeJob por passageiro."
+  Transport::PassengerNoticeJob:
+    code: TFD-03
+    name: "Avisar o passageiro da viagem"
+    group: "Transporte e TFD"
+    description: "Aviso da viagem a um passageiro, numa transação só dele."
+  Transport::RemindJob:
+    code: TFD-04
+    name: "Lembrar o passageiro da viagem na véspera"
+    group: "Transporte e TFD"
+    description: "Lembrete da véspera da viagem confirmada, das 17h às 20h."
+
+  # Triagem e conversa
+  ProcessInboundMessageJob:
+    code: TRI-01
+    name: "Processar a mensagem recebida do cidadão"
+    group: "Triagem e conversa"
+    description: "Avança a conversa do cidadão quando chega mensagem nova, na cidade dona do canal."
+  AlertMunicipalityJob:
+    code: TRI-02
+    name: "Decidir o alerta da secretaria para triagem urgente"
+    group: "Triagem e conversa"
+    description: "Decide e registra o alerta da secretaria para triagem urgente; o envio fica no DispatchMunicipalityAlertJob."
+  DispatchMunicipalityAlertJob:
+    code: TRI-03
+    name: "Enviar o e-mail do alerta urgente à secretaria"
+    group: "Triagem e conversa"
+    description: "Envia o e-mail do alerta urgente ao primeiro destinatário ativo da cidade (SMTP fora do lock)."
+  ResendPendingAlertsJob:
+    code: TRI-04
+    name: "Reenfileirar os alertas urgentes não publicados"
+    group: "Triagem e conversa"
+    description: "Rede de segurança: reenfileira o alerta de triage.urgent ainda não publicado (janela de 5 min a 24 h)."
+  NotifyCitizenJob:
+    code: TRI-05
+    name: "Mandar ao cidadão o link do relatório"
+    group: "Triagem e conversa"
+    description: "Manda ao cidadão o link do snapshot; o HTTP fica no SendWhatsappJob."
+  SendWhatsappJob:
+    code: TRI-06
+    name: "Enviar mensagem pelo canal da cidade"
+    group: "Triagem e conversa"
+    description: "Envia mensagem fora de banda pelo canal da cidade, com dedup em outbound_messages."
+  SweepAbandonedConversationsJob:
+    code: TRI-07
+    name: "Encerrar as conversas abandonadas"
+    group: "Triagem e conversa"
+    description: "Conversa ociosa há 24 h vira abandoned e a triagem em curso é abortada."
+
+  # Vacinação
+  Vaccination::RefreshStatusesJob:
+    code: VAC-01
+    name: "Recalcular a situação vacinal dos pacientes"
+    group: "Vacinação"
+    description: "Recalcula a situação vacinal materializada de todos os pacientes, em lotes de 500."
+  Vaccination::VialExpiryJob:
+    code: VAC-02
+    name: "Fechar os frascos multidose vencidos"
+    group: "Vacinação"
+    description: "Fecha os frascos multidose vencidos e grava a perda técnica."
+
+  # Visita domiciliar
+  HomeVisits::CloseDaysJob:
+    code: VD-01
+    name: "Fechar as folhas de visita dos dias anteriores"
+    group: "Visita domiciliar"
+    description: "Fecha as folhas de visita de dias anteriores e gera a ficha."
+
+  # Vigilância
+  Surveillance::SafetyNetJob:
+    code: VIG-01
+    name: "Sugerir notificação a partir da consulta finalizada"
+    group: "Vigilância"
+    description: "Rede de segurança: sugere notificação a partir da consulta finalizada."
+  Surveillance::AlertJob:
+    code: VIG-02
+    name: "Avisar a notificação imediata"
+    group: "Vigilância"
+    description: "Notificação imediata enfileira o e-mail de alerta."
+  Surveillance::MailJob:
+    code: VIG-03
+    name: "Enviar os e-mails da vigilância"
+    group: "Vigilância"
+    description: "Envia os e-mails da vigilância (imediata, vencidas, negativa)."
+  Surveillance::OverdueJob:
+    code: VIG-04
+    name: "Mandar o resumo diário das notificações vencidas"
+    group: "Vigilância"
+    description: "Resumo diário das notificações vencidas, só com contagens."
+  Surveillance::NegativesReminderJob:
+    code: VIG-05
+    name: "Lembrar a notificação negativa semanal"
+    group: "Vigilância"
+    description: "Lembrete semanal (segunda) da notificação negativa."
+
+  # Zoonoses e endemias
+  VectorControl::ProposeBlockJob:
+    code: ZOO-01
+    name: "Propor bloqueio vetorial a partir da notificação"
+    group: "Zoonoses e endemias"
+    description: "Propõe bloqueio vetorial a partir da notificação."
+  Zoonoses::OpenObservationJob:
+    code: ZOO-02
+    name: "Abrir a observação do animal em acidente com risco de raiva"
+    group: "Zoonoses e endemias"
+    description: "Abre a observação do animal em acidente com risco de raiva."
+
+tasks:
+  discard_old_failed_jobs:
+    code: RET-08
+    name: "Descartar as falhas antigas da fila"
+    group: "Retenção e purga"
+    description: "Comando SolidQueueRetention.discard_failed: descarta as execuções falhadas mais antigas que a retenção. Roda na fila de cada cidade e na da plataforma."
+  clear_solid_queue_finished:
+    code: RET-09
+    name: "Limpar os jobs concluídos da fila"
+    group: "Retenção e purga"
+    description: "Comando SolidQueue::Job.clear_finished_in_batches: apaga em lotes os jobs já terminados. Roda na fila de cada cidade e na da plataforma."
