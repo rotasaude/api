@@ -305,20 +305,21 @@ RSpec.describe "Regulação — devolvidos com pedido por laudo (26b, Q62)", typ
     json_body["requests"].index_by { |item| item["id"] }
   end
 
-  it "a linha da colega vem sem cid10 e justification; a de quem pediu traz os dois; o BPA traz para as duas" do
-    laudo = return!(laudo_request!(kind: "apac", code: "0305010107", unit: unit, doctor: author))
-    bpa = return!(regulation_request!(unit: unit, doctor: author))
+  # Q72: a CIAP-2 segue o CID-10.
+  it "a linha da colega vem sem cid10, ciap2 e justification; a de quem pediu traz os três; o BPA traz para as duas" do
+    laudo = return!(laudo_request!(kind: "apac", code: "0305010107", unit: unit, doctor: author).tap { |r| r.update!(ciap2: "K86") })
+    bpa = return!(regulation_request!(unit: unit, doctor: author).tap { |r| r.update!(ciap2: "K86") })
 
     theirs = rows_for(colleague)
-    expect(theirs.fetch(laudo.id)).to include("cid10" => nil, "justification" => nil)
+    expect(theirs.fetch(laudo.id)).to include("cid10" => nil, "ciap2" => nil, "justification" => nil)
     expect(theirs.fetch(laudo.id)).not_to have_key("laudo")
-    expect(theirs.fetch(bpa.id)).to include("cid10" => bpa.cid10, "justification" => bpa.justification)
+    expect(theirs.fetch(bpa.id)).to include("cid10" => bpa.cid10, "ciap2" => "K86", "justification" => bpa.justification)
     expect(response.body).not_to include(laudo.justification)
 
     mine = rows_for(author)
-    expect(mine.fetch(laudo.id)).to include("cid10" => laudo.cid10, "justification" => laudo.justification)
+    expect(mine.fetch(laudo.id)).to include("cid10" => laudo.cid10, "ciap2" => "K86", "justification" => laudo.justification)
     expect(mine.fetch(laudo.id)["laudo"]).to include("clinical_summary" => RegulationApacHelpers::LAUDO_SUMMARY)
-    expect(mine.fetch(bpa.id)).to include("cid10" => bpa.cid10, "justification" => bpa.justification)
+    expect(mine.fetch(bpa.id)).to include("cid10" => bpa.cid10, "ciap2" => "K86", "justification" => bpa.justification)
   end
 
   # Onda final (item 3 b): o andamento `pending` do complemento leva a

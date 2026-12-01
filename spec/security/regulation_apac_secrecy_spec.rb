@@ -193,7 +193,7 @@ RSpec.describe "Sigilo da regulação por laudo (26b)", type: :request do
   # O pedido APAC que o regulador devolve: o pedido da colega na lista de devolvidos (Q62 b).
   def apac_body
     s = secrecy
-    { "type" => "procedure", "target_code" => s::APAC, "authorization_kind" => "apac", "cid10" => s::CID_PRINCIPAL,
+    { "type" => "procedure", "target_code" => s::APAC, "authorization_kind" => "apac", "cid10" => s::CID_PRINCIPAL, "ciap2" => "K86",
       "justification" => s::JUSTIFICATION, "suggested_color" => "yellow",
       "laudo" => { "clinical_summary" => s::TEXTS[:apac_summary] }, "procedures" => [ principal(s::APAC) ] }
   end
@@ -401,9 +401,10 @@ RSpec.describe "Sigilo da regulação por laudo (26b)", type: :request do
       expect(ids[:closed]["oci"]).to include("outcome" => "concluded", "exit_reason" => "1.1")
       expect(ids[:awaiting]["items"].map { |item| item["regulation_request_id"] }).to eq([ ids[:aih] ])
       expect(ids[:awaiting_after]["items"]).to be_empty
-      expect(ids[:returned_decision]).to include("status" => "returned", "cid10" => secrecy::CID_PRINCIPAL)
+      expect(ids[:returned_decision]).to include("status" => "returned", "cid10" => secrecy::CID_PRINCIPAL, "ciap2" => "K86")
       expect(ids[:returned]["requests"].map { |row| row["id"] }).to eq([ ids[:apac] ])
-      expect(ids[:returned]["requests"].sole).to include("authorization_kind" => "apac", "cid10" => nil, "justification" => nil)
+      # Q72: a CIAP-2 segue o CID-10.
+      expect(ids[:returned]["requests"].sole).to include("authorization_kind" => "apac", "cid10" => nil, "ciap2" => nil, "justification" => nil)
       expect(ids[:review]["events"].map { |event| event["status"] }).to include("review_denied")
       expect(ids[:aih_detail]["events"].find { |event| event["status"] == "review_denied" }["reason"]).to eq(secrecy::REVIEW_REASON)
       expect(ids[:export]).to include("apacs" => 1)

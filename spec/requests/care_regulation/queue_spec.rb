@@ -207,22 +207,25 @@ end
 RSpec.describe "Regulação — fila do regulador com pedido por laudo (26b, Q62)", type: :request do
   let!(:city) { apac_city! }
 
-  it "o item apac vem com cid10 e justification nulos; o item bpa traz os dois; o detalhe do laudo traz os dois" do
+  # Q72: a CIAP-2 segue o CID-10 (nula no item por laudo; o BPA e o detalhe mantêm).
+  it "o item apac vem com cid10, ciap2 e justification nulos; o item bpa traz os três; o detalhe do laudo traz os três" do
     laudo = laudo_request!(kind: "apac", code: "0305010107")
+    laudo.update!(ciap2: "K86")
     bpa = regulation_request!
+    bpa.update!(ciap2: "K86")
     sign_in_as(apac_regulator!)
 
     get "/regulation/requests"
     expect(response).to have_http_status(:ok)
     items = json_body["requests"].index_by { |item| item["id"] }
-    expect(items.fetch(laudo.id)).to include("authorization_kind" => "apac", "cid10" => nil, "justification" => nil)
+    expect(items.fetch(laudo.id)).to include("authorization_kind" => "apac", "cid10" => nil, "ciap2" => nil, "justification" => nil)
     expect(items.fetch(laudo.id).keys).to eq(items.fetch(bpa.id).keys)
-    expect(items.fetch(bpa.id)).to include("cid10" => bpa.cid10, "justification" => bpa.justification)
+    expect(items.fetch(bpa.id)).to include("cid10" => bpa.cid10, "ciap2" => "K86", "justification" => bpa.justification)
     expect(bpa.cid10).to be_present
     expect(response.body).not_to include(laudo.justification)
 
     get "/regulation/requests/#{laudo.id}"
-    expect(json_body).to include("cid10" => laudo.cid10, "justification" => laudo.justification)
+    expect(json_body).to include("cid10" => laudo.cid10, "ciap2" => "K86", "justification" => laudo.justification)
   end
 end
 

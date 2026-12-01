@@ -143,10 +143,12 @@ RSpec.describe "Regulação — guia do pedido por laudo (26b, Q66)", type: :req
   def pdf_text = PDF::Reader.new(StringIO.new(response.body)).pages.map(&:text).join(" ").gsub(/\s+/, " ")
 
   it "apac, oci e aih: sem CID-10 nem justificativa, para a autora e a colega; o bpa traz os dois" do
+    # Q72: a CIAP-2 segue o CID-10 na guia do pedido por laudo.
     laudos = { "apac" => "0305010107", "oci" => "0901010014", "aih" => "0407030026" }.map do |kind, code|
-      laudo_request!(kind: kind, code: code, unit: unit, doctor: author)
+      laudo_request!(kind: kind, code: code, unit: unit, doctor: author).tap { |r| r.update!(ciap2: "K86") }
     end
     bpa = regulation_request!(unit: unit, doctor: author, justification: "Justificativa-do-bpa com os exames anexados")
+    bpa.update!(ciap2: "K86")
 
     [ author, doctor!(unit) ].each do |reader|
       sign_in_as(reader)
@@ -154,11 +156,11 @@ RSpec.describe "Regulação — guia do pedido por laudo (26b, Q66)", type: :req
         get "/regulation/requests/#{request.id}/guide.pdf"
         expect(response).to have_http_status(:ok)
         expect(pdf_text).to include("Guia de encaminhamento", request.target_code)
-        expect(pdf_text).not_to include("CID-10", "I10", "Justificativa", request.justification)
+        expect(pdf_text).not_to include("CID-10", "I10", "CIAP-2", "K86", "Justificativa", request.justification)
       end
       get "/regulation/requests/#{bpa.id}/guide.pdf"
       expect(response).to have_http_status(:ok)
-      expect(pdf_text).to include("CID-10: I10", "Justificativa", "Justificativa-do-bpa com os exames anexados")
+      expect(pdf_text).to include("CID-10: I10", "CIAP-2: K86", "Justificativa", "Justificativa-do-bpa com os exames anexados")
     end
   end
 end
