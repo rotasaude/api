@@ -10,8 +10,10 @@
 # a paginação.
 # Módulo 26b (Q25, Q62 b): o `laudo`, o `cid10` e a `justification` do pedido
 # por laudo vêm só nas linhas em que o usuário atual lê o laudo
-# (RegulationRequest#laudo_reader?: quem pediu) — o complemento lê dali; a
-# colega da mesma unidade vê a linha sem os três. O BPA do 26a não muda.
+# (RegulationRequest#laudo_reader?: quem pediu OU o regulador; Q64) — o
+# complemento lê dali; a colega da mesma unidade vê a linha sem os três (e sem
+# o reason do andamento do complemento, que é a justificativa). O BPA do 26a
+# não muda.
 module CareRegulation
   class ReturnedController < BaseController
     before_action { forbid unless Current.user.has_role?("health_professional") }

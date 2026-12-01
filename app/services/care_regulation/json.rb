@@ -13,8 +13,9 @@ module CareRegulation
     # (código SIGTAP, sem dado clínico), na OCI o `oci` (encerramento, Task
     # 11) e, só com `laudo: true`, o `laudo`
     # (nulo no BPA). `laudo: true` só na lista da consulta da autora, no
-    # detalhe do regulador, na resposta das decisões e nos devolvidos de quem
-    # pediu (Q25). A fila (list_item) nunca traz o laudo.
+    # detalhe do regulador, na resposta das decisões e, nos devolvidos e no
+    # complemento, a quem lê o laudo (RegulationRequest#laudo_reader?: quem
+    # pediu OU o regulador; Q25, Q64). A fila (list_item) nunca traz o laudo.
     # Q38: `review_reason: true` no detalhe do regulador (GET
     # /regulation/requests/:id) e nas respostas das decisões do regulador: o
     # motivo do `review_denied` aparece como os do 26a. Escondido (nulo) só na
