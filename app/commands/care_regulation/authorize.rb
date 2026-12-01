@@ -169,6 +169,13 @@ module CareRegulation
       return terms if terms.is_a?(Result)
       return Result.fail(:settings_missing) if terms.numbered? && !billing[:uf_ready]
 
+      # Ordem das travas: linha → reserva aqui; o Reservations.move! trava
+      # reserva → linha. Não há ciclo: a reserva viva é deste pedido, e toda
+      # trava de reserva (aqui, no move!, no release! e no transfer!) é tomada
+      # com o pedido dela já travado (Decide::LOCK) — quem segura a linha L e
+      # espera a reserva R do pedido P também segura P, então ninguém com R
+      # pode estar esperando L. Alinhar a ordem não muda nada e mexe em dois
+      # caminhos que já funcionam.
       line = Regulation::AuthorizationTerms.line(terms, offer.care_provider, lock: true)
       live = Regulation::Reservations.live_for(request).lock.first
       override = nil

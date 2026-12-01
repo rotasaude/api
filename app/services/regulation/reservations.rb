@@ -20,7 +20,11 @@
 # recálculo), a antiga com moved_to_reservation_id. Sem linha ou sem saldo a
 # viva fica onde está (o Json.authorization mostra reservation_mismatch).
 # Trava: o chamador já travou o pedido (→ solicitado); aqui a reserva e a
-# linha, nessa ordem (pedido → solicitado → linha).
+# linha, nessa ordem (pedido → solicitado → reserva → linha). O
+# CareRegulation::Authorize trava linha → reserva; sem ciclo, porque toda
+# trava de reserva vem depois da trava do pedido dono dela (a reserva viva é
+# de um pedido só): quem espera a reserva de P já segura P, e nenhum outro
+# processo segura a reserva de P sem segurar P.
 #
 # Eventos só com ids: fpo_reservation.created e fpo_reservation.released
 # (fpo_reservation_id, regulation_authorization_id); fpo_reservation.moved

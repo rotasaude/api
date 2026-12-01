@@ -18,8 +18,10 @@
 # versão MAIS NOVA da remessa de cada OUTRA competência da unidade, anterior
 # ou posterior. As autorizações delas não entram; as unidades delas contam
 # como usadas. Versões anteriores da própria competência não contam (a
-# regeração a refaz). Invariante: nenhuma APAC e nenhum realizado em duas
-# remessas vigentes (a versão mais nova de cada competência). Toda APAC que
+# regeração a refaz). Invariante (Q61): nenhuma APAC e nenhuma UNIDADE de um
+# realizado em duas remessas vigentes (a versão mais nova de cada
+# competência) — o realizado de quantidade n pode repartir as unidades entre
+# APACs de remessas diferentes. Toda APAC que
 # entra tem ao menos um realizado contado (o principal da APAC única; um
 # secundário na OCI — sem ele, oci_without_secondary), logo ao menos uma
 # ligação. A ligação é o retrato do dia: o cancelamento posterior do
