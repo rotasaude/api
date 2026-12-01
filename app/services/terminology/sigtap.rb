@@ -15,12 +15,17 @@ module Terminology
       scope.order(version: :desc).first
     end
 
-    # A release em vigor num instante (módulo 26b, Q56): a de release_for na
-    # competência do instante (fuso da cidade), entre as já ativadas até ele.
-    # Determinística para um instante passado: release ativada depois não conta.
+    # A release em vigor num instante (módulo 26b, Q56/Q57; só para o instante
+    # do ato do laudo): a da maior competência até a do instante (fuso da
+    # cidade) e, nela, a ativada por último até o instante — inclusive a que
+    # uma republicação da competência tornou `superseded` depois (o Import não
+    # apaga). Determinística para um instante passado: release ativada depois
+    # não conta, e a republicação não muda o que valia. As demais leituras da
+    # SIGTAP (release_for: faturamento, APAC, LaudoRules de hoje) seguem só nas ativas.
     def release_in_force(at)
-      TerminologyRelease.active.where(kind: "sigtap").where("version <= ?", at.in_time_zone.strftime("%Y%m"))
-                        .where("activated_at <= ?", at).order(version: :desc).first
+      TerminologyRelease.where(kind: "sigtap", status: %w[active superseded])
+                        .where("version <= ?", at.in_time_zone.strftime("%Y%m")).where("activated_at <= ?", at)
+                        .order(version: :desc, activated_at: :desc).first
     end
 
     def compatible?(code, competence:, cbo: nil, age_months: nil, sex: nil, cid: nil)

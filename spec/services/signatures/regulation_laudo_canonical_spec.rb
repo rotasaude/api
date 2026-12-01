@@ -126,6 +126,28 @@ RSpec.describe "Assinatura do laudo de regulação (rotasaude.regulation_laudo.v
     expect(Signatures::Canonical.regulation_laudo(RegulationLaudo.find(laudo.id)).json).to eq(before.json)
   end
 
+  it "republicação da competência do ato (a anterior vira superseded): canônico e PDF não assinado ficam iguais (fix 2)" do
+    linked_certificate!(doctor, leaf: fake_psc.leaf(SignatureHelpers::DOCTOR_CPF))
+    laudo = laudo_of("apac", "0305010107") # promovido em 10/nov, na 202611
+    expect(laudo_requests.find_by!(document_id: laudo.id).status).to eq("pending")
+    before = Signatures::Canonical.regulation_laudo(laudo)
+    expect(before.document.dig("request", "procedures", 0))
+      .to include("competence" => "202611", "label" => "HEMODIALISE (MAXIMO 3 SESSOES POR SEMANA)")
+    pdf_text = ->(record) { PDF::Reader.new(StringIO.new(Regulation::LaudoPdf.call(record))).pages.map(&:text).join(" ").gsub(/\s+/, " ") }
+    text_before = pdf_text.call(laudo)
+
+    # Republicação da 202611 como no Terminology::Import.activate!: a anterior
+    # vira superseded e a nova entra com activated_at = agora, com outro nome.
+    travel_to Time.zone.local(2026, 11, 20, 10, 0)
+    TerminologyRelease.active.find_by!(kind: "sigtap", version: "202611").update!(status: "superseded")
+    apac_release!("202611", procedures: { "0305010107" => [ "HEMODIALISE REPUBLICADA", %w[06] ] })
+
+    reloaded = RegulationLaudo.find(laudo.id)
+    expect(Signatures::Canonical.regulation_laudo(reloaded).json).to eq(before.json)
+    expect(pdf_text.call(reloaded)).to eq(text_before)
+    expect(text_before).to include("HEMODIALISE (MAXIMO 3 SESSOES POR SEMANA)")
+  end
+
   describe "Q57: o complemento do laudo não assinado é um ato (SIGTAP de hoje)" do
     def returned_laudo!(**opts)
       request = laudo_request!(kind: "apac", code: "0305010107", unit: unit, doctor: doctor, **opts)
