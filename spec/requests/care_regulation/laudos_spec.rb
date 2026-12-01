@@ -189,6 +189,27 @@ RSpec.describe "Regulação — laudo em PDF", type: :request do
         expect(response).to have_http_status(:ok)
         expect(json_body.dig("laudo", "signed_at")).to eq(signature.signed_at.iso8601)
       end
+
+      it "traz signed_at na lista da própria consulta e nos devolvidos (leitor do laudo)" do
+        signer = signer_doctor!(unit)
+        linked_certificate!(signer, leaf: fake_psc.leaf(SignatureHelpers::DOCTOR_CPF))
+        request = laudo_request!(kind: "apac", code: "0305010107", unit: unit, doctor: signer)
+        signature = sign_document!(request.laudo, author: signer)
+        expected = signature.signed_at.iso8601
+
+        sign_in_as(signer)
+        get "/attendance/consultations/#{request.consultation_id}/regulation_requests"
+        expect(response).to have_http_status(:ok)
+        expect(json_body["requests"].map { |r| r.dig("laudo", "signed_at") }).to eq([ expected ])
+
+        returned = CareRegulation::Decide.call(request: request.reload, decision: "return", reason: "Falta o exame anterior",
+                                               version: request.version, by: apac_regulator!)
+        expect(returned).to be_ok
+        sign_in_as(signer)
+        get "/regulation/returned", params: { unit_id: unit.id }
+        expect(response).to have_http_status(:ok)
+        expect(json_body["requests"].map { |r| r.dig("laudo", "signed_at") }).to eq([ expected ])
+      end
     end
   end
 end
