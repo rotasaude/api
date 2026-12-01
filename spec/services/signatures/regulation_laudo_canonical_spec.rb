@@ -126,6 +126,66 @@ RSpec.describe "Assinatura do laudo de regulação (rotasaude.regulation_laudo.v
     expect(Signatures::Canonical.regulation_laudo(RegulationLaudo.find(laudo.id)).json).to eq(before.json)
   end
 
+  describe "Q57: o complemento do laudo não assinado é um ato (SIGTAP de hoje)" do
+    def returned_laudo!(**opts)
+      request = laudo_request!(kind: "apac", code: "0305010107", unit: unit, doctor: doctor, **opts)
+      result = CareRegulation::Decide.call(request: request, decision: "return", reason: "Falta o exame anterior",
+                                           version: request.version, by: apac_regulator!)
+      raise "devolução recusada: #{result.reason}" if result.failure?
+
+      request.reload
+    end
+
+    def complement(request, **attrs)
+      CareRegulation::Complement.call(request: request, attrs: { "justification" => "Exame anterior anexado ao prontuário" }
+                                        .merge(attrs.transform_keys(&:to_s)), version: request.version, by: doctor)
+    end
+
+    let(:principal) { { "sigtap_code" => "0305010107", "role" => "principal", "quantity" => 1 } }
+
+    it "depois da carga, código só na release nova é aceito e o canônico passa à competência nova" do
+      request = returned_laudo!
+      expect(Signatures::Canonical.regulation_laudo(request.laudo).document.dig("request", "procedures", 0, "competence")).to eq("202611")
+
+      travel_to Time.zone.local(2026, 12, 2, 10, 0)
+      apac_release!("202612", procedures: { "0305010107" => [ "HEMODIALISE DE DEZEMBRO", %w[06] ],
+                                            "0202010999" => [ "EXAME SO EM DEZEMBRO", %w[07] ] },
+                              compatibilities: [ [ "0305010107", "06", "0202010999", "07", "1" ] ])
+      result = complement(request, procedures: [ principal, { "sigtap_code" => "0202010999", "role" => "secondary", "quantity" => 1 } ])
+      expect(result).to be_ok
+      laudo = RegulationLaudo.find(request.laudo.id)
+      expect(laudo.version).to eq(2)
+      expect(Signatures::Canonical.regulation_laudo(laudo).document.dig("request", "procedures")).to eq([
+        { "sigtap_code" => "0305010107", "competence" => "202612", "label" => "HEMODIALISE DE DEZEMBRO", "role" => "principal", "quantity" => 1 },
+        { "sigtap_code" => "0202010999", "competence" => "202612", "label" => "EXAME SO EM DEZEMBRO", "role" => "secondary", "quantity" => 1 }
+      ])
+    end
+
+    it "complemento sem mudança também é ato: o canônico passa à release de hoje (uma release por canônico)" do
+      request = returned_laudo!
+      travel_to Time.zone.local(2026, 12, 2, 10, 0)
+      apac_release!("202612", procedures: { "0305010107" => [ "HEMODIALISE DE DEZEMBRO", %w[06] ] })
+      expect(complement(request)).to be_ok
+      laudo = RegulationLaudo.find(request.laudo.id)
+      expect(laudo.version).to eq(1)
+      expect(Signatures::Canonical.regulation_laudo(laudo).document.dig("request", "procedures", 0))
+        .to include("competence" => "202612", "label" => "HEMODIALISE DE DEZEMBRO")
+    end
+
+    it "código que saiu da release de hoje é recusado no complemento" do
+      secondary = { "sigtap_code" => "0202010503", "role" => "secondary", "quantity" => 1 }
+      request = returned_laudo!(procedures: [ principal, secondary ])
+      travel_to Time.zone.local(2026, 12, 2, 10, 0)
+      # A 202612 não tem mais a compatibilidade da hemodiálise com a 0202010503.
+      apac_release!("202612", procedures: { "0305010107" => [ "HEMODIALISE DE DEZEMBRO", %w[06] ] })
+      result = complement(request)
+      expect([ result.reason, result.details ]).to eq([ :incompatible_secondary, { path: "procedures[1]" } ])
+      expect(request.reload.status).to eq("returned")
+      expect(Signatures::Canonical.regulation_laudo(RegulationLaudo.find(request.laudo.id)).document.dig("request", "procedures", 0, "competence"))
+        .to eq("202611")
+    end
+  end
+
   it "rascunho não se assina (Canonical::Invalid, sem o texto)" do
     consultation = started_consultation!(unit: unit, doctor: doctor, citizen: regulation_patient!(exam_seq!).last)
     attrs = { "type" => "procedure", "target_code" => "0305010107", "authorization_kind" => "apac", "cid10" => "I10",

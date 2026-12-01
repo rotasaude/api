@@ -10,19 +10,19 @@ module Regulation
     module_function
 
     # values: Result#payload do LaudoRules ({ laudo:, procedures: }). -> RegulationLaudo
-    def call(request:, values:)
+    # now: o instante do ato (Q57: o updated_at do laudo fixa a SIGTAP do canônico, RegulationLaudo#act_at).
+    def call(request:, values:, now: Time.current)
       laudo = RegulationLaudo.find_by(regulation_request_id: request.id)
       fields = values.fetch(:laudo).slice(:clinical_summary, :cid_secondary, :findings, :character, :clinic)
                      .merge(cid_principal: request.cid10)
       if laudo
-        laudo.update!(fields.merge(version: laudo.version + 1))
+        laudo.update!(fields.merge(version: laudo.version + 1, updated_at: now))
       else
-        laudo = RegulationLaudo.create!(fields.merge(regulation_request_id: request.id))
+        laudo = RegulationLaudo.create!(fields.merge(regulation_request_id: request.id, created_at: now, updated_at: now))
       end
 
       RegulationRequestedProcedure.where(regulation_request_id: request.id).delete_all
       # A ordem da lista (created_at, id) é a enviada, mesmo com o relógio parado: 1 µs entre as linhas.
-      now = Time.current
       values.fetch(:procedures).each_with_index do |item, index|
         RegulationRequestedProcedure.create!(item.slice(:sigtap_code, :role, :quantity)
                                                  .merge(regulation_request_id: request.id, created_at: now + Rational(index, 1_000_000)))
