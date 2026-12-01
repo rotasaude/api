@@ -14,7 +14,9 @@
 # Numa transação, com a unidade travada (FOR NO KEY UPDATE: serializa duas
 # gerações da mesma unidade), versão = última da (unidade, competência) + 1; o
 # arquivo (Regulation::ApacFile) cifrado com a chave da cidade, o SHA-256 dos
-# bytes e o LAYOUT_VERSION. Só acréscimo (trigger). Publica
+# bytes e o LAYOUT_VERSION; na mesma transação, as ligações do que cada APAC
+# contou (ApacExportLink, Q52: só INSERT, ids e unidades). Só acréscimo
+# (trigger). Publica
 # apac_export.generated (apac_export_id, user_id). O conteúdo nunca em log,
 # evento nem Result.
 module Regulation
@@ -52,6 +54,7 @@ module Regulation
         export = ApacExport.create!(health_unit: unit, competence: competence, file: built.bytes.dup.force_encoding(Encoding::UTF_8),
                                     sha256: Digest::SHA256.hexdigest(built.bytes), layout_version: ApacFile::LAYOUT_VERSION,
                                     apacs: built.apacs, version: version, generated_by_user: by, generated_at: now)
+        ApacExportLink.insert_all!(selection.links.map { |link| link.merge(apac_export_id: export.id) }) if selection.links.any?
         DomainEvents.publish("apac_export.generated", apac_export_id: export.id, user_id: by.id)
         Result.ok(export: export, amount_cents: built.amount_cents, skipped: skipped)
       end

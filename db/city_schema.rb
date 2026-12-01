@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_01_900001) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_01_900002) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "citext"
@@ -93,6 +93,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_900001) do
     t.check_constraint "status::text = ANY (ARRAY['active'::text, 'deceased'::text, 'missing'::text, 'transferred'::text])", name: "ck_animals_status"
     t.check_constraint "tutor_patient_id IS NULL OR community = false", name: "ck_animals_tutor"
     t.check_constraint "version >= 1", name: "ck_animals_version"
+  end
+
+  create_table "apac_export_links", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "apac_export_id", null: false
+    t.uuid "performed_procedure_id", null: false
+    t.uuid "regulation_authorization_id", null: false
+    t.integer "units", null: false
+    t.index ["apac_export_id", "regulation_authorization_id", "performed_procedure_id"], name: "idx_apac_export_links_unique", unique: true
+    t.index ["performed_procedure_id"], name: "index_apac_export_links_on_performed_procedure_id"
+    t.index ["regulation_authorization_id"], name: "index_apac_export_links_on_regulation_authorization_id"
+    t.check_constraint "units >= 1", name: "ck_apac_export_links_units"
   end
 
   create_table "apac_exports", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -6266,6 +6277,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_900001) do
   add_foreign_key "animals", "households"
   add_foreign_key "animals", "patients", column: "tutor_patient_id"
   add_foreign_key "animals", "users", column: "created_by_user_id"
+  add_foreign_key "apac_export_links", "apac_exports"
+  add_foreign_key "apac_export_links", "performed_procedures"
+  add_foreign_key "apac_export_links", "regulation_authorizations"
   add_foreign_key "apac_exports", "health_units"
   add_foreign_key "apac_exports", "users", column: "generated_by_user_id"
   add_foreign_key "appointment_notices", "appointments"
