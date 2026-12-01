@@ -87,10 +87,24 @@ module Regulation
       (principal&.performed_at || performed.map(&:performed_at).max).strftime("%Y%m")
     end
 
+    # Pedido por laudo em andamento: LINKABLE_STATUSES e OCI não encerrada
+    # (Task 11: também a marca à mão, o encerramento e a lista da OCI).
+    def open_request?(request)
+      ApacCatalog::LAUDO_KINDS.include?(request.authorization_kind) && LINKABLE_STATUSES.include?(request.status) &&
+        request.oci_outcome.nil?
+    end
+
+    # A autorização vigente viva (issued ou awaiting_review, com início de
+    # validade) | nil. Lê o que estiver carregado em request.authorizations.
+    def live_authorization(request)
+      current = request.current_authorization
+      current if current && LINKABLE_STAGES.include?(current.stage) && current.valid_from_competence
+    end
+
     # A autorização vigente do pedido, se ela casa com o estabelecimento e a data.
     def authorization_for(request, establishment, performed_on)
-      current = request.current_authorization
-      return nil unless current && LINKABLE_STAGES.include?(current.stage) && current.valid_from_competence
+      current = live_authorization(request)
+      return nil unless current
 
       provider = current.care_offer.care_provider
       return nil unless provider.kind == "own" && provider.health_unit_id == establishment.id

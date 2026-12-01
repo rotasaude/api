@@ -219,10 +219,10 @@ RSpec.describe Regulation::ReviewAuthorization, type: :model do
       number_range!(kind: "apac", fifth_digit: "7")
     end
 
-    def oci_awaiting!
-      request = laudo_request!(kind: "oci", code: "0901010014")
-      offer = CareOffer.find_by(care_provider: own, target_code: "0901010014") ||
-              offer!(provider: own, target_type: "procedure", target_code: "0901010014", month: Date.new(2026, 11, 1), quantity: 10)
+    def oci_awaiting!(citizen: nil, month: Date.new(2026, 11, 1))
+      request = laudo_request!(kind: "oci", code: "0901010014", citizen: citizen)
+      offer = CareOffer.find_by(care_provider: own, target_code: "0901010014", month: month) ||
+              offer!(provider: own, target_type: "procedure", target_code: "0901010014", month: month, quantity: 10)
       result = CareRegulation::Authorize.call(request: request, offer_id: offer.id, version: request.version, by: regulator, apac: true)
       raise "autorização recusada: #{result.reason}" if result.failure?
 
@@ -278,6 +278,28 @@ RSpec.describe Regulation::ReviewAuthorization, type: :model do
       expect(loose).to have_attributes(regulation_authorization_id: nil, blocking_reasons: %w[oci_secondary_active])
       expect(review(authorization, "deny", request: request, reason: reason)).to be_ok
       expect(loose.reload).to have_attributes(billable: true, blocking_reasons: [])
+    end
+
+    # Task 11 (ruling do controlador): a negativa recalcula todo realizado do
+    # paciente com o código dos secundários, em competência aberta — a
+    # simulação de vagas move vagas entre validades. A (nov–dez) e B
+    # (dez–jan), qtd 1 cada: P1 (5/12) ocupa A, P2 (5/1) ocupa B. Negada A,
+    # P1 passa a B e P2 (fora da validade de A) vira BPA-I.
+    it "duas OCIs com validades em parte sobrepostas: negar A recalcula o realizado fora da validade de A" do
+      first_request, first_authorization = oci_awaiting!
+      citizen = Citizen.find_by!(patient_id: first_request.patient_id)
+      travel_to(now + 1.minute) # A pedida antes: a ligação vai ao pedido mais antigo
+      _second_request, second_authorization = oci_awaiting!(citizen: citizen, month: Date.new(2026, 12, 1))
+      expect(second_authorization).to have_attributes(valid_from_competence: "202612", valid_until_competence: "202701")
+
+      p1 = record!(first_request, "0301010072", on: Date.new(2026, 12, 5))
+      p2 = record!(first_request, "0301010072", on: Date.new(2027, 1, 5))
+      expect([ p1.regulation_authorization_id, p2.regulation_authorization_id ]).to eq([ first_authorization.id, second_authorization.id ])
+      expect([ p1, p2 ].map { |p| p.blocking_reasons.include?("oci_secondary_active") }).to eq([ true, true ])
+
+      expect(review(first_authorization, "deny", request: first_request, reason: reason)).to be_ok
+      expect(p1.reload.blocking_reasons).to include("oci_secondary_active")
+      expect(p2.reload).to have_attributes(billable: true, blocking_reasons: [])
     end
 
     it "emitida (issue) não recalcula: o secundário segue em andamento" do

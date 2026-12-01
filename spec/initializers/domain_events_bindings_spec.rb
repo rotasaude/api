@@ -345,6 +345,15 @@ RSpec.describe "regulation apac bindings (26b)" do
     expect(DomainEvents.registry.keys).not_to include("regulation_request.review_denied")
     expect(DomainEvents.registry["regulation_authorization.review_denied"]).to eq([])
   end
+
+  # Task 11 (Q7): o encerramento da OCI não muda a situação do pedido — só
+  # oci.closed (regulation_request_id, user_id), sem consumidor; nunca um
+  # evento de pedido (o envio à RNDS não o segue).
+  it "oci.closed sem consumidor; nenhum regulation_request.oci_closed" do
+    expect(DomainEvents.registry["oci.closed"]).to eq([])
+    expect(DomainEvents.registry.keys.grep(/\Aregulation_request\.oci/)).to be_empty
+    expect(CareRegulation::Transition::EVENTS).not_to include("oci_closed")
+  end
 end
 
 # Módulo 28 (ADR 0046): administração da saúde bucal, consulta odontológica

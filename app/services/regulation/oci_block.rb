@@ -102,8 +102,7 @@ module Regulation
       end
     end
 
-    # As datas da validade (competências AAAAMM) | nil sem início. Pública:
-    # a negativa da revisão recalcula os realizados nela.
+    # As datas da validade (competências AAAAMM) | nil sem início.
     def window(authorization)
       from = authorization.valid_from_competence
       return nil unless from
