@@ -10,6 +10,9 @@
 # solicitante (nome profissional, CBO, unidade) e autorização (prestador, mês,
 # agendamento) ou a situação. Rascunho sai com a marca "RASCUNHO — sem
 # validade" (a rota não o serve). Nada vai a log.
+# Módulo 26b (Q66 b): no pedido por laudo (`apac`, `oci`, `aih`) a guia sai
+# sem o CID-10 e sem a justificativa — os dados clínicos vão no laudo, que o
+# solicitante ou o regulador imprime (Regulation::LaudoPdf). O `bpa` não muda.
 require "prawn"
 
 module CareRegulation
@@ -81,11 +84,14 @@ module CareRegulation
       section(pdf, "Pedido")
       field(pdf, "Tipo", TYPES.fetch(r.target_type, r.target_type))
       field(pdf, "Alvo", "#{r.target_code} — #{r.target_name}")
+      laudo = Regulation::ApacCatalog::LAUDO_KINDS.include?(r.authorization_kind)
       DIAGNOSES.each do |terminology, label|
+        next if laudo && terminology == "cid10" # Q66 (b)
+
         code = r.public_send(terminology)
         field(pdf, label, [ code, ClinicalTerms.find(terminology, code)&.label ].compact_blank.join(" — ")) if code.present?
       end
-      field(pdf, "Justificativa", r.justification)
+      field(pdf, "Justificativa", r.justification) unless laudo
       color = COLORS.fetch(r.effective_color, r.effective_color)
       field(pdf, "Prioridade", r.color ? color : "#{color} (sugerida, ainda não confirmada pela regulação)")
       field(pdf, "Prazo", date(r.due_on))

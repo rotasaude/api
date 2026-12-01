@@ -131,3 +131,34 @@ RSpec.describe "Regulação — guia de encaminhamento", type: :request do
     expect([ response.status, json_body ]).to eq([ 403, { "error" => "feature_disabled", "feature" => "care_regulation" } ])
   end
 end
+
+# Q66 (b): a guia do pedido `apac`, `oci` ou `aih` sai sem o CID-10 e sem a
+# justificativa, para os mesmos leitores de hoje (os dados clínicos vão no
+# laudo, que o solicitante ou o regulador imprime). A guia do `bpa` não muda.
+RSpec.describe "Regulação — guia do pedido por laudo (26b, Q66)", type: :request do
+  let!(:city) { apac_city! }
+  let(:unit) { create_unit("UBS Guia Laudo #{SecureRandom.hex(2)}") }
+  let(:author) { doctor!(unit) }
+
+  def pdf_text = PDF::Reader.new(StringIO.new(response.body)).pages.map(&:text).join(" ").gsub(/\s+/, " ")
+
+  it "apac, oci e aih: sem CID-10 nem justificativa, para a autora e a colega; o bpa traz os dois" do
+    laudos = { "apac" => "0305010107", "oci" => "0901010014", "aih" => "0407030026" }.map do |kind, code|
+      laudo_request!(kind: kind, code: code, unit: unit, doctor: author)
+    end
+    bpa = regulation_request!(unit: unit, doctor: author, justification: "Justificativa-do-bpa com os exames anexados")
+
+    [ author, doctor!(unit) ].each do |reader|
+      sign_in_as(reader)
+      laudos.each do |request|
+        get "/regulation/requests/#{request.id}/guide.pdf"
+        expect(response).to have_http_status(:ok)
+        expect(pdf_text).to include("Guia de encaminhamento", request.target_code)
+        expect(pdf_text).not_to include("CID-10", "I10", "Justificativa", request.justification)
+      end
+      get "/regulation/requests/#{bpa.id}/guide.pdf"
+      expect(response).to have_http_status(:ok)
+      expect(pdf_text).to include("CID-10: I10", "Justificativa", "Justificativa-do-bpa com os exames anexados")
+    end
+  end
+end
