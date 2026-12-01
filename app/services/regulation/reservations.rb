@@ -95,6 +95,14 @@ module Regulation
       line.amount_cents - FpoReservation.live.where(fpo_line_id: line.id).sum(:cents)
     end
 
+    # Os saldos de várias linhas numa consulta (listas; sem trava). -> { id da linha => cents }
+    def balances(lines)
+      return {} if lines.empty?
+
+      reserved = FpoReservation.live.where(fpo_line_id: lines.map(&:id)).group(:fpo_line_id).sum(:cents)
+      lines.to_h { |line| [ line.id, line.amount_cents - reserved.fetch(line.id, 0) ] }
+    end
+
     def publish(name, reservation)
       DomainEvents.publish(name, fpo_reservation_id: reservation.id,
                                  regulation_authorization_id: reservation.regulation_authorization_id)

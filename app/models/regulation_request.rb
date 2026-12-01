@@ -39,7 +39,10 @@ class RegulationRequest < ApplicationRecord
 
   # Q50/Q25 (26b): quem lê o laudo — o regulador (care_regulator) e quem pediu.
   # Única regra: a rota laudo.pdf e as rotas da assinatura gravada do laudo.
-  def laudo_reader?(user) = user.present? && (user.has_role?("care_regulator") || requester_user_id == user.id)
+  # `regulator:` (listas, onda final item 5): o papel já lido uma vez pela página; nil → lê aqui.
+  def laudo_reader?(user, regulator: nil)
+    user.present? && (requester_user_id == user.id || (regulator.nil? ? user.has_role?("care_regulator") : regulator))
+  end
 
   def effective_color = color || suggested_color
 

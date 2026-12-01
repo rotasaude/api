@@ -22,7 +22,9 @@ module CareRegulation
 
       today = Time.zone.today
       rows = RegulationRequest.where(consultation_id: @consultation.id).includes(*PRELOAD).order(:created_at, :id)
-      render json: { requests: rows.map { |row| Json.request(row, today: today, laudo: true) } }
+      rows = rows.to_a
+      batch = Json.batch(rows, today: today, procedures: true) # onda final (item 5)
+      render json: { requests: rows.map { |row| Json.request(row, today: today, laudo: true, batch: batch) } }
     end
 
     def create
