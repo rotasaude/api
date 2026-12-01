@@ -320,14 +320,97 @@ RSpec.describe "Pedido por laudo: promoção e complemento (26b)" do
       expect(request.requested_procedures.size).to eq(3)
     end
 
-    it "complemento de laudo assinado com outro cid10 → invalid_request path cid10; sem assinatura, troca" do
-      request = returned!
+    # Q35 (Task 15): com a assinatura do laudo CONCLUÍDA, o complemento não
+    # muda CID principal/secundário, resumo, achados, caráter, clínica nem
+    # procedimentos → 422 laudo_signed path laudo; só a justificativa do 26a.
+    # Pendente ou recusada: a regra da Task 5 (o pendente assina o laudo novo).
+    def laudo_signature!(request, status: "signed")
       SignatureRequest.create!(document_type: "RegulationLaudo", document_id: request.laudo.id, author_user_id: doctor.id,
-                               consultation_id: request.consultation_id, status: "signed", resolved_at: Time.current)
-      result = complement(request, cid10: "E119")
-      expect([ result.reason, result.details ]).to eq([ :invalid_request, { path: "cid10" } ])
-      expect(complement(request.reload, cid10: "I10")).to be_ok
+                               consultation_id: request.consultation_id, status: status,
+                               resolved_at: (Time.current if %w[signed returned_to_paper].include?(status)))
+    end
 
+    def expect_laudo_signed(request, **attrs)
+      before = [ request.laudo.reload.version, request.requested_procedures.reload.map(&:sigtap_code), request.cid10 ]
+      result = complement(request, **attrs)
+      expect([ result.reason, result.details ]).to eq([ :laudo_signed, { path: "laudo" } ])
+      request.reload
+      expect([ request.status, request.laudo.version, request.requested_procedures.map(&:sigtap_code), request.cid10 ])
+        .to eq([ "returned", *before ])
+    end
+
+    it "laudo assinado: outro CID principal (cid10) → laudo_signed" do
+      request = returned!
+      laudo_signature!(request)
+      expect_laudo_signed(request, cid10: "E119")
+    end
+
+    it "laudo assinado: outro CID secundário → laudo_signed" do
+      request = returned!
+      laudo_signature!(request)
+      expect_laudo_signed(request, laudo: { "clinical_summary" => "Nódulo de 2 cm no quadrante superior externo", "cid_secondary" => "E11" })
+    end
+
+    it "laudo assinado: outro resumo clínico → laudo_signed" do
+      request = returned!
+      laudo_signature!(request)
+      expect_laudo_signed(request, laudo: { "clinical_summary" => "Nódulo de 3 cm com retração de pele" })
+    end
+
+    it "laudo assinado: achados novos → laudo_signed" do
+      request = returned!
+      laudo_signature!(request)
+      expect_laudo_signed(request, laudo: { "clinical_summary" => "Nódulo de 2 cm no quadrante superior externo",
+                                            "findings" => "Mamografia BI-RADS 4" })
+    end
+
+    it "laudo assinado: outra clínica (AIH) → laudo_signed" do
+      request = returned!(aih_attrs)
+      laudo_signature!(request)
+      expect_laudo_signed(request, laudo: aih_attrs["laudo"].merge("clinic" => "03"))
+    end
+
+    it "laudo assinado: outro caráter (AIH) → laudo_signed" do
+      request = returned!(aih_attrs)
+      laudo_signature!(request)
+      expect_laudo_signed(request, laudo: aih_attrs["laudo"].merge("character" => "urgent"))
+    end
+
+    it "laudo assinado: outros procedimentos → laudo_signed" do
+      request = returned!
+      laudo_signature!(request)
+      expect_laudo_signed(request, procedures: [ principal("0901010014"), secondary("0205020097"), secondary("0301010307") ])
+    end
+
+    it "laudo assinado: só a justificativa muda; o laudo reenviado igual não sobe a versão" do
+      request = returned!
+      laudo_signature!(request)
+      result = complement(request, laudo: oci_attrs["laudo"], procedures: oci_attrs["procedures"], cid10: "I10")
+      expect(result).to be_ok
+      expect(request.reload).to have_attributes(status: "pending", justification: "Mamografia anterior anexada ao prontuário")
+      expect(request.laudo.version).to eq(1)
+    end
+
+    it "assinatura pendente: o complemento troca o laudo e o pedido pendente assina o laudo novo" do
+      request = returned!
+      signature = laudo_signature!(request, status: "pending")
+      result = complement(request, cid10: "E119", laudo: { "clinical_summary" => "Nódulo de 3 cm com retração de pele" })
+      expect(result).to be_ok
+      expect(request.reload.laudo).to have_attributes(version: 2, cid_principal: "E119", clinical_summary: "Nódulo de 3 cm com retração de pele")
+      expect(signature.reload.status).to eq("pending")
+      doctor.professional.update!(cpf: SignatureHelpers::DOCTOR_CPF) # o esquema exige o CPF do solicitante
+      expect(Signatures::Canonical.regulation_laudo(request.laudo).document["laudo"])
+        .to include("cid_principal" => "E119", "clinical_summary" => "Nódulo de 3 cm com retração de pele")
+    end
+
+    it "assinatura recusada (de volta ao papel): o complemento troca, como na Task 5" do
+      request = returned!
+      laudo_signature!(request, status: "returned_to_paper")
+      expect(complement(request, cid10: "E119")).to be_ok
+      expect(request.reload.laudo).to have_attributes(cid_principal: "E119", version: 2)
+    end
+
+    it "sem assinatura, o cid10 troca" do
       other = returned!
       expect(complement(other, cid10: "E119")).to be_ok
       expect(other.reload).to have_attributes(cid10: "E119")
