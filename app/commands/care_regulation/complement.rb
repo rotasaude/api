@@ -41,6 +41,11 @@
 #   pedido de assinatura é travado (FOR UPDATE, lock_timeout curto como o
 #   ReturnToPaper) antes da conferência: o laudo não muda entre o canônico
 #   assinado e a gravação; assinatura em curso → stale_version (409).
+# - Q67 (a): no pedido por laudo, só quem lê o laudo
+#   (RegulationRequest#laudo_reader?: quem pediu OU o regulador) complementa,
+#   e ainda passa na regra do 26a acima (vínculo na unidade, CBO); os outros
+#   recebem not_found (404, o mesmo corpo do pedido que não existe, Q50), sem
+#   nada conferido nem gravado. O BPA não muda;
 # - onda final (item 1): os procedimentos são regravados pelo código
 #   (Regulation::SaveLaudo) e o realizado mantém as marcas; tirar da lista o
 #   solicitado já realizado, ou trocar o papel dele, → 422
@@ -62,6 +67,11 @@ module CareRegulation
     # :laudo_signed | :procedure_already_performed)
     # Trava do pedido de assinatura do laudo esgotada (assinatura em curso) → :stale_version.
     def call(request:, attrs:, version:, by:)
+      # Q67 (a): o pedido por laudo só se complementa por quem lê o laudo; os
+      # outros recebem o not_found do pedido que não existe (Q50), antes de
+      # qualquer conferência do corpo.
+      return Result.fail(:not_found) if LaudoRequest.laudo_kind?(request.authorization_kind) && !request.laudo_reader?(by)
+
       attrs = shape(attrs)
       return attrs if attrs.is_a?(Result)
       return invalid("version") unless version.is_a?(Integer)
