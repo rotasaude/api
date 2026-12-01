@@ -52,9 +52,12 @@ RSpec.describe "Regulação — remessa APAC (26b)", type: :request do
                             cid10: nil, character: "elective", recorded_by: performer).reload
   end
 
-  def close!(request, outcome: "concluded", exit_reason: "1.1")
+  # Onda final (item 2): a OCI concluded ocupa vaga só até o encerramento, e o
+  # relógio parado em 10/11 tem realizados datados de 12 a 14/11 — o
+  # encerramento em novembro vai a 20/11 (depois deles; a competência não muda).
+  def close!(request, outcome: "concluded", exit_reason: "1.1", at: [ Time.current, Time.zone.local(2026, 11, 20, 10, 0) ].max)
     result = Regulation::CloseOci.call(request: request.reload, outcome: outcome, exit_reason: exit_reason, version: request.version,
-                                       by: regulator)
+                                       by: regulator, now: at)
     raise "encerramento recusado: #{result.reason}" if result.failure?
 
     request.reload

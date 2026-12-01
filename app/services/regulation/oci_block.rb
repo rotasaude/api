@@ -27,7 +27,11 @@
 #     simulação).
 # OCI ativa:
 #   - pedido `oci` não encerrado `not_concluded` (art. 15: o feito segue em
-#     BPA-I); `concluded` mantém o bloqueio;
+#     BPA-I); `concluded` mantém o bloqueio do que foi feito ATÉ o
+#     encerramento (onda final, item 2: a vaga termina no dia do
+#     oci_closed_at, no fuso da cidade; o realizado depois vai ao BPA-I, pois a
+#     remessa só leva a OCI na competência do encerramento). O
+#     Regulation::CloseOci recalcula os gravados (OciRecalculation);
 #   - autorização vigente (RegulationRequest#current_authorization) existe e
 #     não está `review_denied` (§5: "deny: os realizados viram BPA-I").
 # `blocks_new?` (Billing::Record, antes do INSERT: o novo entra depois dos
@@ -96,7 +100,7 @@ module Regulation
         current = row.regulation_request.current_authorization
         next unless current && current.stage != "review_denied"
 
-        range = window(current)
+        range = slot_window(row.regulation_request, current)
         provider = current.care_offer.care_provider
         range && [ row.quantity, range, row.id, provider.kind == "own" ? provider.health_unit_id : nil ]
       end
@@ -145,6 +149,18 @@ module Regulation
       end
     end
 
+    # A janela da vaga: a validade e, na OCI encerrada `concluded`, só até o
+    # dia do encerramento (fuso da cidade; onda final, item 2) — o realizado
+    # depois dele vai ao BPA-I. nil sem início ou com a janela vazia.
+    def slot_window(request, authorization)
+      range = window(authorization)
+      return range unless range && request.oci_outcome == "concluded" && request.oci_closed_at
+
+      closed_on = request.oci_closed_at.in_time_zone.to_date
+      last = range.end ? [ range.end, closed_on ].min : closed_on
+      last < range.begin ? nil : range.begin..last
+    end
+
     # As datas da validade (competências AAAAMM) | nil sem início.
     def window(authorization)
       from = authorization.valid_from_competence
@@ -155,6 +171,6 @@ module Regulation
       until_competence ? first..Date.strptime(until_competence, "%Y%m").end_of_month : first..
     end
 
-    private_class_method :slots, :recorded, :allocate, :assign
+    private_class_method :slots, :slot_window, :recorded, :allocate, :assign
   end
 end
