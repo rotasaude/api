@@ -21,10 +21,14 @@ module Signatures
     ADDENDUM_SCHEMA = "rotasaude.consultation_addendum.v1".freeze
     DOCUMENT_SCHEMA = "rotasaude.clinical_document.v1".freeze
     LAB_REPORT_SCHEMA = Lab::ReportContent::SCHEMA
+    # Módulo 26b (Task 15): esquema da clinical-v1.3.0 do contracts (ainda sem
+    # tag; SHA-256 preso em spec/services/signatures/canonical_vector_spec.rb).
+    LAUDO_SCHEMA = "rotasaude.regulation_laudo.v1".freeze
     SCHEMA_FILES = { CONSULTATION_SCHEMA => Rails.root.join("config/clinical/consultation-v1.json"),
                      ADDENDUM_SCHEMA => Rails.root.join("config/clinical/consultation-addendum-v1.json"),
                      DOCUMENT_SCHEMA => Rails.root.join("config/clinical/clinical-document-v1.json"),
-                     LAB_REPORT_SCHEMA => Lab::ReportContent::SCHEMA_PATH }.freeze
+                     LAB_REPORT_SCHEMA => Lab::ReportContent::SCHEMA_PATH,
+                     LAUDO_SCHEMA => Rails.root.join("config/clinical/regulation-laudo-v1.json") }.freeze
 
     class Invalid < StandardError; end
 
@@ -41,6 +45,7 @@ module Signatures
       when ConsultationAddendum then addendum(document)
       when ClinicalDocument then clinical_document(document)
       when LabReport then lab_report(document)
+      when RegulationLaudo then regulation_laudo(document)
       else raise ArgumentError, "documento fora do catálogo"
       end
     end
@@ -102,6 +107,44 @@ module Signatures
       built(LAB_REPORT_SCHEMA, report.content_data).tap do |canonical|
         # O que se assina é exatamente o que foi congelado (nunca um laudo regerado).
         raise Invalid, "content_mismatch" unless canonical.sha256 == report.content_sha256
+      end
+    end
+
+    # Módulo 26b (Task 15; contrato §3; esquema regulation-laudo-v1): o laudo do
+    # pedido por laudo já promovido (o rascunho nunca se assina). Cabeçalho do
+    # solicitante (unidade solicitante, o profissional e o CBO do pedido, o
+    # paciente); `request` com os procedimentos na forma de laudo_procedures;
+    # `laudo` com o texto (findings e cid_secondary vazios = null); character e
+    # clinic só na AIH (chave ausente nas demais). Paciente sem CPF não passa no
+    # esquema (Q12: nem se abre o pedido; o laudo sai impresso).
+    def regulation_laudo(laudo)
+      request = laudo.regulation_request
+      raise Invalid, "not_signable" if request.status == "draft" || request.requested_at.nil?
+
+      head = header_for(unit: request.requester_unit, author: request.requester_user, cbo_code: request.requester_cbo,
+                        patient: request.patient)
+      body = { "id" => request.id, "authorization_kind" => request.authorization_kind, "requested_at" => time(request.requested_at),
+               "procedures" => laudo_procedures(request) }
+      content = { "clinical_summary" => text(laudo.clinical_summary), "cid_principal" => laudo.cid_principal,
+                  "cid_secondary" => text(laudo.cid_secondary), "findings" => text(laudo.findings) }
+      content.merge!("character" => laudo.character, "clinic" => laudo.clinic) if request.authorization_kind == "aih"
+      built(LAUDO_SCHEMA, head.merge("schema" => LAUDO_SCHEMA, "request" => body, "laudo" => content))
+    end
+
+    # Q51: o rótulo e a competência de cada procedimento são os da SIGTAP
+    # vigente no ATO — a release ativa da competência do requested_at (fuso da
+    # cidade), ou a última anterior (Terminology::Sigtap.release_for) —, nunca a
+    # release mais nova. O principal primeiro; depois a ordem gravada. Código sem
+    # rótulo na release sai com label nil (o esquema recusa; o PDF mostra "—").
+    # Também a fonte do Regulation::LaudoPdf (antes da assinatura).
+    def laudo_procedures(request)
+      release = request.requested_at && Terminology::Sigtap.release_for(request.requested_at.in_time_zone.strftime("%Y%m"))
+      rows = request.requested_procedures.to_a
+      names = release ? SigtapProcedure.where(release_id: release.id, code: rows.map(&:sigtap_code)).pluck(:code, :name).to_h : {}
+      principal, others = rows.partition { |row| row.role == "principal" }
+      (principal + others).map do |row|
+        { "sigtap_code" => row.sigtap_code, "competence" => release&.version, "label" => names[row.sigtap_code],
+          "role" => row.role, "quantity" => row.quantity }
       end
     end
 

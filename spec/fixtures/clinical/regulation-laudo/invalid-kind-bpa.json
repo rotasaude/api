@@ -1,0 +1,46 @@
+{
+  "schema": "rotasaude.regulation_laudo.v1",
+  "city": {
+    "ibge_code": "4106902",
+    "name": "Curitiba"
+  },
+  "unit": {
+    "cnes": "0015466",
+    "name": "UBS Ouvidor Pardinho"
+  },
+  "professional": {
+    "name": "Ana Beatriz Souza",
+    "cpf": "52998224725",
+    "cbo_code": "225142",
+    "council": {
+      "name": "CRM",
+      "state": "PR",
+      "registration_number": "45678"
+    }
+  },
+  "patient": {
+    "display_name": "Joana D'Arc Conceição",
+    "cpf": "39053344705",
+    "birth_date": "1961-03-14"
+  },
+  "request": {
+    "id": "3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b",
+    "authorization_kind": "bpa",
+    "requested_at": "2026-11-20T14:05:09Z",
+    "procedures": [
+      {
+        "sigtap_code": "0305010107",
+        "competence": "202611",
+        "label": "Tratamento de doença renal crônica",
+        "role": "principal",
+        "quantity": 12
+      }
+    ]
+  },
+  "laudo": {
+    "clinical_summary": "Paciente com doença renal crônica estágio 4, em acompanhamento na unidade.",
+    "cid_principal": "N184",
+    "cid_secondary": "E119",
+    "findings": "Creatinina 3,1 mg/dL."
+  }
+}

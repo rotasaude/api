@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_30_900001) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_01_900001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "citext"
@@ -4715,7 +4715,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_900001) do
     t.index ["last_verification"], name: "index_signatures_on_last_verification"
     t.index ["signature_request_id"], name: "index_signatures_on_signature_request_id", unique: true
     t.index ["signer_certificate_id"], name: "index_signatures_on_signer_certificate_id"
-    t.check_constraint "document_type::text = ANY (ARRAY['Consultation'::text, 'ConsultationAddendum'::text, 'ClinicalDocument'::text, 'LabReport'::text])", name: "ck_signatures_document_type"
+    t.check_constraint "document_type::text = ANY (ARRAY['Consultation'::text, 'ConsultationAddendum'::text, 'ClinicalDocument'::text, 'LabReport'::text, 'RegulationLaudo'::text])", name: "ck_signatures_document_type"
     t.check_constraint "last_verification::text = ANY (ARRAY['valid'::text, 'invalid'::text, 'indeterminate'::text])", name: "ck_signatures_verification"
     t.check_constraint "policy::text = ANY (ARRAY['AD-RB'::text, 'AD-RT'::text])", name: "ck_signatures_policy"
     t.check_constraint "provider::text = ANY (ARRAY['vidaas'::text, 'birdid'::text, 'safeid'::text, 'neoid'::text, 'remoteid'::text, 'simulated'::text])", name: "ck_signatures_provider"

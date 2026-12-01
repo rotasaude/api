@@ -1,0 +1,458 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rota-saude/schemas/clinical/regulation-laudo-v1.json",
+  "title": "rotasaude.regulation_laudo.v1",
+  "description": "JSON canônico do laudo de solicitação de APAC, OCI ou AIH (módulo 26b; ADR do 26b, número na execução). É o conteúdo que o api assina e fixa por SHA-256 quando o pedido é promovido a autorização. Mesmo cabeçalho e mesmas convenções de clinical-document-v1.json (UTC com segundos e 'Z', CPF/CNES/IBGE/CBO só dígitos, texto vazio null; campo que não se aplica ao caso é chave ausente). O número da autorização não entra: sai depois, na fila de regulação. unit é a unidade solicitante e professional é o solicitante, que assina. As relações que o esquema não alcança ficam com o api: request.id existir e pertencer ao paciente, a competência SIGTAP estar vigente, o procedimento ser compatível com a modalidade, o CID principal ser admitido pelo procedimento. Fechado (additionalProperties: false) porque o que não está no esquema não pode entrar no que se assina.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "city",
+    "unit",
+    "professional",
+    "patient",
+    "request",
+    "laudo"
+  ],
+  "properties": {
+    "schema": {
+      "const": "rotasaude.regulation_laudo.v1"
+    },
+    "city": {
+      "$ref": "#/$defs/city"
+    },
+    "unit": {
+      "$ref": "#/$defs/unit"
+    },
+    "professional": {
+      "$ref": "#/$defs/professional"
+    },
+    "patient": {
+      "$ref": "#/$defs/patient"
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "authorization_kind",
+        "requested_at",
+        "procedures"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "authorization_kind": {
+          "enum": [
+            "apac",
+            "oci",
+            "aih"
+          ]
+        },
+        "requested_at": {
+          "$ref": "#/$defs/utc_datetime"
+        },
+        "procedures": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 30,
+          "items": {
+            "$ref": "#/$defs/procedure"
+          },
+          "contains": {
+            "type": "object",
+            "properties": {
+              "role": {
+                "const": "principal"
+              }
+            },
+            "required": [
+              "role"
+            ]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        }
+      }
+    },
+    "laudo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "clinical_summary",
+        "cid_principal",
+        "cid_secondary",
+        "findings"
+      ],
+      "properties": {
+        "clinical_summary": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 4000
+        },
+        "cid_principal": {
+          "$ref": "#/$defs/cid10"
+        },
+        "cid_secondary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/cid10"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "findings": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 4000,
+          "description": "null quando vazio; nunca string vazia."
+        },
+        "character": {
+          "enum": [
+            "elective",
+            "urgent"
+          ],
+          "description": "Só em AIH; ausente nas demais modalidades."
+        },
+        "clinic": {
+          "type": "string",
+          "pattern": "^[0-9]{2}$",
+          "description": "Clínica do SIH; só em AIH; ausente nas demais modalidades."
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "request": {
+            "properties": {
+              "authorization_kind": {
+                "const": "aih"
+              }
+            },
+            "required": [
+              "authorization_kind"
+            ]
+          }
+        },
+        "required": [
+          "request"
+        ]
+      },
+      "then": {
+        "properties": {
+          "laudo": {
+            "required": [
+              "character",
+              "clinic"
+            ]
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "laudo": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "character"
+                  ]
+                },
+                {
+                  "required": [
+                    "clinic"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "request": {
+            "properties": {
+              "authorization_kind": {
+                "const": "oci"
+              }
+            },
+            "required": [
+              "authorization_kind"
+            ]
+          }
+        },
+        "required": [
+          "request"
+        ]
+      },
+      "then": {
+        "properties": {
+          "request": {
+            "properties": {
+              "procedures": {
+                "contains": {
+                  "type": "object",
+                  "properties": {
+                    "role": {
+                      "const": "principal"
+                    },
+                    "sigtap_code": {
+                      "pattern": "^09"
+                    }
+                  },
+                  "required": [
+                    "role"
+                  ]
+                },
+                "minContains": 1,
+                "allOf": [
+                  {
+                    "contains": {
+                      "type": "object",
+                      "properties": {
+                        "role": {
+                          "const": "secondary"
+                        }
+                      },
+                      "required": [
+                        "role"
+                      ]
+                    },
+                    "minContains": 2
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "request": {
+            "properties": {
+              "procedures": {
+                "contains": {
+                  "type": "object",
+                  "properties": {
+                    "role": {
+                      "const": "principal"
+                    },
+                    "sigtap_code": {
+                      "pattern": "^0[234]"
+                    }
+                  },
+                  "required": [
+                    "role"
+                  ]
+                },
+                "minContains": 1
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "utc_datetime": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+      "description": "ISO 8601 em UTC, com segundos, sem fração, com 'Z'."
+    },
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "cpf": {
+      "type": "string",
+      "pattern": "^[0-9]{11}$",
+      "description": "Só dígitos, sem máscara."
+    },
+    "city": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ibge_code",
+        "name"
+      ],
+      "properties": {
+        "ibge_code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9]{7}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "unit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cnes",
+        "name"
+      ],
+      "properties": {
+        "cnes": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9]{7}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "professional": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "cpf",
+        "cbo_code",
+        "council"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cpf": {
+          "$ref": "#/$defs/cpf"
+        },
+        "cbo_code": {
+          "type": "string",
+          "pattern": "^[0-9]{6}$"
+        },
+        "council": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "state",
+            "registration_number"
+          ],
+          "properties": {
+            "name": {
+              "enum": [
+                "CRM",
+                "COREN",
+                "CRO",
+                "CRF",
+                "CRP",
+                "CREFITO",
+                "CRN",
+                "CRFa",
+                "CRESS",
+                "CRBM",
+                "CREF",
+                "CRMV"
+              ]
+            },
+            "state": {
+              "type": "string",
+              "pattern": "^[A-Z]{2}$"
+            },
+            "registration_number": {
+              "type": "string",
+              "pattern": "^[0-9]{1,10}$"
+            }
+          }
+        }
+      }
+    },
+    "patient": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "display_name",
+        "cpf",
+        "birth_date"
+      ],
+      "properties": {
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "cpf": {
+          "$ref": "#/$defs/cpf"
+        },
+        "birth_date": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/date"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "cid10": {
+      "type": "string",
+      "pattern": "^[A-Z][0-9]{2}[0-9X]?$",
+      "description": "CID-10 sem ponto: letra, dois dígitos e, opcionalmente, um dígito ou X (I10, E119, A09X)."
+    },
+    "procedure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sigtap_code",
+        "competence",
+        "label",
+        "role",
+        "quantity"
+      ],
+      "properties": {
+        "sigtap_code": {
+          "type": "string",
+          "pattern": "^[0-9]{10}$"
+        },
+        "competence": {
+          "type": "string",
+          "pattern": "^[0-9]{4}(0[1-9]|1[0-2])$",
+          "description": "Competência SIGTAP (AAAAMM) da tabela de onde saiu o rótulo, vigente no ato."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "enum": [
+            "principal",
+            "secondary"
+          ]
+        },
+        "quantity": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 999
+        }
+      }
+    }
+  }
+}

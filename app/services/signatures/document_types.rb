@@ -6,7 +6,9 @@ module Signatures
     MODELS = { "Consultation" => "consultation", "ConsultationAddendum" => "consultation_addendum",
                "ClinicalDocument" => "clinical_document",
                # ADR 0037: laudo do laboratório municipal, sem consulta.
-               "LabReport" => "lab_report" }.freeze
+               "LabReport" => "lab_report",
+               # Módulo 26b (Q10): laudo do pedido por laudo; a consulta é a do pedido.
+               "RegulationLaudo" => "regulation_laudo" }.freeze
 
     module_function
 
@@ -25,6 +27,7 @@ module Signatures
       db_type.constantize.find_by(id: id)
     end
 
+    # RegulationLaudo#consultation_id é o do pedido de regulação.
     def consultation_id(document) = document.is_a?(Consultation) ? document.id : document.consultation_id
   end
 end
