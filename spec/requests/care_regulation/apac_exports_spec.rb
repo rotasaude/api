@@ -228,6 +228,27 @@ RSpec.describe "Regulação — remessa APAC (26b)", type: :request do
     expect([ response.status, json_body["version"], json_body["apacs"] ]).to eq([ 201, 2, 1 ])
   end
 
+  # Fix round 2: o consumo da APAC não é gravado; um realizado conta para uma
+  # APAC só também entre remessas (as remessas vizinhas são refeitas antes).
+  it "duas APAC sobrepostas do mesmo código, paciente e unidade: X sai em 202611; Y em 202612 não reconta os de 202611" do
+    x = authorized!(kind: "apac", code: "0305010107", quantity: 2)
+    travel_to(now + 1.minute)
+    y = authorized!(kind: "apac", code: "0305010107", quantity: 3, citizen: Citizen.find_by!(patient_id: x.patient_id))
+    expect(y.patient_id).to eq(x.patient_id)
+    2.times { |i| record!(x, "0305010107", on: Date.new(2026, 11, 12 + i)) }
+    generate
+    november = ApacExport.find(json_body["id"]).bytes
+    expect(procedures_of(november, number_of(x))).to eq([ [ "0305010107", "225125", 2 ] ])
+    expect(records(november, "14", number_of(y))).to be_empty # 0 de 3: pendente
+
+    travel_to Time.zone.local(2026, 12, 10, 10, 0)
+    record!(x, "0305010107", on: Date.new(2026, 12, 3))
+    generate(competence: "202612")
+    december = ApacExport.find(json_body["id"]).bytes
+    expect(records(december, "14", number_of(x))).to be_empty
+    expect(procedures_of(december, number_of(y))).to eq([ [ "0305010107", "225125", 1 ] ])
+  end
+
   # Ruling do controlador (Q41): a remessa conta pela simulação de vagas do
   # OciBlock, não pela ligação. B (dez–jan) pedida ANTES de A (nov–dez), mesmo
   # paciente, qtd 1 da consulta: a consulta de 5/12 liga a B (a mais antiga)

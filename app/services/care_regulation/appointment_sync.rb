@@ -37,8 +37,11 @@
 #   consome a vaga (Desvio 3), então o resultado não depende de o job rodar
 #   antes ou depois da remarcação.
 #   closed moved                    → segue para o pedido novo
-# Módulo 26b (Q43 c): com a OCI encerrada (oci_outcome), falta e encerramento
-# do 17 (alvos missed e cancelled) só fecham o pedido de agendamento aberto.
+# Módulo 26b (Q43 c; fix round 2): com a OCI encerrada (oci_outcome), TODO
+# alvo (scheduled, authorized, missed, completed, cancelled) só fecha o pedido
+# de agendamento aberto com falta (nota do alvo) e segue o ponteiro: nenhuma
+# transição do pedido, nenhuma falta contada (Misses), nenhuma cota nem reserva
+# devolvida.
 #
 # Rede de segurança (corrida Cancelar × Drain): pedido de regulação já
 # encerrado (TERMINAL_STATUSES) com pedido de agendamento regulado vivo e
@@ -113,7 +116,7 @@ module CareRegulation
 
     def apply!(request, plan, seen, now)
       current = plan.current
-      return closed_oci!(request, plan) if request.oci_outcome && %i[missed cancelled].include?(plan.target)
+      return closed_oci!(request, plan) if request.oci_outcome
 
       case plan.target
       when :scheduled then schedule!(request, plan)
@@ -209,13 +212,18 @@ module CareRegulation
       request.status
     end
 
-    # Módulo 26b (Q43 c): OCI já encerrada (oci_outcome gravado) — a falta e o
-    # encerramento do 17 só fecham o pedido de agendamento reaberto: nenhuma
-    # transição do pedido, nenhuma falta contada, nenhuma cota nem reserva
-    # devolvida (a APAC da OCI é única e já foi decidida).
+    # Módulo 26b (Q43 c; fix round 2): OCI já encerrada (oci_outcome gravado) —
+    # qualquer alvo só fecha o pedido de agendamento reaberto pela falta (com a
+    # nota do alvo; o horário vivo, o atendido e o encerrado pelo 17 ficam como
+    # estão) e segue o ponteiro: nenhuma transição do pedido, nenhuma falta
+    # contada, nenhuma cota nem reserva devolvida (a APAC da OCI é única e já
+    # foi decidida).
+    CLOSED_OCI_NOTES = { missed: :missed, cancelled: :cancelled }.freeze
+
     def closed_oci!(request, plan)
-      if plan.current.status == "open"
-        AppointmentRequests::Lifecycle.close!(plan.current, reason: "dismissed", dismiss_reason: Catalog::SYNC_NOTES.fetch(:missed))
+      note = CLOSED_OCI_NOTES[plan.target]
+      if note && plan.current.status == "open"
+        AppointmentRequests::Lifecycle.close!(plan.current, reason: "dismissed", dismiss_reason: Catalog::SYNC_NOTES.fetch(note))
       end
       point!(request, plan.current)
     end
