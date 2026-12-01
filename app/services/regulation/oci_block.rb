@@ -2,16 +2,20 @@
 # 10; contrato §6–§7; Q23, Q41; pré-voo A-n6, A-n7; Portaria SAES 1.640/2024,
 # art. 12 — sem cobrança dupla): o realizado vai na APAC da OCI encerrada
 # `concluded` (Task 12). A ligação é uma por solicitado (PerformedLink), mas o
-# bloqueio cobre TODO realizado do paciente (ligado ou não, em qualquer
-# estabelecimento) cujo código é de um secundário de OCI ativa, com a data na
-# validade da autorização vigente, até a quantidade solicitada. Alocação
+# bloqueio cobre TODO realizado do paciente (ligado ou não) NA UNIDADE
+# EXECUTANTE da OCI cujo código é de um secundário de OCI ativa, com a data na
+# validade da autorização vigente, até a quantidade solicitada. Q45: só a
+# unidade executante (a do prestador `own` da oferta da autorização vigente)
+# ocupa vaga; o realizado em outra unidade vai ao BPA-I dela (faturável) e
+# fica fora da APAC; OCI de prestador não `own` não tem vaga para realizado
+# gravado (o externo é marcado à mão). Alocação
 # simulada (fix round 3), em Ruby, por paciente e código:
 #   - vagas: as unidades (quantity) de cada secundário de OCI ativa, na
 #     validade da autorização vigente dele;
 #   - os realizados `recorded` na união das validades, pela ordem de
 #     realização (performed_on, created_at, id), tomam vagas livres de
-#     secundários cuja validade cobre a data, preferindo a validade que termina
-#     antes;
+#     secundários cuja validade cobre a data e cuja unidade executante é a do
+#     realizado (Q45), preferindo a validade que termina antes;
 #   - quantidade n ocupa até n unidades; bloqueado se ocupou ao menos uma
 #     (ESCOLHA: parte que cabe já bloqueia o realizado inteiro — a APAC é única
 #     e o excedente não pode ir ao BPA-I em dobro);
@@ -47,14 +51,17 @@ module Regulation
     end
 
     # O realizado ainda não gravado (depois dos gravados até a mesma data). -> Boolean
-    def blocks_new?(patient:, sigtap_code:, performed_on:, quantity: 1)
+    # establishment: Billing::Establishment do realizado (Q45: só a unidade
+    # executante ocupa vaga).
+    def blocks_new?(patient:, sigtap_code:, performed_on:, establishment:, quantity: 1)
       return false unless patient&.id && sigtap_code.is_a?(String)
 
+      unit_id = establishment&.type == "health_unit" ? establishment.id : nil
       slots = slots(patient.id, sigtap_code)
-      return false if slots.empty?
+      return false if unit_id.nil? || slots.none? { |slot| slot[3] == unit_id }
 
-      earlier = recorded(patient.id, sigtap_code, slots).take_while { |_, on, _| on <= performed_on }
-      allocate(slots, earlier + [ [ NEW, performed_on, quantity ] ]).fetch(NEW)
+      earlier = recorded(patient.id, sigtap_code, slots).take_while { |_, on, _, _| on <= performed_on }
+      allocate(slots, earlier + [ [ NEW, performed_on, quantity, unit_id ] ]).fetch(NEW)
     end
 
     # Task 12 (Q41, ruling do controlador): quem ocupa cada vaga — a mesma
@@ -70,52 +77,61 @@ module Regulation
       taken.to_h
     end
 
-    # As vagas: [unidades, validade, id do secundário] de cada secundário de
-    # OCI ativa com o código, na ordem do pedido (requested_at, id): o empate
-    # de validade vai à OCI pedida antes (como a ligação, PerformedLink).
+    # As vagas: [unidades, validade, id do secundário, unidade executante] de
+    # cada secundário de OCI ativa com o código, na ordem do pedido
+    # (requested_at, id): o empate de validade vai à OCI pedida antes (como a
+    # ligação, PerformedLink). Unidade executante: a do prestador `own` da
+    # oferta da autorização vigente (nil fora da rede própria: nenhum realizado
+    # gravado ocupa a vaga, Q45).
     def slots(patient_id, code)
       RegulationRequestedProcedure.secondary.joins(:regulation_request)
                                   .where(sigtap_code: code, regulation_requests: { patient_id: patient_id, authorization_kind: "oci" })
                                   .where("regulation_requests.oci_outcome IS DISTINCT FROM 'not_concluded'")
                                   .order("regulation_requests.requested_at", "regulation_requests.id", :id)
-                                  .preload(:regulation_request).to_a.filter_map do |row|
+                                  .preload(regulation_request: { authorizations: { care_offer: :care_provider } })
+                                  .to_a.filter_map do |row|
         current = row.regulation_request.current_authorization
         next unless current && current.stage != "review_denied"
 
         range = window(current)
-        range && [ row.quantity, range, row.id ]
+        provider = current.care_offer.care_provider
+        range && [ row.quantity, range, row.id, provider.kind == "own" ? provider.health_unit_id : nil ]
       end
     end
 
-    # [[id, performed_on, quantity]] na união das validades, pela ordem de
-    # realização, sem os ligados a OCI encerrada not_concluded (Q42).
+    # [[id, performed_on, quantity, health_unit_id]] na união das validades,
+    # nas unidades executantes, pela ordem de realização, sem os ligados a OCI
+    # encerrada not_concluded (Q42).
     def recorded(patient_id, code, slots)
-      from = slots.map { |_, range, _| range.begin }.min
-      ends = slots.map { |_, range, _| range.end }
+      units = slots.filter_map { |slot| slot[3] }.uniq
+      return [] if units.empty?
+
+      from = slots.map { |_, range, _, _| range.begin }.min
+      ends = slots.map { |_, range, _, _| range.end }
       span = ends.include?(nil) ? (from..) : (from..ends.max)
       released = RegulationRequestedProcedure.joins(:regulation_request)
                                              .where(regulation_requests: { patient_id: patient_id, oci_outcome: "not_concluded" })
                                              .where.not(performed_procedure_id: nil).select(:performed_procedure_id)
-      PerformedProcedure.recorded.where(patient_id: patient_id, sigtap_code: code, performed_on: span)
+      PerformedProcedure.recorded.where(patient_id: patient_id, sigtap_code: code, performed_on: span, health_unit_id: units)
                         .where.not(id: released)
-                        .order(:performed_on, :created_at, :id).pluck(:id, :performed_on, :quantity)
+                        .order(:performed_on, :created_at, :id).pluck(:id, :performed_on, :quantity, :health_unit_id)
     end
 
     # -> { chave => bloqueado? }
     def allocate(slots, items) = assign(slots, items)
 
     # A simulação: cada realizado, pela ordem, toma vagas livres das validades
-    # que cobrem a data, da que termina antes (empate: a ordem das vagas, estável).
-    # Rende (id do secundário, chave, unidades) a cada vaga tomada.
-    # -> { chave => bloqueado? }
+    # que cobrem a data, na unidade executante dele (Q45), da que termina antes
+    # (empate: a ordem das vagas, estável). Rende (id do secundário, chave,
+    # unidades) a cada vaga tomada. -> { chave => bloqueado? }
     def assign(slots, items)
-      free = slots.each_with_index.sort_by { |(_, range, _), index| [ range.end || OPEN_END, index ] }
-                  .map { |(units, range, row_id), _| [ range, units, row_id ] }
-      items.to_h do |key, on, quantity|
+      free = slots.each_with_index.sort_by { |(_, range, _, _), index| [ range.end || OPEN_END, index ] }
+                  .map { |(units, range, row_id, unit_id), _| [ range, units, row_id, unit_id ] }
+      items.to_h do |key, on, quantity, unit_id|
         wanted = quantity
         free.each do |slot|
           break if wanted.zero?
-          next unless slot[1].positive? && slot[0].cover?(on)
+          next unless slot[1].positive? && slot[0].cover?(on) && !unit_id.nil? && slot[3] == unit_id
 
           taken = [ slot[1], wanted ].min
           slot[1] -= taken

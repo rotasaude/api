@@ -129,11 +129,11 @@ RSpec.describe "Regulation::CloseOci", type: :model do
 
   # Ruling do controlador (Q42): o recálculo é de todo realizado do paciente
   # com o código dos secundários, em competência aberta, não só os da validade.
-  # A (nov–dez) e B (dez–jan), qtd 1 cada de 0301010072: X (3/11, outra
-  # unidade, sem ligação) ocupa A; Pa (5/12, ligado a A) ocupa B; Pc (5/1,
-  # ligado a B) fica sem vaga. A not_concluded: X e Pa viram BPA-I e Pc toma a
-  # vaga de B.
-  it "not_concluded torna faturáveis os ligados e deixa um realizado posterior tomar a vaga de outra OCI ativa" do
+  # A (nov–dez) e B (dez–jan), qtd 1 cada de 0301010072. Q45 (fix round 1 da
+  # Task 12): X (3/11, outra unidade) não ocupa vaga — vai ao BPA-I dela desde
+  # a gravação; Pa (5/12, ligado a A) ocupa A; Pc (5/1, ligado a B) ocupa B.
+  # A not_concluded: Pa vira BPA-I (Q42) e Pc segue na vaga de B.
+  it "not_concluded torna faturáveis os ligados; o de outra unidade nunca ocupou vaga (Q45)" do
     first_oci = oci!
     citizen = Citizen.find_by!(patient_id: first_oci.patient_id)
     travel_to(now + 1.minute) # A pedida antes: a ligação vai ao pedido mais antigo
@@ -146,7 +146,8 @@ RSpec.describe "Regulation::CloseOci", type: :model do
     linked_b = record!(first_oci, on: Date.new(2027, 1, 5))
     expect(linked_a.regulation_authorization_id).to eq(first_oci.current_authorization.id)
     expect(linked_b.regulation_authorization_id).to eq(second_oci.current_authorization.id)
-    expect([ loose, linked_a, linked_b ].map { |p| oci_blocked?(p) }).to eq([ true, true, false ])
+    expect([ loose, linked_a, linked_b ].map { |p| oci_blocked?(p) }).to eq([ false, true, true ])
+    expect(loose.billable).to be(true)
 
     expect(close(first_oci, outcome: "not_concluded", exit_reason: "1.4")).to be_ok
     expect([ loose, linked_a, linked_b ].map { |p| oci_blocked?(p) }).to eq([ false, false, true ])
@@ -200,6 +201,44 @@ RSpec.describe "Regulation::CloseOci", type: :model do
         expect(authorization.reload.released_at).to be_nil
       end
       expect(DomainEvent.where(name: "regulation_request.cancelled")).to be_empty
+    end
+
+    # Fix round 1 da Task 12 (Q43 c, rede própria): a falta e o encerramento do
+    # 17 depois do encerramento da OCI só fecham o pedido de agendamento; nada
+    # muda no pedido nem na reserva.
+    it "rede própria: OCI concluded, falta (no_show) e dispensa no 17 → situação e reserva intactas" do
+      request = oci!
+      performed!(request, "0204030030")
+      performed!(request, "0301010072")
+      appointment_request = AppointmentRequest.find(request.appointment_request_id)
+      appointment = schedule_regulated!(appointment_request, at: 2.days.from_now.change(hour: 9))
+      sync = -> { CareRegulation::AppointmentSync.call(appointment_request_id: appointment_request.id) }
+      expect(sync.call).to eq("scheduled")
+      expect(close(request)).to be_ok
+      before = request.reload.attributes.slice("status", "misses", "version", "oci_outcome")
+      events = request.events.count
+      reservation = live(request).sole
+
+      no_show!(appointment)
+      expect(sync.call).to eq(:unchanged)
+      expect(request.reload.attributes.slice("status", "misses", "version", "oci_outcome")).to eq(before)
+      expect(request.events.count).to eq(events)
+      expect(appointment_request.reload).to have_attributes(status: "closed", closed_reason: "dismissed")
+      expect(reservation.reload.released_at).to be_nil
+      expect(request.current_authorization.released_at).to be_nil
+
+      other = oci!
+      performed!(other, "0204030030")
+      performed!(other, "0301010072")
+      expect(close(other)).to be_ok
+      other_appointment = AppointmentRequest.find(other.appointment_request_id)
+      expect(AppointmentRequests::Dismiss.call(request: other_appointment, reason: "Paciente mudou de município",
+                                               health_unit_id: other_appointment.target_unit_id, by: reception!)).to be_ok
+      other_before = other.reload.attributes.slice("status", "misses", "version")
+      expect(CareRegulation::AppointmentSync.call(appointment_request_id: other_appointment.id)).to eq(:unchanged)
+      expect(other.reload.attributes.slice("status", "misses", "version")).to eq(other_before)
+      expect(live(other).size).to eq(1)
+      expect(other.current_authorization.released_at).to be_nil
     end
 
     it "falta (missed) e cancelar a OCI encerrada no prestador externo agendado → invalid_transition" do

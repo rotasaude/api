@@ -266,16 +266,17 @@ RSpec.describe Regulation::ReviewAuthorization, type: :model do
       expect(consultation.reload).to have_attributes(billable: true, blocking_reasons: [])
     end
 
-    # Fix round 2 (Q41): o realizado bloqueado sem ligação (outra unidade) também
-    # vira BPA-I na negativa.
-    it "a negativa recalcula também o realizado bloqueado sem ligação (Q41)" do
+    # Q45 (fix round 1 da Task 12; substitui o exemplo do fix round 2 da Task
+    # 10): só a unidade executante ocupa vaga — o realizado em outra unidade
+    # vai ao BPA-I dela desde a gravação, e a negativa não o muda.
+    it "Q45: o realizado em outra unidade nunca bloqueia; segue faturável depois da negativa" do
       request, authorization = oci_awaiting!
       elsewhere = create_unit("Outra #{SecureRandom.hex(3)}", kind: "other", cnes: regulation_cnes)
       loose = Billing::Record.insert!(patient: request.patient, establishment: Billing::Establishment.for_unit(elsewhere),
                                       professional: doctor!(elsewhere), cbo_code: "225125", source: "manual",
                                       performed_on: Date.new(2026, 11, 12), sigtap_code: "0301010072", quantity: 1, cid10: nil,
                                       character: "elective", recorded_by: performer).reload
-      expect(loose).to have_attributes(regulation_authorization_id: nil, blocking_reasons: %w[oci_secondary_active])
+      expect(loose).to have_attributes(regulation_authorization_id: nil, billable: true, blocking_reasons: [])
       expect(review(authorization, "deny", request: request, reason: reason)).to be_ok
       expect(loose.reload).to have_attributes(billable: true, blocking_reasons: [])
     end

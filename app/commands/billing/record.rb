@@ -57,7 +57,8 @@ module Billing
       facts = Critic::Facts.new(establishment: establishment, sigtap_code: sigtap_code, performed_on: performed_on, cbo_code: cbo_code,
                                 professional_cns: Staff.cns(professional), cid10: cid10, patient: patient,
                                 oci_secondary_active: Regulation::OciBlock.blocks_new?(patient: patient, sigtap_code: sigtap_code,
-                                                                                       performed_on: performed_on, quantity: quantity))
+                                                                                       performed_on: performed_on, quantity: quantity,
+                                                                                       establishment: establishment))
       outcome = Critic.call(facts)
       ApplicationRecord.transaction(requires_new: true) do
         period, late = Periods.assign!(establishment, performed_on.strftime("%Y%m"))

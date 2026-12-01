@@ -21,7 +21,14 @@
 #     apa_cidsec) saem como texto (alinhado à esquerda, espaços);
 #   - apa_dtobitoalta ("AAMMDD" com tamanho 8) sai AAAAMMDD;
 #   - pap_CIDP/pap_CIDS ("apenas os procedimentos de laudo de medicamentos")
-#     saem em branco.
+#     saem em branco;
+#   - campo de controle: a OBS do PDF diz "Somar o codigo de todos os
+#     procedimentos + quantidade + numero da APAC" — ambíguo entre o número
+#     uma vez por APAC (a leitura aqui) e uma vez por procedimento (somado a
+#     cada registro 13).
+# apa_cnspct, apa_cnsres e apa_cnsdir são obrigatórios: sem eles a APAC não é
+# escrita (ArgumentError); quem monta (Regulation::ApacRemittance) confere
+# antes e a deixa em `skipped` (Q46), e `writable?` é a rede de segurança.
 # Valores (VL_SA + VL_SH + VL_SP) não vão ao arquivo: só no Built
 # (`amount_cents`); o secundário de OCI tem valor zerado (Manual PMAE, atributo
 # 0016). Mensagem de erro nunca cita o valor do campo; inspect sem dado pessoal.
@@ -75,6 +82,16 @@ module Regulation
       Built.new(bytes: rows.join.encode(Encoding::US_ASCII).b, apacs: ordered.size, control: control, amount_cents: amount)
     end
 
+    # A APAC se escreve inteira (14, 13 e 06)? Nunca levanta. -> Boolean
+    def writable?(apac)
+      body_row(apac)
+      apac.procedures.each { |procedure| procedure_row(apac, procedure) }
+      laudo_row(apac)
+      true
+    rescue ArgumentError, KeyError, NoMethodError
+      false
+    end
+
     def header_row(h, count, control)
       fixed("01", "01" + "#APAC" + num(h.competence, 6) + num(count, 6) + num(control, 4) + text(h.origin_name, 30) +
                   text(h.origin_acronym, 6) + num(h.origin_cnpj, 14) + text(h.destination_body, 40) + alfa(h.management, 1) +
@@ -87,7 +104,7 @@ module Regulation
                   text(a.name, 30) + text(a.mother_name, 30) + address(a.street, 30) + address(a.address_number, 5) +
                   address(a.complement, 10) + num(a.zip, 8) + num(a.municipality, 7) + date(a.birth_date) + alfa(a.sex, 1) +
                   text(a.requester_name, 30) + num(a.principal, 10) + num(a.exit_reason, 2) + opt_date(a.exit_on) +
-                  text(a.authorizer_name, 30) + opt_num(a.cns, 15) + opt_num(a.requester_cns, 15) + opt_num(a.authorizer_cns, 15) +
+                  text(a.authorizer_name, 30) + num(a.cns, 15) + num(a.requester_cns, 15) + num(a.authorizer_cns, 15) +
                   blank(4) + blank(10) + opt_num(a.requester_cnes, 7) +                   # CID causas assoc., prontuário, solicitante
                   date(a.requested_on) + date(a.authorized_on) + alfa(a.issuer, 10) + num(a.character, 2) +
                   blank(13) + num(a.race_color, 2) + text(a.responsible_name, 30) + num(a.nationality, 3) + # APAC anterior
