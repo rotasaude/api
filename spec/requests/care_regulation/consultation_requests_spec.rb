@@ -520,7 +520,7 @@ RSpec.describe "Regulação — pedido por laudo na consulta (26b)", type: :requ
     expect(response).to have_http_status(:created)
     expect(json_body).to include("status" => "draft", "authorization_kind" => "oci", "type" => "procedure", "version" => 1)
     expect(json_body["laudo"]).to eq("version" => 1, "clinical_summary" => summary, "cid_principal" => "I10", "cid_secondary" => "E119",
-                                     "findings" => nil, "character" => nil, "clinic" => nil)
+                                     "findings" => nil, "character" => nil, "clinic" => nil, "signed_at" => nil)
     expect(json_body["procedures"].map { |p| p.except("id") }).to eq([
       { "sigtap_code" => "0901010014", "name" => "OCI AVALIACAO DIAGNOSTICA INICIAL DE CANCER DE MAMA", "role" => "principal",
         "quantity" => 1, "performed_at" => nil, "performed_source" => nil },

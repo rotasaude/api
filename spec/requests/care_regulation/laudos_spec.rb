@@ -159,4 +159,36 @@ RSpec.describe "Regulação — laudo em PDF", type: :request do
       expect(response.body.b).to include(FakeSigner::MARKER)
     end
   end
+
+  # Q74: o laudo do detalhe ganha `signed_at` (o instante da assinatura gravada, a mesma fonte do laudo_signed).
+  describe "signed_at no laudo do detalhe (Q74)" do
+    it "nulo enquanto não assinado; sem pedido de assinatura concluído, nada muda" do
+      sign_in_as(apac_regulator!)
+      get "/regulation/requests/#{laudo_row.id}"
+      expect(response).to have_http_status(:ok)
+      expect(json_body["laudo"]).to include("version" => 1, "signed_at" => nil)
+      expect(json_body["laudo"].keys).to eq(%w[version clinical_summary cid_principal cid_secondary findings character clinic signed_at])
+    end
+
+    context "com o laudo assinado" do
+      before do
+        Platform::Features.set!(city: city, key: Signatures::Gate::KEY, enabled: true, maintainer: ledi_maintainer!)
+        CityCatalog.reset_cache!
+        stub_psc!
+        stub_signer!
+      end
+
+      it "traz o instante da assinatura em ISO 8601 no detalhe do regulador" do
+        signer = signer_doctor!(unit)
+        linked_certificate!(signer, leaf: fake_psc.leaf(SignatureHelpers::DOCTOR_CPF))
+        request = laudo_request!(kind: "apac", code: "0305010107", unit: unit, doctor: signer)
+        signature = sign_document!(request.laudo, author: signer)
+
+        sign_in_as(apac_regulator!)
+        get "/regulation/requests/#{request.id}"
+        expect(response).to have_http_status(:ok)
+        expect(json_body.dig("laudo", "signed_at")).to eq(signature.signed_at.iso8601)
+      end
+    end
+  end
 end
