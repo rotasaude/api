@@ -57,6 +57,20 @@ module Regulation
       allocate(slots, recorded(procedure.patient_id, procedure.sigtap_code, slots)).fetch(procedure.id, false)
     end
 
+    # Onda final (item 4): o pré-filtro em lote de quem recalcula muitos
+    # (Billing::Pending, Billing::Close) — os pares [paciente, código] com
+    # secundário de OCI não encerrada `not_concluded`, numa consulta. Fora
+    # dele, active? é false sem consulta (sem OCI, o custo é O(1)). -> Set
+    def candidates(procedures)
+      patient_ids = procedures.filter_map(&:patient_id).uniq
+      return Set.new if patient_ids.empty?
+
+      RegulationRequestedProcedure.secondary.joins(:regulation_request)
+                                  .where(regulation_requests: { patient_id: patient_ids, authorization_kind: "oci" })
+                                  .where("regulation_requests.oci_outcome IS DISTINCT FROM 'not_concluded'")
+                                  .distinct.pluck("regulation_requests.patient_id", :sigtap_code).to_set
+    end
+
     # O realizado ainda não gravado (depois dos gravados até a mesma data). -> Boolean
     # establishment: Billing::Establishment do realizado (Q45: só a unidade
     # executante ocupa vaga).
