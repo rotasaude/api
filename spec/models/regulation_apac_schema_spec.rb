@@ -1,6 +1,7 @@
 require "rails_helper"
 require Rails.root.join("db/city_migrate/20261130900001_add_regulation_apac.rb").to_s
 require Rails.root.join("db/city_migrate/20261201900002_add_apac_export_links.rb").to_s
+require Rails.root.join("db/city_migrate/20261201900003_guard_performed_requested_procedures.rb").to_s
 
 # Módulo 26b (plano do api, Task 3; contrato §3–§8; Q7–Q10, Q16, Q17; pré-voo
 # B1, B2, B6, B7, A-c10, A-c11, A-n3): o banco da regulação por laudo. Os
@@ -170,6 +171,22 @@ RSpec.describe "Esquema da regulação por laudo (módulo 26b)", type: :model do
                                    performed_by_user: regulator)
       expect(manual.reload.performed_source).to eq("manual")
       expect { procedure!(request_row(status: "draft")).regulation_request.delete }.to raise_error(ActiveRecord::InvalidForeignKey)
+    end
+
+    # Onda final (item 1; migração 20261201900003, só reaplica os triggers):
+    # o solicitado realizado não some e não perde a marca; o não realizado sai
+    # (descarte do rascunho, Q16, e o complemento que o tira da lista).
+    it "realizado: DELETE e UPDATE que limpa a marca recusados; não realizado sai; irreversível" do
+      request = request_row(kind: "oci", target_code: "0901010014")
+      manual = procedure!(request, sigtap_code: "0301010072", role: "secondary", performed_at: Date.current, performed_source: "manual",
+                                   performed_by_user: regulator)
+      refused(/DELETE refused \(performed\)/) { manual.delete }
+      refused(/performed_at is never cleared/) { manual.update_columns(performed_at: nil, performed_source: nil, performed_by_user_id: nil) }
+      refused(/DELETE refused \(performed\)/) { RegulationRequestedProcedure.where(regulation_request_id: request.id).delete_all }
+      expect { manual.update_columns(quantity: 2) }.not_to raise_error
+      open = procedure!(request, sigtap_code: "0211060020", role: "secondary")
+      expect { open.delete }.not_to raise_error
+      expect { GuardPerformedRequestedProcedures.new.down }.to raise_error(ActiveRecord::IrreversibleMigration)
     end
   end
 
