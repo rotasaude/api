@@ -5946,7 +5946,9 @@ $do$;
 --   - fpo_imports: nasce validated na versão 1; validated → applied (com
 --     relatório, quem aplicou e quando) | discarded, com version + 1;
 --   - apac_exports e oci_queue_exports (B6): só acréscimo; o arquivo cifrado
---     é regravado sob a marca da re-cifra (molde do billing_exports).
+--     é regravado sob a marca da re-cifra (molde do billing_exports);
+--   - apac_export_links (Q52, migração 20261201900002): o que cada versão da
+--     remessa APAC contou; só acréscimo (UPDATE, DELETE e TRUNCATE recusados).
 CREATE OR REPLACE FUNCTION rota_regulation_authorization_guard() RETURNS trigger AS $fn$
 DECLARE
   moving text[] := ARRAY['released_at', 'release_reason', 'number', 'stage', 'valid_until_competence'];
@@ -6087,8 +6089,14 @@ BEGIN
                      item || '_reencryption_only', item);
     END IF;
   END LOOP;
+  IF to_regclass('public.apac_export_links') IS NOT NULL THEN
+    EXECUTE 'DROP TRIGGER IF EXISTS apac_export_links_append_only ON apac_export_links';
+    EXECUTE 'CREATE TRIGGER apac_export_links_append_only BEFORE UPDATE OR DELETE ON apac_export_links
+      FOR EACH ROW EXECUTE FUNCTION rota_append_only()';
+  END IF;
   FOREACH item IN ARRAY ARRAY['regulation_laudos', 'regulation_requested_procedures', 'authorization_number_ranges', 'fpo_lines',
-                              'fpo_reservations', 'regulation_apac_settings', 'fpo_imports', 'apac_exports', 'oci_queue_exports'] LOOP
+                              'fpo_reservations', 'regulation_apac_settings', 'fpo_imports', 'apac_exports', 'oci_queue_exports',
+                              'apac_export_links'] LOOP
     IF to_regclass('public.' || item) IS NOT NULL THEN
       EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', item || '_append_only_truncate', item);
       EXECUTE format('CREATE TRIGGER %I BEFORE TRUNCATE ON %I FOR EACH STATEMENT EXECUTE FUNCTION rota_append_only()',

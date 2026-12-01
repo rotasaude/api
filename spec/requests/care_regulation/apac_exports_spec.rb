@@ -228,8 +228,8 @@ RSpec.describe "Regulação — remessa APAC (26b)", type: :request do
     expect([ response.status, json_body["version"], json_body["apacs"] ]).to eq([ 201, 2, 1 ])
   end
 
-  # Fix round 2: o consumo da APAC não é gravado; um realizado conta para uma
-  # APAC só também entre remessas (as remessas vizinhas são refeitas antes).
+  # Fix round 2 / Q52: um realizado conta para uma APAC só também entre
+  # remessas (as ligações gravadas da outra competência).
   # X (quantidade 2) e Y (quantidade 3), mesmo código, paciente e unidade,
   # validade 202611–202612; X com os dois realizados de novembro (12 e 13/11).
   def overlapping_apacs!
@@ -283,11 +283,10 @@ RSpec.describe "Regulação — remessa APAC (26b)", type: :request do
     expect(procedures_of(december, number_of(y))).to eq([ [ "0305010107", "225125", 1 ] ])
   end
 
-  # Q48 (3): a janela das remessas lidas vem da validade da APAC
-  # (ApacCatalog::VALIDITY_EXTRA_MONTHS, a fonte do Regulation::Validity),
-  # nunca de um 2 fixo. Com validade de 4 competências (202611–202702), a
-  # remessa de 202702 lê 202611..202701 e não repete X.
-  it "Q48 (3): a janela segue a validade da APAC — validade 202611–202702, X de 202611 não volta em 202702" do
+  # Q52 (substitui a janela da Q48 3): sem janela — a ligação gravada vale em
+  # qualquer competência. Com validade de 4 competências (202611–202702), a
+  # remessa de 202702 não repete X, levada em 202611.
+  it "Q52: sem janela — validade 202611–202702, X de 202611 não volta em 202702" do
     stub_const("Regulation::ApacCatalog::VALIDITY_EXTRA_MONTHS", { "apac" => 3, "oci" => 1 }.freeze)
     x = hemodialysis!(performed: 2, quantity: 2)
     expect(x.current_authorization).to have_attributes(valid_from_competence: "202611", valid_until_competence: "202702")
@@ -297,6 +296,105 @@ RSpec.describe "Regulação — remessa APAC (26b)", type: :request do
     travel_to Time.zone.local(2027, 2, 10, 10, 0)
     generate(competence: "202702")
     expect([ response.status, json_body ]).to eq([ 422, { "error" => "nothing_to_export", "skipped" => [] } ])
+  end
+
+  # Q52: o já contado é a ligação gravada (remessa × autorização × realizado)
+  # da versão mais nova de cada OUTRA competência da unidade. A cadeia que o
+  # replay de N competências não cobria (N = 1): W (nov–dez, qtd 1), X
+  # (dez–jan, qtd 2), Y (jan–fev, qtd 1); p1 em 5/12, p2 em 3/1, p3 em 4/1.
+  # Dezembro: W leva p1. Janeiro: X leva p2 e p3. Fevereiro: refazer só
+  # janeiro (sem as marcas de W) dava p1 e p2 a X e soltava p3 para Y.
+  it "Q52: cadeia W/X/Y — o p3 só em X; Y chega à última competência sem principal" do
+    %w[202612 202701].each do |competence|
+      fpo_line!(provider: own, code: "0305010107", financing: "faec", faec_program: "040017", amount_cents: 5_000_000, competence: competence)
+    end
+    w = authorized!(kind: "apac", code: "0305010107", quantity: 1)
+    citizen = Citizen.find_by!(patient_id: w.patient_id)
+    x = authorized!(kind: "apac", code: "0305010107", quantity: 2, month: Date.new(2026, 12, 1), citizen: citizen)
+    y = authorized!(kind: "apac", code: "0305010107", quantity: 1, month: Date.new(2027, 1, 1), citizen: citizen)
+    expect([ w, x, y ].map { |r| r.current_authorization.slice(:valid_from_competence, :valid_until_competence).values })
+      .to eq([ %w[202611 202612], %w[202612 202701], %w[202701 202702] ])
+
+    travel_to Time.zone.local(2026, 12, 10, 10, 0)
+    record!(w, "0305010107", on: Date.new(2026, 12, 5))
+    generate(competence: "202612")
+    december = ApacExport.find(json_body["id"]).bytes
+    expect(procedures_of(december, number_of(w))).to eq([ [ "0305010107", "225125", 1 ] ])
+    expect(records(december, "14", number_of(x))).to be_empty
+
+    travel_to Time.zone.local(2027, 1, 10, 10, 0)
+    record!(x, "0305010107", on: Date.new(2027, 1, 3))
+    p3 = record!(x, "0305010107", on: Date.new(2027, 1, 4))
+    generate(competence: "202701")
+    january = ApacExport.find(json_body["id"]).bytes
+    expect(procedures_of(january, number_of(x))).to eq([ [ "0305010107", "225125", 2 ] ])
+    expect(records(january, "14", number_of(y))).to be_empty
+
+    travel_to Time.zone.local(2027, 2, 10, 10, 0)
+    generate(competence: "202702")
+    expect([ response.status, json_body ]).to eq([ 422, { "error" => "nothing_to_export", "skipped" => [
+      { "authorization_id" => y.current_authorization.id, "reason" => "principal_not_performed" }
+    ] }])
+    expect(ApacExportLink.where(performed_procedure_id: p3.id).pluck(:regulation_authorization_id)).to eq([ x.current_authorization.id ])
+  end
+
+  # Q52 (muda a Q49): regerar 202611 depois de 202612 mantém o que 202611
+  # tinha e não repete o que 202612 levou — mesmo que um realizado gravado
+  # depois, com data de novembro, complete X em 202611 (a Q49, só pelas
+  # anteriores, aceitava X nas duas).
+  it "Q52: 202611 regerada depois de 202612 mantém A e não repete X, levada por 202612" do
+    a = hemodialysis!(performed: 1, quantity: 1)
+    x = hemodialysis!(performed: 1, quantity: 2)
+    generate
+    november = ApacExport.find(json_body["id"]).bytes
+    expect(records(november, "14", number_of(a)).size).to eq(1)
+    expect(records(november, "14", number_of(x))).to be_empty # 1 de 2: pendente
+
+    travel_to Time.zone.local(2026, 12, 10, 10, 0)
+    record!(x, "0305010107", on: Date.new(2026, 12, 3))
+    generate(competence: "202612")
+    expect(procedures_of(ApacExport.find(json_body["id"]).bytes, number_of(x))).to eq([ [ "0305010107", "225125", 2 ] ])
+
+    record!(x, "0305010107", on: Date.new(2026, 11, 20)) # gravado em dezembro com data de novembro
+    generate # 202611 v2
+    expect([ response.status, json_body["version"], json_body["apacs"] ]).to eq([ 201, 2, 1 ])
+    november = ApacExport.find(json_body["id"]).bytes
+    expect(records(november, "14", number_of(a)).size).to eq(1)
+    expect(records(november, "14", number_of(x))).to be_empty
+  end
+
+  # Q52: a ligação é o retrato do que a remessa contou; o cancelamento
+  # posterior do realizado não a muda, e a APAC segue fora das outras.
+  it "Q52: realizado cancelado depois da remessa não muda o que ela contou (as ligações ficam)" do
+    x = hemodialysis!(performed: 2, quantity: 2)
+    generate
+    export = ApacExport.find(json_body["id"])
+    links = ApacExportLink.where(apac_export_id: export.id).pluck(:regulation_authorization_id, :performed_procedure_id, :units)
+    expect(links.map { |authorization_id, _, units| [ authorization_id, units ] })
+      .to eq([ [ x.current_authorization.id, 1 ], [ x.current_authorization.id, 1 ] ])
+    cancelled = PerformedProcedure.find(links.first[1])
+    expect(Billing::Cancel.call(procedure: cancelled, reason: "Lançado em duplicidade", by: performer)).to be_ok
+    expect(cancelled.reload.status).to eq("cancelled")
+    expect(ApacExportLink.where(apac_export_id: export.id).pluck(:regulation_authorization_id, :performed_procedure_id, :units))
+      .to match_array(links)
+
+    travel_to Time.zone.local(2026, 12, 10, 10, 0)
+    record!(x, "0305010107", on: Date.new(2026, 12, 3))
+    generate(competence: "202612")
+    expect([ response.status, json_body ]).to eq([ 422, { "error" => "nothing_to_export", "skipped" => [] } ])
+  end
+
+  it "Q52: as ligações só com ids e unidades; UPDATE e DELETE recusados" do
+    x = hemodialysis!(performed: 1, quantity: 1)
+    generate
+    link = ApacExportLink.sole
+    expect(link).to have_attributes(apac_export_id: json_body["id"], regulation_authorization_id: x.current_authorization.id, units: 1)
+    expect(ApacExportLink.column_names).to match_array(%w[id apac_export_id regulation_authorization_id performed_procedure_id units])
+    expect { ApplicationRecord.transaction(requires_new: true) { link.update_columns(units: 2) } }
+      .to raise_error(ActiveRecord::StatementInvalid, /append-only/)
+    expect { ApplicationRecord.transaction(requires_new: true) { link.delete } }
+      .to raise_error(ActiveRecord::StatementInvalid, /append-only/)
+    expect(link.reload.units).to eq(1)
   end
 
   # Q48 (2): a APAC única que chega à última competência da validade sem o

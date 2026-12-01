@@ -1,5 +1,6 @@
 require "rails_helper"
 require Rails.root.join("db/city_migrate/20261130900001_add_regulation_apac.rb").to_s
+require Rails.root.join("db/city_migrate/20261201900002_add_apac_export_links.rb").to_s
 
 # Módulo 26b (plano do api, Task 3; contrato §3–§8; Q7–Q10, Q16, Q17; pré-voo
 # B1, B2, B6, B7, A-c10, A-c11, A-n3): o banco da regulação por laudo. Os
@@ -430,9 +431,19 @@ RSpec.describe "Esquema da regulação por laudo (módulo 26b)", type: :model do
     expect(PerformedProcedure.reflect_on_association(:regulation_authorization).options).to include(optional: true)
   end
 
+  # Q52 (migração 20261201900002): a ligação remessa × autorização × realizado.
+  it "apac_export_links: só ids e unidades, únicas por remessa × autorização × realizado; irreversível" do
+    expect(ApacExportLink.columns.to_h { |c| [ c.name, c.type ] })
+      .to eq("id" => :uuid, "apac_export_id" => :uuid, "regulation_authorization_id" => :uuid, "performed_procedure_id" => :uuid,
+             "units" => :integer)
+    expect(ApplicationRecord.connection.indexes("apac_export_links").find { |i| i.name == "idx_apac_export_links_unique" })
+      .to have_attributes(unique: true, columns: %w[apac_export_id regulation_authorization_id performed_procedure_id])
+    expect { AddApacExportLinks.new.down }.to raise_error(ActiveRecord::IrreversibleMigration)
+  end
+
   it "TRUNCATE recusado nas tabelas novas" do
     %w[regulation_laudos regulation_requested_procedures authorization_number_ranges fpo_lines fpo_reservations regulation_apac_settings
-       fpo_imports apac_exports oci_queue_exports].each do |table|
+       fpo_imports apac_exports oci_queue_exports apac_export_links].each do |table|
       refused(/append-only/) { ApplicationRecord.connection.execute("TRUNCATE #{table} CASCADE") }
     end
   end
