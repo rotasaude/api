@@ -37,6 +37,10 @@ class RegulationRequest < ApplicationRecord
   end
   scope :overdue_at, ->(today) { where(overdue_sql(today)) }
 
+  # Q50/Q25 (26b): quem lê o laudo — o regulador (care_regulator) e quem pediu.
+  # Única regra: a rota laudo.pdf e as rotas da assinatura gravada do laudo.
+  def laudo_reader?(user) = user.present? && (user.has_role?("care_regulator") || requester_user_id == user.id)
+
   def effective_color = color || suggested_color
 
   # A autorização vigente: a última ainda não liberada (lê o que já estiver
