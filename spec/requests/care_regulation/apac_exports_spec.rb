@@ -46,9 +46,9 @@ RSpec.describe "Regulação — remessa APAC (26b)", type: :request do
     request.reload
   end
 
-  def record!(request, code, on: Date.new(2026, 11, 12), at: unit, quantity: 1)
+  def record!(request, code, on: Date.new(2026, 11, 12), at: unit, quantity: 1, cbo: "225125")
     Billing::Record.insert!(patient: request.patient, establishment: Billing::Establishment.for_unit(at), professional: doctor!(at),
-                            cbo_code: "225125", source: "manual", performed_on: on, sigtap_code: code, quantity: quantity,
+                            cbo_code: cbo, source: "manual", performed_on: on, sigtap_code: code, quantity: quantity,
                             cid10: nil, character: "elective", recorded_by: performer).reload
   end
 
@@ -230,12 +230,19 @@ RSpec.describe "Regulação — remessa APAC (26b)", type: :request do
 
   # Fix round 2: o consumo da APAC não é gravado; um realizado conta para uma
   # APAC só também entre remessas (as remessas vizinhas são refeitas antes).
-  it "duas APAC sobrepostas do mesmo código, paciente e unidade: X sai em 202611; Y em 202612 não reconta os de 202611" do
+  # X (quantidade 2) e Y (quantidade 3), mesmo código, paciente e unidade,
+  # validade 202611–202612; X com os dois realizados de novembro (12 e 13/11).
+  def overlapping_apacs!
     x = authorized!(kind: "apac", code: "0305010107", quantity: 2)
     travel_to(now + 1.minute)
     y = authorized!(kind: "apac", code: "0305010107", quantity: 3, citizen: Citizen.find_by!(patient_id: x.patient_id))
     expect(y.patient_id).to eq(x.patient_id)
     2.times { |i| record!(x, "0305010107", on: Date.new(2026, 11, 12 + i)) }
+    [ x, y ]
+  end
+
+  it "duas APAC sobrepostas do mesmo código, paciente e unidade: X sai em 202611; Y em 202612 não reconta os de 202611" do
+    x, y = overlapping_apacs!
     generate
     november = ApacExport.find(json_body["id"]).bytes
     expect(procedures_of(november, number_of(x))).to eq([ [ "0305010107", "225125", 2 ] ])
@@ -247,6 +254,85 @@ RSpec.describe "Regulação — remessa APAC (26b)", type: :request do
     december = ApacExport.find(json_body["id"]).bytes
     expect(records(december, "14", number_of(x))).to be_empty
     expect(procedures_of(december, number_of(y))).to eq([ [ "0305010107", "225125", 1 ] ])
+  end
+
+  # Q49: ao gerar C, a APAC conta como exportada (e os realizados dela como
+  # usados) só pela versão MAIS NOVA da remessa de competência ANTERIOR a C;
+  # a competência posterior não conta. Antes, regerar 202611 refazia a
+  # remessa de 202612 (Y) sem as marcas de X: Y tomava o 12/11 e X saía do v2.
+  it "Q49: X exportada em 202611 v1; 202612 gerada com Y; a regeração de 202611 mantém X no v2 e 202612 segue sem X" do
+    x, y = overlapping_apacs!
+    generate
+    expect(procedures_of(ApacExport.find(json_body["id"]).bytes, number_of(x))).to eq([ [ "0305010107", "225125", 2 ] ])
+
+    travel_to Time.zone.local(2026, 12, 10, 10, 0)
+    record!(x, "0305010107", on: Date.new(2026, 12, 3))
+    generate(competence: "202612")
+    expect(procedures_of(ApacExport.find(json_body["id"]).bytes, number_of(y))).to eq([ [ "0305010107", "225125", 1 ] ])
+
+    generate # 202611 de novo
+    expect([ response.status, json_body["version"] ]).to eq([ 201, 2 ])
+    november = ApacExport.find(json_body["id"]).bytes
+    expect(procedures_of(november, number_of(x))).to eq([ [ "0305010107", "225125", 2 ] ])
+    expect(records(november, "14", number_of(y))).to be_empty
+
+    generate(competence: "202612")
+    expect([ response.status, json_body["version"] ]).to eq([ 201, 2 ])
+    december = ApacExport.find(json_body["id"]).bytes
+    expect(records(december, "14", number_of(x))).to be_empty
+    expect(procedures_of(december, number_of(y))).to eq([ [ "0305010107", "225125", 1 ] ])
+  end
+
+  # Q48 (3): a janela das remessas lidas vem da validade da APAC
+  # (ApacCatalog::VALIDITY_EXTRA_MONTHS, a fonte do Regulation::Validity),
+  # nunca de um 2 fixo. Com validade de 4 competências (202611–202702), a
+  # remessa de 202702 lê 202611..202701 e não repete X.
+  it "Q48 (3): a janela segue a validade da APAC — validade 202611–202702, X de 202611 não volta em 202702" do
+    stub_const("Regulation::ApacCatalog::VALIDITY_EXTRA_MONTHS", { "apac" => 3, "oci" => 1 }.freeze)
+    x = hemodialysis!(performed: 2, quantity: 2)
+    expect(x.current_authorization).to have_attributes(valid_from_competence: "202611", valid_until_competence: "202702")
+    generate
+    expect(records(ApacExport.find(json_body["id"]).bytes, "14", number_of(x)).size).to eq(1)
+
+    travel_to Time.zone.local(2027, 2, 10, 10, 0)
+    generate(competence: "202702")
+    expect([ response.status, json_body ]).to eq([ 422, { "error" => "nothing_to_export", "skipped" => [] } ])
+  end
+
+  # Q48 (2): a APAC única que chega à última competência da validade sem o
+  # principal realizado vai a `skipped` (principal_not_performed) nessa
+  # remessa. O secundário com instrumento BPA (procedures.yml bpa_instruments)
+  # nunca foi segurado (oci_secondary_active é só da OCI): faturável no BPA
+  # desde a gravação, entra nas linhas do BPA da competência.
+  it "Q48 (2): principal não realizado até a última competência → skipped principal_not_performed; o secundário de BPA vai ao BPA" do
+    procedures = [ { "sigtap_code" => "0305010107", "role" => "principal", "quantity" => 1 },
+                   { "sigtap_code" => "0202010503", "role" => "secondary", "quantity" => 1 } ]
+    request = authorized!(kind: "apac", code: "0305010107", procedures: procedures)
+    exam = record!(request, "0202010503", cbo: "221205")
+    other = hemodialysis!(performed: 0, quantity: 1)
+    expect(exam.regulation_authorization_id).to eq(request.current_authorization.id)
+    expect(exam).to have_attributes(instrument: "bpa_c", billable: true, blocking_reasons: [])
+
+    generate # 202611 não é a última: pendente, fora do arquivo e fora de skipped
+    expect([ response.status, json_body ]).to eq([ 422, { "error" => "nothing_to_export", "skipped" => [] } ])
+
+    travel_to Time.zone.local(2026, 12, 10, 10, 0)
+    generate(competence: "202612")
+    expect(response).to have_http_status(:unprocessable_entity)
+    expect(json_body).to match("error" => "nothing_to_export", "skipped" => match_array([
+      { "authorization_id" => request.current_authorization.id, "reason" => "principal_not_performed" },
+      { "authorization_id" => other.reload.current_authorization.id, "reason" => "principal_not_performed" }
+    ]))
+
+    record!(other, "0305010107", on: Date.new(2026, 12, 3))
+    generate(competence: "202612")
+    expect([ response.status, json_body["apacs"], json_body["skipped"].map { |s| s["reason"] } ]).to eq([ 201, 1, %w[principal_not_performed] ])
+
+    expect(exam.reload).to have_attributes(billable: true, blocking_reasons: [], billing_export_id: nil)
+    built = Billing::Lines.build(period: exam.billing_period, establishment: Billing::Establishment.for_unit(unit), procedures: [ exam ],
+                                 settings: BillingSetting.current)
+    expect(built.lines_bpa_c).to eq(1)
+    expect(built.bytes.split("\r\n").last[0, 2] + built.bytes.split("\r\n").last[26, 10]).to eq("020202010503")
   end
 
   # Ruling do controlador (Q41): a remessa conta pela simulação de vagas do
