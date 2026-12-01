@@ -133,7 +133,9 @@ module Regulation
         next unless request.current_authorization&.id == authorization.id
 
         oci = request.authorization_kind == "oci"
-        tally = oci ? Tally.due(oci_procedures(request, unit, used)) : apac_procedures(request, authorization, unit, competence, month, used, sigtap)
+        # Onda final (item 8): o que a APAC conta vai a `view`; vira `used` só se ela entrar no arquivo.
+        view = used.dup
+        tally = oci ? Tally.due(oci_procedures(request, unit, view)) : apac_procedures(request, authorization, unit, competence, month, view, sigtap)
         next if tally.pending?
 
         counted = tally.counted
@@ -143,6 +145,7 @@ module Regulation
         if reason
           skipped << { authorization_id: authorization.id, reason: reason }
         else
+          used.replace(view)
           apacs << apac
           links.concat(links_of(authorization, counted))
         end
@@ -191,14 +194,14 @@ module Regulation
     end
 
     # Q44: Tally pendente; principal_not_performed na última competência sem o
-    # principal (Q48 2, nada consumido); senão due com os contados da validade
-    # até o fim da competência.
-    def apac_procedures(request, authorization, unit, competence, month, used, sigtap)
+    # principal (Q48 2); senão due com os contados da validade até o fim da
+    # competência. `view`: a cópia de `used` da APAC (quem chama a guarda só
+    # se ela entrar no arquivo).
+    def apac_procedures(request, authorization, unit, competence, month, view, sigtap)
       window = validity(authorization)
       range = window.begin..[ window.end, month.end ].min
       return Tally.pending if range.begin > range.end
 
-      view = used.dup # só vale se a APAC entrar (Q44)
       counted = request.requested_procedures.map do |row|
         candidates = not_billed_in_bpa(PerformedProcedure.recorded.where(patient_id: request.patient_id, sigtap_code: row.sigtap_code,
                                                                          health_unit_id: unit.id, performed_on: range))
@@ -215,11 +218,11 @@ module Regulation
       complete = counted.all? { |c| c.units >= c.row.quantity || (c.row.role == "secondary" && sigtap.bpa?(c.row.sigtap_code)) }
       return Tally.pending unless complete || last
 
-      used.replace(view)
       Tally.due(counted.reject { |c| c.items.empty? })
     end
 
     # Principal (quantidade 1, sem realizado) e os secundários pelas vagas.
+    # `used`: a cópia da OCI (quem chama a guarda só se ela entrar).
     def oci_procedures(request, unit, used)
       principal = request.requested_procedures.find { |row| row.role == "principal" }
       secondaries = request.requested_procedures.select { |row| row.role == "secondary" }

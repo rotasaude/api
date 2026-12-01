@@ -480,6 +480,24 @@ RSpec.describe "Regulação — remessa APAC (26b)", type: :request do
     expect(procedures_of(bytes, number_of(request))).to contain_exactly([ "0901010014", "225125", 1 ], [ "0301010072", "225125", 1 ])
   end
 
+  # Onda final (item 8): o que a APAC conta só vira `used` quando ela ENTRA no
+  # arquivo. X (pedida antes, número menor) toma os dois realizados e sai por
+  # missing_cid; Y, do mesmo paciente e código, conta os dois e entra.
+  it "APAC recusada (skipped) não segura unidades para a APAC seguinte da mesma remessa" do
+    x = authorized!(kind: "apac", code: "0305010107", quantity: 2)
+    travel_to(now + 1.minute)
+    y = authorized!(kind: "apac", code: "0305010107", quantity: 2, citizen: Citizen.find_by!(patient_id: x.patient_id))
+    expect(number_of(x) < number_of(y)).to be(true)
+    2.times { |i| record!(x, "0305010107", on: Date.new(2026, 11, 12 + i)) }
+    x.laudo.update_columns(cid_principal: "I1099") # fora do formato do apa_cidpri
+    generate
+    expect(response).to have_http_status(:created)
+    expect(json_body["skipped"]).to eq([ { "authorization_id" => x.current_authorization.id, "reason" => "missing_cid" } ])
+    bytes = ApacExport.find(json_body["id"]).bytes
+    expect(records(bytes, "14", number_of(x))).to be_empty
+    expect(procedures_of(bytes, number_of(y))).to eq([ [ "0305010107", "225125", 2 ] ])
+  end
+
   # Q46 (fix round 1): a APAC que não pode ser escrita sai do arquivo e vai a
   # `skipped` — nunca 500, sem dado pessoal.
   it "Q46: OCI só com secundários marcados à mão, paciente sem CEP e sem CNS → skipped; nenhuma escrita → nothing_to_export" do

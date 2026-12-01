@@ -4,8 +4,8 @@
 # estabelecimento solicitante, paciente (CPF, ou CNS na falta dele), procedimentos,
 # CID, justificativa, achados, caráter e clínica (AIH), solicitante (nome, CBO,
 # conselho), autorizador (número, validade e executante quando emitida; vazio
-# antes disso) e as linhas de assinatura quando não há rodapé (com rodapé, o
-# PDF vai à assinatura digital, Task 15). O conteúdo do laudo sai só nos bytes:
+# antes disso e sempre no PDF com rodapé, Q53) e as linhas de assinatura quando
+# não há rodapé (com rodapé, o PDF vai à assinatura digital, Task 15). O conteúdo do laudo sai só nos bytes:
 # nunca em log, exceção nem inspect.
 #
 # Q51 (Task 15): o nome e a competência de cada procedimento saem do canônico
@@ -39,7 +39,10 @@ module Regulation
       diagnosis(pdf, laudo)
       aih(pdf, laudo) if kind == "aih"
       requester(pdf, request)
-      authorizer(pdf, request.current_authorization)
+      # Q53 (onda final, item 8): o PDF que vai à assinatura (com rodapé) sai
+      # com o autorizador em branco, emitida ou não — o número chega ao
+      # executante pela guia e pela tela.
+      authorizer(pdf, footer ? nil : request.current_authorization)
       signatures(pdf) unless footer
       pdf.render
     end

@@ -31,17 +31,8 @@ RSpec.describe Regulation::ApacGate, type: :model do
     expect(described_class.usable?(city)).to be(false)
   end
 
-  it "enabled? só lê o interruptor" do
-    expect(described_class.enabled?(city)).to be(false)
-    enable!
-    stub_state
-    allow(Terminology::SigtapBilling).to receive(:loaded?).and_return(false)
-    expect(described_class.enabled?(city)).to be(true)
-    expect(described_class.usable?(city)).to be(false)
-  end
-
-  it "enabled? e usable? são falsos sem cidade" do
-    expect(described_class.enabled?(nil)).to be(false)
+  it "usable? é falso sem cidade; enabled? não existe mais (onda final: sem chamador)" do
     expect(described_class.usable?(nil)).to be(false)
+    expect(described_class).not_to respond_to(:enabled?)
   end
 end
