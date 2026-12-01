@@ -24,7 +24,8 @@ module Billing
         procedures = PerformedProcedure.recorded.where(billing_period_id: period.id).order(:id).lock
                                        .includes(:patient, professional_user: :professional).to_a
         cache = SigtapCache.new # SIGTAP lida uma vez por release e código sob a trava (I2)
-        procedures.each { |procedure| Recalculate.call(procedure, establishment: establishment, cache: cache) }
+        candidates = Regulation::OciBlock.candidates(procedures) # módulo 26b: uma consulta, não uma por procedimento
+        procedures.each { |procedure| Recalculate.call(procedure, establishment: establishment, cache: cache, oci_candidates: candidates) }
         billable = procedures.select(&:billable)
         next Result.fail(:nothing_to_export) if billable.empty?
 
