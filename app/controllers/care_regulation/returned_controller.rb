@@ -42,7 +42,7 @@ module CareRegulation
       today = Time.zone.today
       # Q25 e Q62 (b): o laudo, o cid10 e a justificativa do pedido por laudo só
       # na linha de quem lê o laudo (laudo_reader?: quem pediu; o regulador).
-      batch = Json.batch(rows, today: today, procedures: true) # onda final (item 5): nomes SIGTAP e reservas em lote
+      batch = Json.batch(rows, today: today, procedures: true, laudo: true) # onda final (item 5): nomes SIGTAP e reservas em lote
       regulator = Current.user.has_role?("care_regulator")
       items = rows.map do |r|
         reader = r.laudo_reader?(Current.user, regulator: regulator)

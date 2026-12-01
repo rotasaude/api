@@ -57,7 +57,7 @@
 #     e, na última competência, `skipped` principal_not_performed (Q48 2).
 #
 # Recusas por APAC (Q46; nunca 500, sem dado pessoal): a APAC sai do arquivo
-# e vai a `skipped` ({ authorization_id, reason }):
+# e vai a `skipped` ({ authorization_id, regulation_request_id, request_ref, sigtap_code, reason }):
 #   - principal_not_performed (Q48 2): APAC única na ÚLTIMA competência da
 #     validade sem o principal contado na unidade. Nada é gravado: os
 #     realizados dela com instrumento BPA (procedures.yml bpa_instruments)
@@ -155,7 +155,7 @@ module Regulation
         apac = reason ? nil : safely { apac(request, authorization, unit, competence, ibge, today, counted, sigtap, contacts[request.patient_id]) }
         reason ||= "invalid_field" unless apac && ApacFile.writable?(apac)
         if reason
-          skipped << { authorization_id: authorization.id, reason: reason }
+          skipped << skipped_item(request, authorization, reason)
         else
           used.replace(view)
           apacs << apac
@@ -163,6 +163,15 @@ module Regulation
         end
       end
       Selection.new(apacs: apacs, skipped: skipped, links: links)
+    end
+
+    # Q74: o item de `skipped` — a autorização, o pedido (id e `request_ref`, como a
+    # revisão de APAC), o SIGTAP do principal e o motivo. Nunca o
+    # paciente, o laudo, o CID nem o número (os solicitados já vêm no preload).
+    def skipped_item(request, authorization, reason)
+      principal = request.requested_procedures.find { |row| row.role == "principal" }
+      { authorization_id: authorization.id, regulation_request_id: request.id, request_ref: RndsJson.request_ref(request.id),
+        sigtap_code: principal&.sigtap_code, reason: reason }
     end
 
     # Q52: as ligações da versão mais nova da remessa de cada OUTRA competência
@@ -421,7 +430,7 @@ module Regulation
       end
     end
 
-    private_class_method :authorizations, :taken!, :links_of, :apac_procedures, :oci_procedures,
+    private_class_method :authorizations, :skipped_item, :taken!, :links_of, :apac_procedures, :oci_procedures,
                          :not_billed_in_bpa, :take, :validity, :refusal, :demographics?, :iso_date?, :cid, :safely, :apac, :records,
                          :executor, :consultations, :exit_reason, :responsible
   end
