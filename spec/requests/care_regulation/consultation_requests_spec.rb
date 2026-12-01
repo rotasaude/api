@@ -712,19 +712,29 @@ RSpec.describe "Regulação — pedido por laudo na consulta (26b)", type: :requ
       request.reload
     end
 
-    it "Q25: a resposta do complemento traz o laudo só a quem pediu; a colega da unidade recebe 200 sem o laudo" do
+    # Q67 (a): só quem lê o laudo (laudo_reader?: quem pediu OU o regulador) e
+    # passa na regra de complemento do 26a complementa o pedido por laudo; a
+    # colega da unidade (com CID permitido) recebe o 404 do pedido que não
+    # existe (Q50) e nada muda.
+    it "Q67: a colega da unidade complementa o oci devolvido → 404 not_found, nada muda; quem pediu complementa e lê o laudo" do
       colleague_case = returned_laudo!
+      version = colleague_case.version
+      laudo = colleague_case.laudo.reload.attributes
+      procedures = colleague_case.requested_procedures.reload.map(&:attributes)
+      events = colleague_case.events.count
       sign_in_as(doctor!(unit))
       json_post "/regulation/requests/#{colleague_case.id}/complement", justification: "Mamografia anterior anexada ao prontuário",
-                                                                        version: colleague_case.version
-      expect(response).to have_http_status(:ok)
-      expect(json_body).to include("id" => colleague_case.id, "status" => "pending")
-      expect(json_body.keys).not_to include("laudo")
-      # Onda final (item 3 a): quem não lê o laudo também não recebe o CID nem a justificativa.
-      expect(json_body).to include("cid10" => nil, "justification" => nil)
-      expect(json_body["events"].map { |e| e["reason"] }).not_to include("Mamografia anterior anexada ao prontuário")
-      expect(json_body["procedures"].size).to eq(3)
-      expect(response.body).not_to include(summary)
+                                                                        cid10: "E119", version: version
+      expect([ response.status, json_body ]).to eq([ 404, { "error" => "not_found" } ])
+      expect(colleague_case.reload).to have_attributes(status: "returned", version: version, cid10: "I10")
+      expect(colleague_case.laudo.reload.attributes).to eq(laudo)
+      expect(colleague_case.requested_procedures.reload.map(&:attributes)).to eq(procedures)
+      expect(colleague_case.events.count).to eq(events)
+      json_post "/regulation/requests/#{SecureRandom.uuid}/complement", justification: "Mamografia anterior anexada ao prontuário",
+                                                                        version: version
+      not_found_body = response.body
+      json_post "/regulation/requests/#{colleague_case.id}/complement", justification: "x", version: "1"
+      expect([ response.status, response.body ]).to eq([ 404, not_found_body ])
 
       own_case = returned_laudo!
       sign_in_as(doctor)
