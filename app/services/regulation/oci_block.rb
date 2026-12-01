@@ -57,25 +57,41 @@ module Regulation
       allocate(slots, earlier + [ [ NEW, performed_on, quantity ] ]).fetch(NEW)
     end
 
-    # As vagas: [unidades, validade] de cada secundário de OCI ativa com o código.
+    # Task 12 (Q41, ruling do controlador): quem ocupa cada vaga — a mesma
+    # simulação do bloqueio, com o dono da vaga. -> { id do secundário
+    # solicitado => [[id do realizado, unidades], ...] } (vazio sem OCI ativa
+    # com o código). A remessa APAC conta por aqui, nunca pela ligação.
+    def allocation(patient_id, code)
+      slots = slots(patient_id, code)
+      return {} if slots.empty?
+
+      taken = Hash.new { |hash, key| hash[key] = [] }
+      assign(slots, recorded(patient_id, code, slots)) { |row_id, key, units| taken[row_id] << [ key, units ] }
+      taken.to_h
+    end
+
+    # As vagas: [unidades, validade, id do secundário] de cada secundário de
+    # OCI ativa com o código, na ordem do pedido (requested_at, id): o empate
+    # de validade vai à OCI pedida antes (como a ligação, PerformedLink).
     def slots(patient_id, code)
       RegulationRequestedProcedure.secondary.joins(:regulation_request)
                                   .where(sigtap_code: code, regulation_requests: { patient_id: patient_id, authorization_kind: "oci" })
                                   .where("regulation_requests.oci_outcome IS DISTINCT FROM 'not_concluded'")
+                                  .order("regulation_requests.requested_at", "regulation_requests.id", :id)
                                   .preload(:regulation_request).to_a.filter_map do |row|
         current = row.regulation_request.current_authorization
         next unless current && current.stage != "review_denied"
 
         range = window(current)
-        range && [ row.quantity, range ]
+        range && [ row.quantity, range, row.id ]
       end
     end
 
     # [[id, performed_on, quantity]] na união das validades, pela ordem de
     # realização, sem os ligados a OCI encerrada not_concluded (Q42).
     def recorded(patient_id, code, slots)
-      from = slots.map { |_, range| range.begin }.min
-      ends = slots.map { |_, range| range.end }
+      from = slots.map { |_, range, _| range.begin }.min
+      ends = slots.map { |_, range, _| range.end }
       span = ends.include?(nil) ? (from..) : (from..ends.max)
       released = RegulationRequestedProcedure.joins(:regulation_request)
                                              .where(regulation_requests: { patient_id: patient_id, oci_outcome: "not_concluded" })
@@ -86,8 +102,15 @@ module Regulation
     end
 
     # -> { chave => bloqueado? }
-    def allocate(slots, items)
-      free = slots.map { |units, range| [ range, units ] }.sort_by { |range, _| range.end || OPEN_END }
+    def allocate(slots, items) = assign(slots, items)
+
+    # A simulação: cada realizado, pela ordem, toma vagas livres das validades
+    # que cobrem a data, da que termina antes (empate: a ordem das vagas, estável).
+    # Rende (id do secundário, chave, unidades) a cada vaga tomada.
+    # -> { chave => bloqueado? }
+    def assign(slots, items)
+      free = slots.each_with_index.sort_by { |(_, range, _), index| [ range.end || OPEN_END, index ] }
+                  .map { |(units, range, row_id), _| [ range, units, row_id ] }
       items.to_h do |key, on, quantity|
         wanted = quantity
         free.each do |slot|
@@ -97,6 +120,7 @@ module Regulation
           taken = [ slot[1], wanted ].min
           slot[1] -= taken
           wanted -= taken
+          yield slot[2], key, taken if block_given?
         end
         [ key, wanted < quantity ]
       end
@@ -112,6 +136,6 @@ module Regulation
       until_competence ? first..Date.strptime(until_competence, "%Y%m").end_of_month : first..
     end
 
-    private_class_method :slots, :recorded, :allocate
+    private_class_method :slots, :recorded, :allocate, :assign
   end
 end

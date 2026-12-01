@@ -20,6 +20,17 @@ oci_validity_competences: 2
 #   PMAE (vendor/regulation/2026-11-30/4_Manual-PMAE-OCIs.pdf) não trata do campo; "00" vem de um manual do SIA.
 apac_single_exit_reason: "12"
 apac_care_type: "00"
+# Padrões da remessa (contrato 26b Q23 B8, confirmados pelo coordenador; gate de go-live com a SES/VERSIA, como acima):
+# - apa_tipapac: 3 = APAC única (layout, campo 10; Manual PMAE p. 13: OCI "não admite APAC de continuidade");
+# - apa_carate: 01 = eletivo (layout, campo 34; Manual PMAE p. 16: OCI "necessariamente Eletivo");
+# - apa_nascpcnte: 010 = brasileiro (Anexo VIII da PT/MS/SAS 205/96) enquanto o paciente não tiver nacionalidade;
+# - apa_codemis (Portaria SAS 637/2005): prefixo + IBGE de 6 dígitos da cidade (CityProfile) + sufixo — formato
+#   proposto, a conferir com a SES (o código do órgão emissor da cidade).
+apac_type: "3"
+apac_character: "01"
+apac_nationality: "010"
+apac_issuer_prefix: "M"
+apac_issuer_suffix: "001"
 examples:
   # código — nome (instrumentos de registro, competência 202610)
   regulable:
