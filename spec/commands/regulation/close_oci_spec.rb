@@ -174,4 +174,53 @@ RSpec.describe "Regulation::CloseOci", type: :model do
     expect(close(pending, outcome: "not_concluded").reason).to eq(:invalid_transition)
     expect(pending.reload).to have_attributes(oci_outcome: nil, version: pending_version)
   end
+
+  # Q43 (c): encerrada a OCI, as decisões do 26a falta (missed) e cancelar →
+  # invalid_transition, sem gravar nada (Q9). (d): o not_concluded devolve a
+  # reserva pelo ponto único (Reservations.release!) — coberto acima.
+  describe "Q43: decisões do 26a depois do encerramento" do
+    let(:reason) { "Paciente desistiu do acompanhamento na unidade" }
+
+    def cancel(request) = CareRegulation::Decide.call(request: request, decision: "cancel", reason: reason, version: request.reload.version,
+                                                      by: regulator)
+
+    it "cancelar a OCI encerrada (concluded ou not_concluded) → invalid_transition, nada gravado" do
+      request = oci!
+      expect(close(request, outcome: "not_concluded", exit_reason: "1.4")).to be_ok
+      other = oci!
+      performed!(other, "0204030030")
+      performed!(other, "0301010072")
+      expect(close(other)).to be_ok
+
+      [ request, other ].each do |closed|
+        version = closed.reload.version
+        authorization = closed.current_authorization
+        expect(cancel(closed).reason).to eq(:invalid_transition)
+        expect(closed.reload).to have_attributes(status: "authorized", version: version)
+        expect(authorization.reload.released_at).to be_nil
+      end
+      expect(DomainEvent.where(name: "regulation_request.cancelled")).to be_empty
+    end
+
+    it "falta (missed) e cancelar a OCI encerrada no prestador externo agendado → invalid_transition" do
+      contracted = external_provider!
+      fpo_line!(provider: contracted, code: "0901010014", financing: "faec", faec_program: "040086", amount_cents: 500_000)
+      request = laudo_request!(kind: "oci", code: "0901010014")
+      offer = offer!(provider: contracted, target_type: "procedure", target_code: "0901010014", month: Date.new(2026, 11, 1), quantity: 10)
+      authorized = CareRegulation::Authorize.call(request: request, offer_id: offer.id, version: request.version, by: regulator, apac: true)
+      raise "autorização recusada: #{authorized.reason}" if authorized.failure?
+
+      scheduled = CareRegulation::ScheduleExternal.call(request: request.reload, at: (now - 1.day).iso8601, place: "Clínica contratada",
+                                                        notes: nil, version: request.version, by: regulator)
+      raise "agendamento recusado: #{scheduled.reason}" if scheduled.failure?
+      expect(close(request, outcome: "not_concluded", exit_reason: "1.4")).to be_ok
+      version = request.reload.version
+
+      missed = CareRegulation::RecordOutcome.call(request: request, result: "missed", version: version, by: regulator)
+      expect(missed.reason).to eq(:invalid_transition)
+      expect(cancel(request).reason).to eq(:invalid_transition)
+      expect(request.reload).to have_attributes(status: "scheduled", misses: 0, version: version)
+      expect(request.events.where(status: %w[missed cancelled])).to be_empty
+    end
+  end
 end

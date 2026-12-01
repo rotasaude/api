@@ -19,6 +19,11 @@
 #     o secundário da OCI deixa de ser oci_secondary_active; competência
 #     fechada fica para a reabertura (o fechamento recalcula tudo).
 #
+# Q43: a OCI encerrada `not_concluded` sai da lista (`awaiting`) e o `issue`
+# nela → invalid_transition (o feito segue em BPA-I; número nenhum); o `deny`
+# segue valendo. A `concluded` continua revisável: só vai à remessa APAC
+# depois de numerada (Task 12).
+#
 # Revisável: a autorização vigente do pedido (a última não liberada), em
 # `awaiting_review`, com o pedido `authorized`, `scheduled` ou `completed`
 # (REVIEWABLE_STATUSES) e não regulado pelo estado. A autorização consumida
@@ -40,6 +45,7 @@ module Regulation
     DECISIONS = %w[issue deny].freeze
     REVIEWABLE_STATUSES = %w[authorized scheduled completed].freeze
     STAGE = "awaiting_review".freeze
+    NOT_CONCLUDED = "not_concluded".freeze
 
     module_function
 
@@ -65,6 +71,7 @@ module Regulation
         authorization.reload
         next Result.fail(:stale_version) if version != request.version
         next Result.fail(:invalid_transition) unless reviewable?(request, authorization)
+        next Result.fail(:invalid_transition) if !deny && request.oci_outcome == NOT_CONCLUDED
         next Result.fail(:authorizer_not_allowed) unless Authorizer.check(user: by, request: request) == :ok
         next Result.fail(:settings_missing) if !deny && !uf_ready
 
@@ -98,6 +105,7 @@ module Regulation
       RegulationAuthorization.where(stage: STAGE, released_at: nil)
                              .joins(:regulation_request)
                              .where(regulation_requests: { status: REVIEWABLE_STATUSES, state_regulated: false })
+                             .where("regulation_requests.oci_outcome IS DISTINCT FROM ?", NOT_CONCLUDED)
                              .where(<<~SQL.squish)
                                NOT EXISTS (SELECT 1 FROM regulation_authorizations newer
                                            WHERE newer.regulation_request_id = regulation_authorizations.regulation_request_id

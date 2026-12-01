@@ -25,6 +25,9 @@
 # Transition para cancelled/denied (o ponto único), com ou sem vaga consumida
 # e com o interruptor em qualquer estado; nada a fazer aqui.
 #
+# Módulo 26b (Q43): OCI encerrada (oci_outcome gravado) não recebe decisão do
+# 26a → invalid_transition, antes de qualquer escrita (Q9).
+#
 # Motivo nunca em log, evento nem Result de recusa.
 module CareRegulation
   module Decide
@@ -59,6 +62,7 @@ module CareRegulation
         request.lock!(LOCK)
         next Result.fail(:stale_version) if version != request.version
         next Result.fail(:invalid_transition) unless rule.fetch(:from).include?(request.status)
+        next Result.fail(:invalid_transition) unless request.oci_outcome.nil?
 
         if cancel
           current = vigente(request)

@@ -302,6 +302,34 @@ RSpec.describe Regulation::ReviewAuthorization, type: :model do
       expect(p2.reload).to have_attributes(billable: true, blocking_reasons: [])
     end
 
+    # Q43 (a)/(b): a OCI encerrada not_concluded sai da lista de revisão e o
+    # issue nela → invalid_transition (sem consumir número); o deny segue. A
+    # concluded continua revisável (vai à remessa só depois de numerada).
+    it "Q43: OCI not_concluded fora da lista e issue → invalid_transition; deny vale; concluded segue revisável" do
+      closed, closed_authorization = oci_awaiting!
+      expect(Regulation::CloseOci.call(request: closed, outcome: "not_concluded", exit_reason: "1.4", version: closed.reload.version,
+                                       by: regulator)).to be_ok
+      concluded, concluded_authorization = oci_awaiting!
+      concluded.requested_procedures.secondary.each do |row|
+        row.update_columns(performed_at: Date.new(2026, 11, 9), performed_source: "manual", performed_by_user_id: regulator.id)
+      end
+      expect(Regulation::CloseOci.call(request: concluded, outcome: "concluded", exit_reason: "1.2", version: concluded.reload.version,
+                                       by: regulator)).to be_ok
+
+      expect(described_class.awaiting.pluck(:id)).to contain_exactly(concluded_authorization.id)
+      oci_range = AuthorizationNumberRange.find_by!(kind: "apac", fifth_digit: "7")
+      version = closed.reload.version
+      expect(review(closed_authorization, "issue", request: closed).reason).to eq(:invalid_transition)
+      expect(closed_authorization.reload).to have_attributes(stage: "awaiting_review", number: nil)
+      expect([ closed.reload.version, oci_range.reload.next_number ]).to eq([ version, 1 ])
+      expect(DomainEvent.where(name: "regulation_authorization.issued")).to be_empty
+
+      expect(review(closed_authorization, "deny", request: closed, reason: reason)).to be_ok
+      expect(closed_authorization.reload.stage).to eq("review_denied")
+      expect(review(concluded_authorization, "issue", request: concluded)).to be_ok
+      expect(concluded_authorization.reload.stage).to eq("issued")
+    end
+
     it "emitida (issue) não recalcula: o secundário segue em andamento" do
       request, authorization = oci_awaiting!
       consultation = record!(request, "0301010072")
