@@ -84,9 +84,9 @@ RSpec.describe "Regulação — remessa APAC (26b)", type: :request do
   end
 
   def number_of(request) = request.reload.current_authorization.number
-  # Q74: um item de `skipped` — a autorização, o pedido (o `id` da fila do 26a), o principal e o motivo.
+  # Q74: um item de `skipped` — a autorização, o pedido (id e request_ref), o principal e o motivo.
   def skip_of(request, reason)
-    { "authorization_id" => request.reload.current_authorization.id, "id" => request.id,
+    { "authorization_id" => request.reload.current_authorization.id, "regulation_request_id" => request.id, "request_ref" => Regulation::RndsJson.request_ref(request.id),
       "sigtap_code" => request.requested_procedures.find_by!(role: "principal").sigtap_code, "reason" => reason }
   end
   def rows_of(bytes) = bytes.split("\r\n")

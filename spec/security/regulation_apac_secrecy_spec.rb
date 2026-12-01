@@ -410,7 +410,8 @@ RSpec.describe "Sigilo da regulação por laudo (26b)", type: :request do
       expect(ids[:review]["events"].map { |event| event["status"] }).to include("review_denied")
       expect(ids[:aih_detail]["events"].find { |event| event["status"] == "review_denied" }["reason"]).to eq(secrecy::REVIEW_REASON)
       expect(ids[:export]).to include("apacs" => 1)
-      expect(ids[:export]["skipped"]).to eq([ { "authorization_id" => ids[:skipped_auth], "id" => ids[:skipped_request],
+      expect(ids[:export]["skipped"]).to eq([ { "authorization_id" => ids[:skipped_auth], "regulation_request_id" => ids[:skipped_request],
+                                                "request_ref" => Regulation::RndsJson.request_ref(ids[:skipped_request]),
                                                 "sigtap_code" => ids[:skipped_code], "reason" => "missing_demographics" } ])
       expect(ids[:signature_read]).to include("document_type" => "regulation_laudo")
       expect(ids[:decrypted]).to include(summary: secrecy::TEXTS[:summary], findings: secrecy::TEXTS[:findings], cid_secondary: secrecy::CID_SECONDARY,
@@ -504,9 +505,9 @@ RSpec.describe "Sigilo da regulação por laudo (26b)", type: :request do
       review = responses.find { |r| r[:route] == "POST /regulation/authorizations/:id/review" && r[:status] == 200 }
       expect(secrecy.contains?(review[:haystack], secrecy::REVIEW_REASON)).to be(false)
       expect(JSON.parse(review[:raw])["events"].find { |event| event["status"] == "review_denied" }["reason"]).to be_nil
-      # Q46/Q74: skipped só com os ids da autorização e do pedido, o código SIGTAP do principal e o código do motivo.
+      # Q46/Q74: skipped só com os ids da autorização e do pedido, a referência, o código SIGTAP do principal e o código do motivo.
       skipped = ids[:export]["skipped"]
-      expect(skipped.map { |item| item.keys.sort }.uniq).to eq([ %w[authorization_id id reason sigtap_code] ])
+      expect(skipped.map { |item| item.keys.sort }.uniq).to eq([ %w[authorization_id reason regulation_request_id request_ref sigtap_code] ])
       expect(skipped.map { |item| item["reason"] }).to all(be_in(secrecy::SKIP_REASONS))
       expect(ids[:exports]["items"].map(&:keys).flatten.uniq).not_to include("file", "skipped")
     end

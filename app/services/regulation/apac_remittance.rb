@@ -57,7 +57,7 @@
 #     e, na última competência, `skipped` principal_not_performed (Q48 2).
 #
 # Recusas por APAC (Q46; nunca 500, sem dado pessoal): a APAC sai do arquivo
-# e vai a `skipped` ({ authorization_id, id, sigtap_code, reason }):
+# e vai a `skipped` ({ authorization_id, regulation_request_id, request_ref, sigtap_code, reason }):
 #   - principal_not_performed (Q48 2): APAC única na ÚLTIMA competência da
 #     validade sem o principal contado na unidade. Nada é gravado: os
 #     realizados dela com instrumento BPA (procedures.yml bpa_instruments)
@@ -165,12 +165,13 @@ module Regulation
       Selection.new(apacs: apacs, skipped: skipped, links: links)
     end
 
-    # Q74: o item de `skipped` — a autorização, o pedido (o `id` da fila do 26a,
-    # CareRegulation::Json.list_item), o SIGTAP do principal e o motivo. Nunca o
+    # Q74: o item de `skipped` — a autorização, o pedido (id e `request_ref`, como a
+    # revisão de APAC), o SIGTAP do principal e o motivo. Nunca o
     # paciente, o laudo, o CID nem o número (os solicitados já vêm no preload).
     def skipped_item(request, authorization, reason)
       principal = request.requested_procedures.find { |row| row.role == "principal" }
-      { authorization_id: authorization.id, id: request.id, sigtap_code: principal&.sigtap_code, reason: reason }
+      { authorization_id: authorization.id, regulation_request_id: request.id, request_ref: RndsJson.request_ref(request.id),
+        sigtap_code: principal&.sigtap_code, reason: reason }
     end
 
     # Q52: as ligações da versão mais nova da remessa de cada OUTRA competência
