@@ -38,11 +38,21 @@ module Regulation
       end
     end
 
-    # Importação da FPO (Q10): a situação, o relatório e as linhas conferidas.
-    # Nunca o arquivo nem o hash dele.
+    # Importação da FPO (Q10): a situação e o relatório resumido. Nunca o
+    # arquivo nem o hash dele. Onda final (3): sem as linhas — elas vêm da
+    # listagem paginada (fpo_import_row, GET .../fpo_imports/:id/rows).
     def fpo_import(import)
       { id: import.id, status: import.status, version: import.version, created_at: import.created_at.iso8601,
-        applied_at: import.applied_at&.iso8601, report: import.report, rows: import.rows }
+        applied_at: import.applied_at&.iso8601, report: import.report }
+    end
+
+    # Uma linha conferida da importação. A recusada na aplicação (o prestador
+    # deixou de ser de teto, onda final 2: report.refused_lines) sai `error`
+    # com provider_not_found.
+    def fpo_import_row(row, refused)
+      return row unless refused.include?(row["line"])
+
+      row.merge("status" => "error", "error_codes" => (Array(row["error_codes"]) | %w[provider_not_found]))
     end
 
     # { [competência, código] => nome } dos procedimentos das linhas.

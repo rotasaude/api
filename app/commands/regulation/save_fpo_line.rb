@@ -7,7 +7,9 @@
 # fpo_line_changed) e version + 1.
 #
 # Recusa de campo → invalid_request com o `path` do primeiro campo na ordem de
-# PATHS (chave fora da lista → o nome dela). A mesma (competência, prestador,
+# PATHS (chave fora da lista → o nome dela). Onda final (1): quando o primeiro
+# campo recusado é o nível só porque a linha FAEC não é de procedimento →
+# faec_not_procedure (código próprio), path "level". A mesma (competência, prestador,
 # nível, código, financiamento, programa) → duplicate_fpo_line (o índice
 # único do banco decide na corrida). Sem evento nem auditoria (números da
 # programação, sem pessoa).
@@ -25,8 +27,8 @@ module Regulation
     module_function
 
     # attrs: corpo JSON sem `expected_version` (chaves texto).
-    # -> Result.ok(line:) | fail(:invalid_request | :duplicate_fpo_line | :expected_version_required | :fpo_line_changed,
-    #                            details: { path: })
+    # -> Result.ok(line:) | fail(:invalid_request | :faec_not_procedure | :duplicate_fpo_line | :expected_version_required |
+    #                            :fpo_line_changed, details: { path: })
     def call(attrs:, by:, line: nil, expected_version: nil)
       attrs = attrs.to_h.stringify_keys
       line ? update(line, attrs, expected_version, by) : create(attrs, by)
@@ -39,11 +41,14 @@ module Regulation
       attrs = { "complement_cents_per_unit" => 0, "faec_program" => nil }.merge(attrs)
       id = attrs["care_provider_id"]
       provider = id.is_a?(String) && id.match?(UUID) ? CareProvider.find_by(id: id) : nil
-      failed = FpoRules.errors(competence: attrs["competence"], level: attrs["level"], code: attrs["code"],
-                               financing: attrs["financing"], faec_program: attrs["faec_program"]).map { |code| RULE_PATHS.fetch(code) }
+      errors = FpoRules.errors(competence: attrs["competence"], level: attrs["level"], code: attrs["code"],
+                               financing: attrs["financing"], faec_program: attrs["faec_program"])
+      failed = errors.map { |code| RULE_PATHS.fetch(code) }
       failed << "care_provider_id" unless FpoRules.ceiling_provider?(provider)
       failed.concat(amount_failures(attrs, %w[quantity amount_cents complement_cents_per_unit]))
       path = CREATE_KEYS.find { |key| failed.include?(key) }
+      # Onda final (1): o nível recusado só por FAEC fora do procedimento tem código próprio.
+      return Result.fail(:faec_not_procedure, details: { path: "level" }) if path == "level" && errors.include?("faec_not_procedure")
       return refuse(path) if path
 
       values = attrs.slice(*CREATE_KEYS).merge("care_provider_id" => provider.id)
