@@ -206,6 +206,7 @@ RSpec.describe Billing::Critic, type: :model do
     it "Q42: OCI A not_concluded com o secundário ligado + OCI B ativa → o de A faturável; a vaga de B fica para o seguinte" do
       first_oci = oci!
       citizen = Citizen.find_by!(patient_id: first_oci.patient_id)
+      travel_to(now + 1.minute) # A pedida antes: a ligação vai ao pedido mais antigo (sem empate de requested_at)
       second_oci = laudo_request!(kind: "oci", code: "0901010014", citizen: citizen)
       offer = CareOffer.find_by!(care_provider: provider, target_code: "0901010014")
       expect(CareRegulation::Authorize.call(request: second_oci, offer_id: offer.id, version: second_oci.version, by: regulator,
