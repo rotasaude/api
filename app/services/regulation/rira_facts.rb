@@ -37,6 +37,8 @@ module Regulation
   #   - sem nada disso (falta externa de antes da Q24): sem horário (a
   #     conferência barra com `external_absence_without_schedule`).
   #   O `expired` não é falta (volta a `authorized` no 26a).
+  # - `modality` (26b, Q11): `RndsLimits::MODALITY_BY_KIND[authorization_kind]`
+  #   (aih → "04"; bpa, apac e oci → "09"; o pedido da 26a é bpa).
   # - `status_times`: { situação MIRA => instante da última linha do andamento
   #   que leva a ela } (a `pending` cai no `requested_at` sem linha).
   #
@@ -45,7 +47,7 @@ module Regulation
   RiraFacts = Data.define(
     :patient_cpf, :patient_cns, :requester_cnes, :author_cnes, :requester_id, :target_type, :target_code,
     :sigtap, :sigtap_valid, :performer_cnes, :performer_cbo, :priority, :cid10, :ciap2, :requested_at,
-    :authorized_at, :scheduled_at, :scheduled_ends_at, :absences, :status_times, :own_network
+    :authorized_at, :scheduled_at, :scheduled_ends_at, :absences, :status_times, :own_network, :modality
   )
 
   class RiraFacts
@@ -92,7 +94,8 @@ module Regulation
         requested_at: request.requested_at, authorized_at: authorization&.created_at,
         scheduled_at: scheduled_at, scheduled_ends_at: ends_at,
         absences: absences(request, appointments),
-        status_times: status_times(request).freeze, own_network: own
+        status_times: status_times(request).freeze, own_network: own,
+        modality: RndsLimits::MODALITY_BY_KIND.fetch(request.authorization_kind.presence || "bpa")
       )
     end
 
