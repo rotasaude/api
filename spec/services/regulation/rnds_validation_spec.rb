@@ -16,7 +16,7 @@ RSpec.describe Regulation::RndsValidation, type: :model do
       requested_at: now - 10.days, authorized_at: now - 5.days, scheduled_at: now + 3.days,
       scheduled_ends_at: now + 3.days + 20.minutes,
       absences: [ Regulation::RiraFacts::Slot.new(starts_at: now - 4.days, ends_at: now - 4.days + 20.minutes, cnes: "4567890") ],
-      status_times: {}, own_network: true
+      status_times: {}, own_network: true, modality: "09"
     }.merge(over))
   end
 
@@ -90,6 +90,11 @@ RSpec.describe Regulation::RndsValidation, type: :model do
     expect(check(facts(target_type: "specialty", target_code: "225120", sigtap: "0305010107", sigtap_valid: false), "pending"))
       .to eq([ :blocked, %w[specialty_without_sigtap] ])
     expect(check(facts(sigtap_valid: false), "pending")).to eq(:ok)
+  end
+
+  it "pedido apac só-APAC (procedimento fora da vigência regulável) não cai em specialty_without_sigtap (Q11)" do
+    only_apac = facts(target_type: "procedure", target_code: "0305010107", sigtap: "0305010107", sigtap_valid: false, modality: "09")
+    expect(check(only_apac, "pending")).to eq(:ok)
   end
 
   it "missing_priority (Q15): sem cor decidida nem sugerida, nada é enviado" do

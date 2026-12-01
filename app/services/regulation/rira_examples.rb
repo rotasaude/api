@@ -39,7 +39,7 @@ module Regulation
         requester_id: "2926", target_type: "specialty", target_code: CARDIOLOGIST_CBO, sigtap: CONSULT_SIGTAP,
         sigtap_valid: true, performer_cnes: OWN_UNIT_CNES, performer_cbo: CARDIOLOGIST_CBO, priority: "routine",
         cid10: "I10", ciap2: nil, requested_at: REQUESTED, authorized_at: AUTHORIZED, scheduled_at: nil,
-        scheduled_ends_at: nil, absences: [].freeze, status_times: {}.freeze, own_network: true
+        scheduled_ends_at: nil, absences: [].freeze, status_times: {}.freeze, own_network: true, modality: "09"
       }.merge(over))
     end
 

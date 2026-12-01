@@ -25,7 +25,7 @@ RSpec.describe Regulation::RiraBundle, type: :model do
       performer_cnes: "3456789", performer_cbo: "225120", priority: "routine", cid10: "I10", ciap2: nil,
       requested_at: now - 10.days, authorized_at: now - 5.days, scheduled_at: now + 3.days,
       scheduled_ends_at: now + 3.days + 20.minutes, absences: [ slot(now - 4.days) ],
-      status_times: { "pending" => now - 10.days }, own_network: true
+      status_times: { "pending" => now - 10.days }, own_network: true, modality: "09"
     }.merge(over))
   end
 
@@ -94,6 +94,19 @@ RSpec.describe Regulation::RiraBundle, type: :model do
       expect(composition["type"]).to eq("coding" => [ { "system" => profile.code_systems[:document_type], "code" => "RA" } ])
       expect(composition["category"]).to eq([ { "coding" => [ { "system" => profile.code_systems[:modality], "code" => "09" } ] } ])
       expect(composition["author"]).to eq([ { "identifier" => { "system" => profile.identifiers[:establishment], "value" => "1234567" } } ])
+    end
+
+    it "pedido aih sai com a categoria 04 nas três; oci, apac e bpa seguem 09 (Q11)" do
+      aih = build(facts(modality: "04"))
+      expect(res(aih, "Composition")["category"]).to eq([ { "coding" => [ { "system" => profile.code_systems[:modality], "code" => "04" } ] } ])
+      expect(res(aih, "Appointment")["serviceCategory"]).to eq([ { "coding" => [ { "system" => profile.code_systems[:modality], "code" => "04" } ] } ])
+      expect(res(aih, "ServiceRequest")["category"]).to eq([ { "coding" => [ { "system" => profile.code_systems[:modality], "code" => "04" } ] } ])
+      %w[oci apac bpa].each do |kind|
+        bundle = build(facts(modality: Regulation::RndsLimits::MODALITY_BY_KIND.fetch(kind)))
+        expect([ "Composition", "Appointment", "ServiceRequest" ].map { |t| res(bundle, t).values_at("category", "serviceCategory").compact.first.dig(0, "coding", 0, "code") })
+          .to eq(%w[09 09 09]), kind
+      end
+      expect(Regulation::RndsLimits::MODALITY_BY_KIND).to eq("bpa" => "09", "apac" => "09", "oci" => "09", "aih" => "04")
     end
 
     it "nenhum custodian nem section.title" do
@@ -412,6 +425,16 @@ RSpec.describe Regulation::RiraBundle, type: :model do
       expect(read(request)).to have_attributes(author_cnes: nil, requester_id: nil)
       expect(described_class.digest(described_class.build(facts: read(request), sync: sync_row, status: target("pending"), now: now)))
         .to eq(described_class.digest(described_class.build(facts: read_facts, sync: sync_row, status: target("pending"), now: now)))
+    end
+
+    it "lê a modalidade do authorization_kind do pedido: bpa 09, aih 04" do
+      request = regulation_request!(unit: requester_unit)
+      expect(read(request).modality).to eq("09")
+      # o trigger trava authorization_kind; o laudo completo é coberto nas tasks do 26b
+      allow_any_instance_of(RegulationRequest).to receive(:authorization_kind).and_return("aih")
+      expect(read(request).modality).to eq("04")
+      expect(described_class.digest(described_class.build(facts: read(request), sync: sync_row, status: target("pending"), now: now)))
+        .not_to eq(described_class.digest(described_class.build(facts: read(request).with(modality: "09"), sync: sync_row, status: target("pending"), now: now)))
     end
 
     it "inspect, to_s e as_json não mostram CPF, CID nem o identificador do solicitante" do
