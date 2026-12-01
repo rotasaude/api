@@ -34,7 +34,10 @@
 #   canônico). Mudança → laudo_signed path laudo; igual (procedimentos em
 #   qualquer ordem) passa sem revalidar no LaudoRules e sem subir a versão.
 #   Pendente ou de volta ao papel: a regra da Task 5 (o pedido pendente assina
-#   o laudo novo), com o LaudoRules na SIGTAP em vigor na promoção (Q56). O
+#   o laudo novo). Q57: o complemento de laudo não assinado é um ATO — o
+#   LaudoRules roda na SIGTAP em vigor agora (código novo passa, código que
+#   saiu é recusado) e o laudo é regravado (ou só tocado) com o instante do ato
+#   (RegulationLaudo#act_at): o canônico passa à release e à competência dele. O
 #   pedido de assinatura é travado (FOR UPDATE, lock_timeout curto como o
 #   ReturnToPaper) antes da conferência: o laudo não muda entre o canônico
 #   assinado e a gravação; assinatura em curso → stale_version (409).
@@ -78,6 +81,7 @@ module CareRegulation
 
       # O40: o interruptor é lido fora da transação.
       dental_care = DentalCare::Gate.usable?(Current.city)
+      now = Time.current
       ApplicationRecord.transaction(requires_new: true) do
         request.lock!(Decide::LOCK)
         next Result.fail(:stale_version) if version != request.version
@@ -86,7 +90,7 @@ module CareRegulation
         changes = values(request, attrs, cbo, dental_care)
         next changes if changes.is_a?(Result)
 
-        laudo_change = laudo ? laudo_values(request, attrs, changes.fetch(:cid10)) : nil
+        laudo_change = laudo ? laudo_values(request, attrs, changes.fetch(:cid10), now) : nil
         next laudo_change if laudo_change.is_a?(Result)
 
         resulting = request.color || changes.fetch(:suggested_color)
@@ -99,7 +103,11 @@ module CareRegulation
         # A versão já foi conferida sob a trava: só falha por erro de programação.
         raise ArgumentError, "complemento recusado: #{transitioned.reason}" unless transitioned.ok?
 
-        Regulation::SaveLaudo.call(request: request, values: laudo_change) if laudo_change
+        # Q57: o ato do laudo não assinado (regravado, ou só tocado sem mudança) fixa a release do canônico.
+        case laudo_change
+        when Hash then Regulation::SaveLaudo.call(request: request, values: laudo_change, now: now)
+        when :touch then request.laudo.touch(time: now)
+        end
         Result.ok(request: request)
       end
     rescue ActiveRecord::LockWaitTimeout
@@ -150,11 +158,13 @@ module CareRegulation
       codes.find { |code| Requesters.check(cbo: code, target: target) == :ok } || Result.fail(:cbo_not_allowed)
     end
 
-    # -> nil (nada muda no laudo: A13) | payload do LaudoRules a gravar | Result (recusa).
-    # Q56: o LaudoRules na SIGTAP em vigor na promoção (a do canônico).
+    # -> nil (assinado e igual: nada muda) | :touch (não assinado e nada enviado
+    # que mude: A13, só o instante do ato) | payload do LaudoRules a gravar | Result (recusa).
+    # Q57: não assinado, o LaudoRules na SIGTAP em vigor no ato (agora), a
+    # mesma que o canônico vai ler pelo act_at do laudo.
     # Q35: assinado, compara antes — igual, nada a revalidar (uma SIGTAP nova
     # não prende o complemento); diferente, laudo_signed.
-    def laudo_values(request, attrs, cid10)
+    def laudo_values(request, attrs, cid10, now)
       sent = LAUDO_ONLY.any? { |key| attrs.key?(key) }
       changed_cid = cid10 != request.cid10
       if signed_laudo?(request)
@@ -166,10 +176,10 @@ module CareRegulation
       rules = LaudoRequest.check(kind: request.authorization_kind, target_code: request.target_code, cid10: cid10,
                                  laudo: attrs.fetch("laudo") { LaudoRequest.stored_laudo(request) },
                                  procedures: attrs.fetch("procedures") { LaudoRequest.stored_procedures(request) },
-                                 release: Terminology::Sigtap.release_in_force(request.requested_at))
+                                 release: Terminology::Sigtap.release_in_force(now))
       return rules if rules.failure?
 
-      sent || changed_cid ? rules.payload : nil
+      sent || changed_cid ? rules.payload : :touch
     end
 
     # Q35: trava o pedido de assinatura do laudo e diz se está concluída. Espera

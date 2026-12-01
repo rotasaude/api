@@ -24,7 +24,7 @@ module CareRegulation
     def release(today = Time.zone.today) = Terminology::Sigtap.release_for(today.strftime("%Y%m"))
 
     # O LaudoRules sobre o laudo e os procedimentos enviados (ou, ausentes, os guardados no pedido).
-    # release: a SIGTAP já escolhida (o complemento usa a do ato da promoção, Q56); ausente, a de `today`.
+    # release: a SIGTAP já escolhida (a em vigor no ato: promoção ou complemento, Q56/Q57); ausente, a de `today`.
     def check(kind:, target_code:, cid10:, laudo:, procedures:, today: Time.zone.today, release: nil)
       Regulation::LaudoRules.check(kind: kind, target_code: target_code, cid10: cid10, laudo: laudo, procedures: procedures,
                                    release: release || self.release(today))

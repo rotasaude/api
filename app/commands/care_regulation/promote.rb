@@ -76,7 +76,7 @@ module CareRegulation
 
       rules = LaudoRequest.check(kind: kind, target_code: target.code, cid10: diagnosis.payload[:cid10],
                                  laudo: LaudoRequest.stored_laudo(draft), procedures: LaudoRequest.stored_procedures(draft),
-                                 release: Terminology::Sigtap.release_in_force(now)) # Q56: a mesma release do canônico
+                                 release: Terminology::Sigtap.release_in_force(now)) # Q56/Q57: a release do ato, a do canônico
       rules.failure? ? rules : target
     end
 
