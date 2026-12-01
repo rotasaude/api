@@ -496,6 +496,8 @@ Rails.application.routes.draw do
     # A guia de encaminhamento em PDF (contrato §3): `format: false` para o
     # `.pdf` ficar no segmento literal e `:id` receber só o id.
     get    "requests/:id/guide.pdf", to: "guides#show", format: false
+    # Módulo 26b: o laudo em PDF (só do pedido por laudo); regulador ou solicitante.
+    get    "requests/:id/laudo.pdf", to: "laudos#show", format: false
     post   "requests/:id/authorize", to: "decisions#authorize"
     # Módulo 26b (Q13): prévia da autorização (linha da FPO, saldo, reserva e número), sem gravar.
     get    "requests/:id/authorization_preview", to: "authorization_previews#show"
