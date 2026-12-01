@@ -151,9 +151,9 @@ jobs:
   # Exames
   Exams::DailyJob:
     code: EXA-01
-    name: "Escalar a ciência de exame vencida e apagar uploads abandonados"
+    name: "Escalar exames com ciência vencida e apagar uploads abandonados"
     group: "Exames"
-    description: "Escala para a equipe a ciência vencida e apaga uploads abandonados."
+    description: "Rotina diária por cidade: manda à fila da equipe o exame com ciência vencida ainda não escalado e apaga guia/laudo enviado e nunca usado há mais de 24 h."
 
   # Farmácia e insumos
   SupplyEnrollmentImports::ExpireJob:
@@ -273,9 +273,9 @@ jobs:
     description: "Recifra as colunas Active Record Encryption com a chave atual da cidade."
   CityMailDeliveryJob:
     code: PLT-03
-    name: "Enviar um e-mail da cidade"
+    name: "Entregar os e-mails do sistema"
     group: "Plataforma e infraestrutura"
-    description: "deliver_later de mailer de cidade, com a guarda de fila da cidade."
+    description: "Entrega todo deliver_later dos mailers (convite, senha, segurança), com a guarda de fila da cidade e sem argumentos no log."
   FieldMaps::BuildJob:
     code: PLT-04
     name: "Recortar o mapa offline do município"
@@ -302,9 +302,9 @@ jobs:
     description: "Cria o ReportSnapshot imutável da triagem concluída."
   UpdateDashboardJob:
     code: REL-02
-    name: "Atualizar o painel"
+    name: "Somar a triagem concluída ao painel"
     group: "Relatórios e painel"
-    description: "Atualiza dashboard_metrics de forma incremental."
+    description: "A cada triage.completed, incrementa em dashboard_metrics o total do dia e a contagem por classificação; ignora triagem anonimizada ou revogada."
   RebuildDashboardMetricsJob:
     code: REL-03
     name: "Reconstruir o painel a partir das fontes"
@@ -430,9 +430,9 @@ jobs:
     description: "Manda ao cidadão o link do snapshot; o HTTP fica no SendWhatsappJob."
   SendWhatsappJob:
     code: TRI-06
-    name: "Enviar mensagem pelo canal da cidade"
+    name: "Enviar mensagem ao cidadão pelo WhatsApp"
     group: "Triagem e conversa"
-    description: "Envia mensagem fora de banda pelo canal da cidade, com dedup em outbound_messages."
+    description: "Envia pelo WhatsApp da cidade (CityChannel), com dedup em outbound_messages. Canal descontinuado: o wpda é o canal do cidadão."
   SweepAbandonedConversationsJob:
     code: TRI-07
     name: "Encerrar as conversas abandonadas"
