@@ -191,6 +191,57 @@ RSpec.describe "Regulação — remessa APAC (26b)", type: :request do
     expect([ response.status, json_body["apacs"] ]).to eq([ 201, 1 ])
   end
 
+  # Q65 (a): a APAC ou OCI emitida depois da competência de entrada (o
+  # encerramento da OCI, Q23; a competência da Q44 na APAC única) entra na
+  # remessa da competência seguinte gerada; o vínculo da Q52 impede a
+  # duplicata — regerar a competência de entrada depois não a traz de volta.
+  def review!(request)
+    reviewed = Regulation::ReviewAuthorization.call(authorization: request.reload.current_authorization, decision: "issue", reason: nil,
+                                                    version: request.version, by: apac_regulator!)
+    raise "revisão recusada: #{reviewed.reason}" if reviewed.failure?
+
+    request.reload
+  end
+
+  it "Q65: OCI concluída em novembro e emitida na revisão de dezembro → entra na remessa de dezembro, e só nela" do
+    hemodialysis!(performed: 1, quantity: 1)
+    RegulationApacSetting.current.update!(authorization_moment: "after", version: 2)
+    late = concluded_oci!
+    generate
+    expect([ response.status, json_body["apacs"], json_body["skipped"] ]).to eq([ 201, 1, [] ])
+    november = ApacExport.find(json_body["id"])
+
+    travel_to Time.zone.local(2026, 12, 10, 10, 0)
+    review!(late)
+    generate(competence: "202612")
+    expect([ response.status, json_body["apacs"] ]).to eq([ 201, 1 ])
+    december = ApacExport.find(json_body["id"]).bytes
+    expect(procedures_of(december, number_of(late)))
+      .to contain_exactly([ "0901010014", "225125", 1 ], [ "0204030030", "225125", 1 ], [ "0301010072", "225125", 1 ])
+
+    generate # 202611 v2: dezembro já leva a OCI
+    expect([ response.status, json_body["version"], json_body["apacs"] ]).to eq([ 201, 2, 1 ])
+    expect(records(ApacExport.find(json_body["id"]).bytes, "14", number_of(late))).to be_empty
+    expect(rows_of(november.bytes).count { |row| row.start_with?("14") }).to eq(1)
+    generate(competence: "202612") # a regeração de dezembro a repete
+    expect(records(ApacExport.find(json_body["id"]).bytes, "14", number_of(late)).size).to eq(1)
+  end
+
+  it "Q65: APAC única emitida depois do fim da validade entra na remessa seguinte com o que foi feito; sem o principal, fica fora" do
+    RegulationApacSetting.current.update!(authorization_moment: "after", version: 2)
+    late = hemodialysis!(performed: 1, quantity: 2)
+    idle = hemodialysis!(performed: 0, quantity: 1)
+    travel_to Time.zone.local(2027, 1, 12, 10, 0)
+    %w[7 2].each { |digit| number_range!(kind: "apac", fifth_digit: digit, year: 2027) }
+    [ late, idle ].each { |request| review!(request) }
+    expect(late.current_authorization.valid_until_competence).to eq("202612")
+    generate(competence: "202701")
+    expect([ response.status, json_body["apacs"], json_body["skipped"] ]).to eq([ 201, 1, [] ])
+    expect(procedures_of(ApacExport.find(json_body["id"]).bytes, number_of(late))).to eq([ [ "0305010107", "225125", 1 ] ])
+    generate(competence: "202702") # já levada por 202701
+    expect([ response.status, json_body ]).to eq([ 422, { "error" => "nothing_to_export", "skipped" => [] } ])
+  end
+
   # Q41/Q44: a quantidade é a contagem dos realizados na unidade, na validade,
   # até a solicitada; a APAC só entra completa (ou na última competência).
   it "Q41: APAC com quantidade 3 e três realizados → 3; um quarto não passa da solicitada; incompleta fica pendente" do
