@@ -453,6 +453,16 @@ RSpec.describe "Pedido por laudo: promoção e complemento (26b)" do
       expect(request.reload.laudo).to have_attributes(version: 1, character: "elective", clinic: "01")
     end
 
+    it "laudo assinado: quantidade como texto (\"1\") recebe a recusa do LaudoRules, não laudo_signed (fix 2)" do
+      request = returned!
+      laudo_signature!(request)
+      procedures = oci_attrs["procedures"].map { |item| item.merge("quantity" => "1") }
+      result = complement(request, procedures: procedures)
+      expect([ result.reason, result.details ]).to eq([ :invalid_request, { path: "procedures[0].quantity" } ])
+      expect(request.reload).to have_attributes(status: "returned")
+      expect(request.laudo.version).to eq(1)
+    end
+
     it "trava do pedido de assinatura esgota (lock_timeout) → stale_version, nada gravado (item 3)" do
       request = returned!
       laudo_signature!(request, status: "pending")

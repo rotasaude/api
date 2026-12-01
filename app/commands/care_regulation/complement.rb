@@ -168,9 +168,13 @@ module CareRegulation
       sent = LAUDO_ONLY.any? { |key| attrs.key?(key) }
       changed_cid = cid10 != request.cid10
       if signed_laudo?(request)
-        return laudo_signed if changed_cid || (sent && !same_laudo?(request, attrs))
+        return laudo_signed if changed_cid
+        return nil unless sent
 
-        return nil
+        same = same_laudo?(request, attrs)
+        return same if same.is_a?(Result)
+
+        return same ? nil : laudo_signed
       end
 
       rules = LaudoRequest.check(kind: request.authorization_kind, target_code: request.target_code, cid10: cid10,
@@ -193,9 +197,11 @@ module CareRegulation
       SignatureRequest.lock.find_by(document_type: "RegulationLaudo", document_id: laudo.id)&.status == "signed"
     end
 
-    # O enviado é o guardado? Texto sem os espaços das pontas (vazio = null), CID
-    # sem ponto e em maiúscula; procedimentos como conjunto (código, papel e
-    # quantidade), sem ordem. Chave ausente = o guardado. Forma estranha = diferente.
+    # O enviado é o guardado? -> true | false | Result (recusa do LaudoRules).
+    # Texto sem os espaços das pontas (vazio = null), CID sem ponto e em
+    # maiúscula; procedimentos normalizados como no LaudoRules (mesmas recusas,
+    # ex.: quantidade que não é inteiro) e comparados como conjunto (código,
+    # papel e quantidade), sem ordem. Chave ausente = o guardado. Laudo que não é objeto = diferente.
     def same_laudo?(request, attrs)
       laudo = request.laudo
       if attrs.key?("laudo")
@@ -210,10 +216,10 @@ module CareRegulation
       end
       return true unless attrs.key?("procedures")
 
-      sent = attrs["procedures"]
-      return false unless sent.is_a?(Array) && sent.all?(Hash)
+      list = Regulation::LaudoRules.procedure_values(attrs["procedures"], request.target_code)
+      return list if list.is_a?(Result)
 
-      given = sent.map { |item| item.to_h.stringify_keys.values_at("sigtap_code", "role", "quantity") }
+      given = list.map { |item| item.values_at(:sigtap_code, :role, :quantity) }
       given.sort_by(&:to_s) == request.requested_procedures.map { |row| [ row.sigtap_code, row.role, row.quantity ] }.sort_by(&:to_s)
     end
 
