@@ -160,7 +160,10 @@ RSpec.describe Timeline::Sources::UrgencySource do
   end
 
   it "janela e cursor pela chegada" do
-    older = travel_to(2.days.ago) { closed!("discharged") }
+    # A release do SIGTAP do before é a do mês corrente; nos dois primeiros
+    # dias do mês, "2 dias atrás" cai no mês anterior, sem release vigente
+    # (rascunho recusado: invalid_exam). A do mês da chegada vai junto.
+    older = travel_to(2.days.ago) { sigtap_release!; closed!("discharged") }
     newer = closed!("discharged")
     person = Timeline::Person.for_patient(patient)
     page = Timeline::Query.call(person: person, kinds: %w[urgency], limit: 1)
