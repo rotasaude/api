@@ -1,5 +1,5 @@
 # As APAC de uma remessa (módulo 26b; Task 12; contrato §7; Q10, Q23, Q31, Q41,
-# Q43, Q44, Q45, Q46; pré-voo B8, A-c6, N-n9): a seleção e a montagem das
+# Q43, Q44, Q45, Q46, Q48, Q49; pré-voo B8, A-c6, N-n9): a seleção e a montagem das
 # Regulation::ApacFile::Apac de uma unidade própria numa competência. Só
 # leitura (o comando chama dentro da transação, com a unidade travada).
 #
@@ -10,14 +10,16 @@
 #     da cidade; Q23). A aberta e a `not_concluded` ficam fora;
 #   - APAC fora da OCI: validade que cobre a competência.
 # Em Ruby: a vigente do pedido (current_authorization) e número ainda não
-# exportado em OUTRA competência da unidade (Q44: a APAC única vai a uma
-# remessa só; a regeração da mesma competência a repete).
+# exportado em competência ANTERIOR da unidade (Q44: a APAC única vai a uma
+# remessa só; Q49: só a versão mais nova de cada competência anterior conta —
+# a regeração da mesma competência a repete, e a competência posterior não
+# tira a APAC da anterior).
 #
 # Contagem (só o realizado que NÃO foi ao BPA — ruling do controlador:
 # `recorded`, sem billing_export_id e `not_bpa` ou bloqueado por
 # oci_secondary_active; um realizado conta para UMA APAC só — na remessa e
-# entre remessas: as remessas vizinhas já geradas são refeitas antes, fix
-# round 2):
+# entre remessas: as remessas ANTERIORES já geradas são refeitas antes, fix
+# round 2 e Q49):
 #   - OCI: o principal (quantidade 1, com o valor da OCI) e os secundários com
 #     valor zerado, cada um com as unidades das vagas DELE na simulação do
 #     Regulation::OciBlock.allocation (Q41: nunca pela ligação; Q45: só a
@@ -28,10 +30,19 @@
 #     que TODOS os solicitados estão completos (o solicitado de código com
 #     instrumento BPA na SIGTAP não conta para isso: ele vai ao BPA) ou a da
 #     ÚLTIMA competência da validade — o que vier antes; até lá está pendente
-#     e fora do arquivo (não é `skipped`). Sem o principal realizado, fora.
+#     e fora do arquivo (não é `skipped`). Sem o principal realizado: pendente
+#     e, na última competência, `skipped` principal_not_performed (Q48 2).
 #
 # Recusas por APAC (Q46; nunca 500, sem dado pessoal): a APAC sai do arquivo
 # e vai a `skipped` ({ authorization_id, reason }):
+#   - principal_not_performed (Q48 2): APAC única na ÚLTIMA competência da
+#     validade sem o principal contado na unidade. Nada é gravado: os
+#     realizados dela com instrumento BPA (procedures.yml bpa_instruments)
+#     nunca foram segurados fora do BPA (oci_secondary_active é só da OCI, o
+#     Regulation::OciBlock), então já estão no BPA da unidade desde a gravação
+#     — o mesmo estado a que o caminho da Q42 (Regulation::OciRecalculation)
+#     leva o secundário de OCI not_concluded; os só-APAC (`not_bpa`) ficam sem
+#     faturamento;
 #   - oci_without_secondary: OCI concluída sem secundário contado na unidade
 #     (marcados à mão sem realizado gravado, ou feitos em outra unidade);
 #   - missing_demographics: nome, nome da mãe, sexo, nascimento, CEP (8
@@ -66,9 +77,7 @@ module Regulation
     NO_RACE = "99".freeze
     INDIGENOUS = "05".freeze
     CID = /\A[A-Z]\d{2}[0-9X]?\z/
-    # A janela das remessas já geradas que podem ter o número (Q44): a validade
-    # da APAC é de até 2 competências.
-    EXPORTED_WINDOW_MONTHS = 2
+    PRINCIPAL_NOT_PERFORMED = "principal_not_performed".freeze
     BODY_KIND = "14".freeze
     PROCEDURE_KIND = "13".freeze
     NUMBER = (8...21) # apa_num, posições 9–21 do registro 14
@@ -95,7 +104,7 @@ module Regulation
       month = first..first.end_of_month
       used = Hash.new(0) # unidades já contadas de cada realizado
       sigtap = Sigtap.new(competence, config.fetch("bpa_instruments"))
-      exported = replay_exported!(unit, competence, first, used)
+      exported = replay_exported!(unit, first, used)
       listed = authorizations(provider, competence, month).reject { |a| exported.include?(a.number) }
       contacts = Billing::PatientContact.for(listed.map { |a| a.regulation_request.patient_id }.uniq)
       apacs = []
@@ -108,7 +117,7 @@ module Regulation
         counted = oci ? oci_procedures(request, unit, used) : apac_procedures(request, authorization, unit, competence, month, used, sigtap)
         next if counted.nil? # APAC pendente (Q44)
 
-        reason = refusal(request, authorization, counted, oci)
+        reason = counted == PRINCIPAL_NOT_PERFORMED ? counted : refusal(request, authorization, counted, oci)
         apac = reason ? nil : safely { apac(request, authorization, unit, competence, ibge, today, counted, sigtap, contacts[request.patient_id]) }
         reason ||= "invalid_field" unless apac && ApacFile.writable?(apac)
         reason ? skipped << { authorization_id: authorization.id, reason: reason } : apacs << apac
@@ -139,17 +148,18 @@ module Regulation
                              .to_a
     end
 
-    # As remessas da unidade em OUTRA competência próxima (a versão mais nova de
-    # cada uma). Devolve os números já exportados (Q44: não entram de novo) e
-    # marca em `used` os realizados que as APAC fora da OCI delas contaram (fix
-    # round 2: um realizado conta para uma APAC só, entre remessas). A
-    # contagem é refeita como no dia da geração: mesma janela (início da
-    # validade até o fim da competência da remessa), só os realizados gravados
-    # até `generated_at`, mesma ordem, até a quantidade de cada código no
-    # arquivo (registros 13). Sem coluna nova (escolha documentada no relato).
-    def replay_exported!(unit, competence, first, used)
-      range = (first << EXPORTED_WINDOW_MONTHS).strftime("%Y%m")..(first >> EXPORTED_WINDOW_MONTHS).strftime("%Y%m")
-      exports = ApacExport.where(health_unit_id: unit.id, competence: range).where.not(competence: competence)
+    # As remessas da unidade nas competências ANTERIORES da janela (Q49: a
+    # versão mais nova de cada uma; versões anteriores da própria competência e
+    # competências posteriores não contam). Devolve os números já exportados
+    # (Q44: não entram de novo) e marca em `used` os realizados que as APAC
+    # fora da OCI delas contaram (fix round 2: um realizado conta para uma APAC
+    # só, entre remessas). A contagem é refeita como no dia da geração: mesma
+    # janela (início da validade até o fim da competência da remessa), só os
+    # realizados gravados até `generated_at`, mesma ordem, até a quantidade de
+    # cada código no arquivo (registros 13). Sem coluna nova (Q49).
+    def replay_exported!(unit, first, used)
+      range = (first << exported_window_months).strftime("%Y%m")..(first << 1).strftime("%Y%m")
+      exports = ApacExport.where(health_unit_id: unit.id, competence: range)
                           .order(:competence, version: :desc).to_a.uniq(&:competence)
       numbers = Set.new
       exports.each do |export|
@@ -162,6 +172,20 @@ module Regulation
       end
       numbers
     end
+
+    # A janela do replay, C-N..C-1 (Q48 3, Q49), com N da validade da APAC
+    # única — ApacCatalog::VALIDITY_EXTRA_MONTHS["apac"], a mesma fonte do
+    # Regulation::Validity (validade = F..F+N, N+1 competências). Lido na
+    # chamada, nunca um número fixo. Aritmética, gerando a competência C:
+    #   - número já exportado: a APAC só é candidata em C se F <= C <= F+N;
+    #     uma remessa anterior que a levou é de C' em [F, C-1], e F >= C-N,
+    #     logo C' está em [C-N, C-1];
+    #   - realizado já contado: a candidata Y conta realizados de Y.F em
+    #     diante (Y.F >= C-N); uma APAC X de remessa C' só contou realizados
+    #     até o fim de C', então só há disputa se C' >= Y.F >= C-N.
+    # Hoje N = 1: só C-1. A OCI entra só na competência do encerramento e não
+    # é refeita (conta pelas vagas do OciBlock), então não alarga a janela.
+    def exported_window_months = ApacCatalog::VALIDITY_EXTRA_MONTHS.fetch("apac")
 
     def replay!(export, unit, quantities, used)
       last_day = Date.strptime(export.competence, "%Y%m").end_of_month
@@ -182,7 +206,9 @@ module Regulation
       end
     end
 
-    # Q44: nil enquanto pendente; senão os contados da validade até o fim da competência.
+    # Q44: nil enquanto pendente; PRINCIPAL_NOT_PERFORMED na última competência
+    # sem o principal (Q48 2, nada consumido); senão os contados da validade até
+    # o fim da competência.
     def apac_procedures(request, authorization, unit, competence, month, used, sigtap)
       window = validity(authorization)
       range = window.begin..[ window.end, month.end ].min
@@ -196,10 +222,11 @@ module Regulation
         Counted.new(row: row, items: take(candidates, row.quantity, view))
       end
       principal = counted.find { |c| c.row.role == "principal" }
-      return nil unless principal && principal.items.any?
+      last = (authorization.valid_until_competence || authorization.valid_from_competence) == competence
+      # Q48 (2): sem o principal, pendente até a última competência; nela, skipped.
+      return last ? PRINCIPAL_NOT_PERFORMED : nil unless principal && principal.items.any?
 
       complete = counted.all? { |c| c.units >= c.row.quantity || (c.row.role == "secondary" && sigtap.bpa?(c.row.sigtap_code)) }
-      last = (authorization.valid_until_competence || authorization.valid_from_competence) == competence
       return nil unless complete || last
 
       used.replace(view)
@@ -390,8 +417,8 @@ module Regulation
       end
     end
 
-    private_class_method :authorizations, :replay_exported!, :replay!, :apac_procedures, :oci_procedures, :not_billed_in_bpa, :take, :validity,
-                         :refusal, :demographics?, :iso_date?, :cid, :safely, :apac, :records, :executor, :consultations,
-                         :exit_reason, :responsible
+    private_class_method :authorizations, :replay_exported!, :exported_window_months, :replay!, :apac_procedures, :oci_procedures,
+                         :not_billed_in_bpa, :take, :validity, :refusal, :demographics?, :iso_date?, :cid, :safely, :apac, :records,
+                         :executor, :consultations, :exit_reason, :responsible
   end
 end
