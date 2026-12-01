@@ -107,6 +107,8 @@ module Regulation
       value.strip.presence
     end
 
+    # Também a forma do complemento de laudo assinado (Q35): a mesma
+    # normalização e as mesmas recusas, sem a SIGTAP. -> [ { sigtap_code:, role:, quantity: } ] | Result
     def procedure_values(procedures, target_code)
       return refuse(:invalid_request, "procedures") unless procedures.is_a?(Array) &&
                                                           (1..ApacCatalog::MAX_PROCEDURES).cover?(procedures.size)
@@ -165,7 +167,7 @@ module Regulation
     def oci_consultations = (@oci_consultations ||= YAML.safe_load_file(OCI_CONSULTATIONS_PATH).fetch("codes").map { |row| row.fetch("code") }.to_set.freeze)
 
     def refuse(reason, path) = Result.fail(reason, details: { path: path })
-    private_class_method :laudo_values, :aih_values, :optional_text, :procedure_values, :procedure_item, :oci_refusal,
+    private_class_method :laudo_values, :aih_values, :optional_text, :procedure_item, :oci_refusal,
                          :compatible_codes, :sih_clinics, :oci_consultations, :refuse
   end
 end
