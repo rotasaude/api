@@ -66,11 +66,13 @@ RSpec.describe "Regulation::CloseOci", type: :model do
     exam = record!(request, code: "0204030030")
     consultation = record!(request)
     version = request.reload.version
+    # Onda final (item 2): encerrada depois dos realizados (12/11); a vaga vai até o encerramento.
+    travel_to Time.zone.local(2026, 11, 20, 10, 0)
 
     result = close(request, exit_reason: "1.2")
     expect(result).to be_ok
     expect(request.reload).to have_attributes(oci_outcome: "concluded", oci_exit_reason: "1.2", version: version + 1, status: "authorized")
-    expect(request.oci_closed_at).to be_within(1.second).of(now)
+    expect(request.oci_closed_at).to be_within(1.second).of(Time.current)
     expect(payloads("oci.closed")).to eq([ { "regulation_request_id" => request.id, "user_id" => regulator.id } ])
     expect(live(request).size).to eq(1)
     # Concluded: vai na APAC da OCI (Q23); os secundários seguem fora do BPA-I.
