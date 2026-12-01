@@ -37,6 +37,8 @@
 #   consome a vaga (Desvio 3), então o resultado não depende de o job rodar
 #   antes ou depois da remarcação.
 #   closed moved                    → segue para o pedido novo
+# Módulo 26b (Q43 c): com a OCI encerrada (oci_outcome), falta e encerramento
+# do 17 (alvos missed e cancelled) só fecham o pedido de agendamento aberto.
 #
 # Rede de segurança (corrida Cancelar × Drain): pedido de regulação já
 # encerrado (TERMINAL_STATUSES) com pedido de agendamento regulado vivo e
@@ -111,6 +113,8 @@ module CareRegulation
 
     def apply!(request, plan, seen, now)
       current = plan.current
+      return closed_oci!(request, plan) if request.oci_outcome && %i[missed cancelled].include?(plan.target)
+
       case plan.target
       when :scheduled then schedule!(request, plan)
       when :authorized then back_to_authorized!(request, current)
@@ -205,6 +209,17 @@ module CareRegulation
       request.status
     end
 
+    # Módulo 26b (Q43 c): OCI já encerrada (oci_outcome gravado) — a falta e o
+    # encerramento do 17 só fecham o pedido de agendamento reaberto: nenhuma
+    # transição do pedido, nenhuma falta contada, nenhuma cota nem reserva
+    # devolvida (a APAC da OCI é única e já foi decidida).
+    def closed_oci!(request, plan)
+      if plan.current.status == "open"
+        AppointmentRequests::Lifecycle.close!(plan.current, reason: "dismissed", dismiss_reason: Catalog::SYNC_NOTES.fetch(:missed))
+      end
+      point!(request, plan.current)
+    end
+
     # Encerramento do 17 fora da regulação: cancelled sem autor; a cota é
     # liberada (só UPDATE na autorização) quando a autorização vigente não teve
     # falta. Liberando, a autorização relida sob a trava do pedido precisa ser
@@ -264,6 +279,7 @@ module CareRegulation
     # A leitura sem trava: o caminho é liberar a cota?
     def releasing_preview?(request)
       return false unless ACTIVE.include?(request.status) && request.appointment_request_id
+      return false if request.oci_outcome # Q43 c: OCI encerrada nunca devolve a cota aqui
 
       plan(request, lock: false).release
     end
@@ -301,7 +317,7 @@ module CareRegulation
       room.positive? ? "#{unit.name} — #{address[0, room].rstrip}" : unit.name
     end
     private_class_method :reconcile, :apply!, :plan, :target_for, :closed_target, :uncounted_misses,
-                         :schedule!, :back_to_authorized!, :miss!, :cancel!, :transition!, :point!, :dismiss_orphans!,
+                         :schedule!, :back_to_authorized!, :miss!, :closed_oci!, :cancel!, :transition!, :point!, :dismiss_orphans!,
                          :walk, :releasing_preview?, :chain_ids, :backward_ids, :vigente, :place_for
   end
 end

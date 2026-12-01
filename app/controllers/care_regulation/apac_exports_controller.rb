@@ -8,9 +8,11 @@
 #       valor → 422 invalid_request com o path). Sem o arquivo, sem trilha;
 #   POST /regulation/apac_exports  { health_unit_id, competence }, com step-up
 #     (401 mfa_required) → 201 <apac_export> + amount_cents (o valor SIGTAP da
-#       remessa, fora da lista: não é gravado); 422 invalid_request (path),
-#       not_own_provider (path health_unit_id), nothing_to_export; 409
-#       settings_missing (Regulation::GenerateApacExport);
+#       remessa, fora da lista: não é gravado) + skipped ([{ authorization_id,
+#       reason }]: as APAC deixadas fora do arquivo, Q46, sem dado pessoal);
+#       422 invalid_request (path), not_own_provider (path health_unit_id),
+#       nothing_to_export (com `skipped`); 409 settings_missing
+#       (Regulation::GenerateApacExport);
 #   GET  /regulation/apac_exports/:id/file
 #     → o arquivo (application/octet-stream, APAC-<cnes>-<competência>-v<n>.txt,
 #       sem cache); conteúdo que não bate com o sha256 gravado → 409
@@ -66,7 +68,8 @@ module CareRegulation
       return render_failure(result) if result.failure?
 
       export = ApacExport.preload(:health_unit, generated_by_user: :professional).find(result.payload.fetch(:export).id)
-      render json: item(export).merge(amount_cents: result.payload.fetch(:amount_cents)), status: :created
+      render json: item(export).merge(amount_cents: result.payload.fetch(:amount_cents), skipped: result.payload.fetch(:skipped)),
+             status: :created
     end
 
     def file

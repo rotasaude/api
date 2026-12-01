@@ -34,14 +34,15 @@ RSpec.describe "Regulação — remessa APAC (26b)", type: :request do
     fpo_line!(provider: own, code: "0305010107", financing: "faec", faec_program: "040017", amount_cents: 5_000_000)
   end
 
-  def authorized!(kind:, code:, quantity: 1, procedures: nil, month: Date.new(2026, 11, 1))
-    request = laudo_request!(kind: kind, code: code, quantity: quantity, procedures: procedures)
+  def authorized!(kind:, code:, quantity: 1, procedures: nil, month: Date.new(2026, 11, 1), citizen: nil)
+    request = laudo_request!(kind: kind, code: code, quantity: quantity, procedures: procedures, citizen: citizen)
     offer = CareOffer.find_by(care_provider: own, target_type: "procedure", target_code: code, month: month) ||
             offer!(provider: own, target_type: "procedure", target_code: code, month: month, quantity: 10)
     result = CareRegulation::Authorize.call(request: request, offer_id: offer.id, version: request.version, by: regulator, apac: true)
     raise "autorização recusada: #{result.reason}" if result.failure?
 
-    request.patient.update!(BillingHelpers::DEMOGRAPHICS)
+    patient = request.patient
+    patient.update!(BillingHelpers::DEMOGRAPHICS.merge(cns: patient.cns.presence || Professionals::Cns.generate("apac-export:#{patient.id}")))
     request.reload
   end
 
@@ -94,7 +95,7 @@ RSpec.describe "Regulação — remessa APAC (26b)", type: :request do
     expect(json_body).to eq(
       "id" => export.id, "competence" => "202611", "health_unit" => { "id" => unit.id, "name" => unit.name }, "apacs" => 2,
       "sha256" => export.sha256, "layout_version" => "2026-07-08", "version" => 1, "generated_at" => export.generated_at.utc.iso8601,
-      "generated_by" => { "name" => nil }, "amount_cents" => 22_245 + (25_157 * 3)
+      "generated_by" => { "name" => nil }, "amount_cents" => 22_245 + (25_157 * 3), "skipped" => []
     )
     expect(DomainEvent.where(name: "apac_export.generated").map(&:payload)).to eq([ { "apac_export_id" => export.id, "user_id" => admin.id } ])
 
@@ -150,7 +151,7 @@ RSpec.describe "Regulação — remessa APAC (26b)", type: :request do
     generate(unit_id: other.id)
     expect([ response.status, json_body ]).to eq([ 422, { "error" => "not_own_provider", "path" => "health_unit_id" } ])
     generate
-    expect([ response.status, json_body ]).to eq([ 422, { "error" => "nothing_to_export" } ])
+    expect([ response.status, json_body ]).to eq([ 422, { "error" => "nothing_to_export", "skipped" => [] } ])
     expect(ApacExport.count).to eq(0)
     expect(DomainEvent.where(name: "apac_export.generated")).to be_empty
   end
@@ -162,7 +163,7 @@ RSpec.describe "Regulação — remessa APAC (26b)", type: :request do
     closed = authorized!(kind: "oci", code: "0901010014")
     close!(closed, outcome: "not_concluded", exit_reason: "1.4")
     generate
-    expect([ response.status, json_body ]).to eq([ 422, { "error" => "nothing_to_export" } ])
+    expect([ response.status, json_body ]).to eq([ 422, { "error" => "nothing_to_export", "skipped" => [] } ])
 
     included = concluded_oci!
     generate
@@ -177,7 +178,7 @@ RSpec.describe "Regulação — remessa APAC (26b)", type: :request do
     request = concluded_oci!
     expect(request.current_authorization).to have_attributes(stage: "awaiting_review", number: nil)
     generate
-    expect([ response.status, json_body ]).to eq([ 422, { "error" => "nothing_to_export" } ])
+    expect([ response.status, json_body ]).to eq([ 422, { "error" => "nothing_to_export", "skipped" => [] } ])
 
     reviewer = apac_regulator!
     reviewed = Regulation::ReviewAuthorization.call(authorization: request.current_authorization, decision: "issue", reason: nil,
@@ -187,45 +188,116 @@ RSpec.describe "Regulação — remessa APAC (26b)", type: :request do
     expect([ response.status, json_body["apacs"] ]).to eq([ 201, 1 ])
   end
 
-  # Q41: a quantidade é a contagem dos realizados na unidade, na validade, até a solicitada.
-  it "Q41: APAC com quantidade 3 e três realizados → 3; um quarto não passa da solicitada; o de outra unidade não conta" do
+  # Q41/Q44: a quantidade é a contagem dos realizados na unidade, na validade,
+  # até a solicitada; a APAC só entra completa (ou na última competência).
+  it "Q41: APAC com quantidade 3 e três realizados → 3; um quarto não passa da solicitada; incompleta fica pendente" do
     request = hemodialysis!
     record!(request, "0305010107", on: Date.new(2026, 11, 20))
     elsewhere = create_unit("Outra #{SecureRandom.hex(3)}", kind: "other", cnes: regulation_cnes)
     other = hemodialysis!(performed: 0, quantity: 2)
     record!(other, "0305010107", on: Date.new(2026, 11, 21))
-    record!(other, "0305010107", on: Date.new(2026, 11, 22), at: elsewhere)
+    record!(other, "0305010107", on: Date.new(2026, 11, 22), at: elsewhere) # outra unidade não conta
     generate
     bytes = ApacExport.find(json_body["id"]).bytes
     expect(procedures_of(bytes, number_of(request))).to eq([ [ "0305010107", "225125", 3 ] ])
-    expect(procedures_of(bytes, number_of(other))).to eq([ [ "0305010107", "225125", 1 ] ])
-    expect(json_body["amount_cents"]).to eq(25_157 * 4)
+    expect(records(bytes, "14", number_of(other))).to be_empty # 1 de 2, validade até 202612: pendente (Q44)
+    expect(json_body).to include("amount_cents" => 25_157 * 3, "skipped" => [])
   end
 
-  # Ruling do controlador (Q41/Q42): a remessa conta pela simulação de vagas do
-  # OciBlock, não pela ligação. A (nov–dez) e B (dez–jan), mesmo paciente, qtd 1
-  # da consulta: X (3/11, outra unidade) ocupa a vaga de A; a consulta de 5/12,
-  # ligada a A, fica na vaga de B — a APAC de A sai sem consulta.
-  it "Q41: a consulta ligada à OCI A, mas na vaga da OCI B, não entra na APAC de A" do
-    first_oci = authorized!(kind: "oci", code: "0901010014")
-    citizen = Citizen.find_by!(patient_id: first_oci.patient_id)
-    travel_to(now + 1.minute)
-    second_request = laudo_request!(kind: "oci", code: "0901010014", citizen: citizen)
+  # Q44: a APAC única entra numa remessa só.
+  it "Q44: quantidade 3 com 2 em 202611 e 1 em 202612 → nada em 202611, as 3 em 202612" do
+    request = hemodialysis!(performed: 2)
+    generate
+    expect([ response.status, json_body ]).to eq([ 422, { "error" => "nothing_to_export", "skipped" => [] } ])
+    travel_to Time.zone.local(2026, 12, 10, 10, 0)
+    record!(request, "0305010107", on: Date.new(2026, 12, 3))
+    generate(competence: "202612")
+    bytes = ApacExport.find(json_body["id"]).bytes
+    expect(procedures_of(bytes, number_of(request))).to eq([ [ "0305010107", "225125", 3 ] ])
+  end
+
+  it "Q44: quantidade 2 com as duas em 202611 → entra em 202611; 202612 não repete o número; a regeração de 202611 repete" do
+    request = hemodialysis!(performed: 2, quantity: 2)
+    generate
+    expect(records(ApacExport.find(json_body["id"]).bytes, "14", number_of(request)).size).to eq(1)
+    travel_to Time.zone.local(2026, 12, 10, 10, 0)
+    record!(request, "0305010107", on: Date.new(2026, 12, 3))
+    generate(competence: "202612")
+    expect([ response.status, json_body ]).to eq([ 422, { "error" => "nothing_to_export", "skipped" => [] } ])
+    generate
+    expect([ response.status, json_body["version"], json_body["apacs"] ]).to eq([ 201, 2, 1 ])
+  end
+
+  # Ruling do controlador (Q41): a remessa conta pela simulação de vagas do
+  # OciBlock, não pela ligação. B (dez–jan) pedida ANTES de A (nov–dez), mesmo
+  # paciente, qtd 1 da consulta: a consulta de 5/12 liga a B (a mais antiga)
+  # mas ocupa a vaga de A (a validade que termina antes) — vai na APAC de A.
+  it "Q41: a consulta ligada à OCI B, mas na vaga da OCI A, entra na APAC de A" do
+    second_request = laudo_request!(kind: "oci", code: "0901010014")
     offer = offer!(provider: own, target_type: "procedure", target_code: "0901010014", month: Date.new(2026, 12, 1), quantity: 10)
     fpo_line!(provider: own, code: "0901010014", financing: "faec", faec_program: "040086", amount_cents: 5_000_000, competence: "202612")
     expect(CareRegulation::Authorize.call(request: second_request, offer_id: offer.id, version: second_request.version, by: regulator,
                                           apac: true)).to be_ok
-    elsewhere = create_unit("Outra #{SecureRandom.hex(3)}", kind: "other", cnes: regulation_cnes)
-    record!(first_oci, "0301010072", on: Date.new(2026, 11, 3), at: elsewhere)
+    travel_to(now + 1.minute)
+    first_oci = authorized!(kind: "oci", code: "0901010014", citizen: Citizen.find_by!(patient_id: second_request.patient_id))
     record!(first_oci, "0204030030")
     travel_to Time.zone.local(2026, 12, 10, 10, 0)
-    linked = record!(first_oci, "0301010072", on: Date.new(2026, 12, 5))
-    expect(linked.regulation_authorization_id).to eq(first_oci.reload.current_authorization.id)
+    consultation = record!(first_oci, "0301010072", on: Date.new(2026, 12, 5))
+    expect(consultation.regulation_authorization_id).to eq(second_request.reload.current_authorization.id)
+    first_oci.requested_procedures.find_by!(sigtap_code: "0301010072")
+             .update_columns(performed_at: Date.new(2026, 12, 5), performed_source: "manual", performed_by_user_id: regulator.id)
     close!(first_oci)
 
     generate(competence: "202612")
     bytes = ApacExport.find(json_body["id"]).bytes
-    expect(procedures_of(bytes, number_of(first_oci))).to contain_exactly([ "0901010014", "225125", 1 ], [ "0204030030", "225125", 1 ])
+    expect(procedures_of(bytes, number_of(first_oci)))
+      .to contain_exactly([ "0901010014", "225125", 1 ], [ "0204030030", "225125", 1 ], [ "0301010072", "225125", 1 ])
+  end
+
+  # Q45: só a unidade executante ocupa vaga; o secundário feito em outra
+  # unidade própria vai ao BPA-I dela e fica fora da APAC.
+  it "Q45: secundário realizado em outra unidade própria → faturável no BPA-I e fora da APAC" do
+    request = authorized!(kind: "oci", code: "0901010014")
+    other = create_unit("Outra #{SecureRandom.hex(3)}", kind: "other", cnes: regulation_cnes)
+    own_provider!(other)
+    exam = record!(request, "0204030030", at: other)
+    expect(exam).to have_attributes(billable: true, blocking_reasons: [])
+    record!(request, "0301010072")
+    request.requested_procedures.find_by!(sigtap_code: "0204030030")
+           .update_columns(performed_at: Date.new(2026, 11, 12), performed_source: "manual", performed_by_user_id: regulator.id)
+    close!(request)
+    expect(exam.reload).to have_attributes(billable: true, blocking_reasons: [])
+    generate
+    bytes = ApacExport.find(json_body["id"]).bytes
+    expect(procedures_of(bytes, number_of(request))).to contain_exactly([ "0901010014", "225125", 1 ], [ "0301010072", "225125", 1 ])
+  end
+
+  # Q46 (fix round 1): a APAC que não pode ser escrita sai do arquivo e vai a
+  # `skipped` — nunca 500, sem dado pessoal.
+  it "Q46: OCI só com secundários marcados à mão, paciente sem CEP e sem CNS → skipped; nenhuma escrita → nothing_to_export" do
+    manual = authorized!(kind: "oci", code: "0901010014")
+    manual.requested_procedures.secondary.each do |row|
+      row.update_columns(performed_at: Date.new(2026, 11, 9), performed_source: "manual", performed_by_user_id: regulator.id)
+    end
+    close!(manual)
+    no_zip = hemodialysis!(performed: 1, quantity: 1)
+    no_zip.patient.update_columns(address_zip: nil)
+    no_cns = hemodialysis!(performed: 1, quantity: 1)
+    no_cns.patient.update_columns(cns: nil)
+    generate
+    expect(response).to have_http_status(:unprocessable_entity)
+    expect(json_body).to match("error" => "nothing_to_export", "skipped" => match_array([
+      { "authorization_id" => manual.current_authorization.id, "reason" => "oci_without_secondary" },
+      { "authorization_id" => no_zip.reload.current_authorization.id, "reason" => "missing_demographics" },
+      { "authorization_id" => no_cns.reload.current_authorization.id, "reason" => "missing_patient_cns" }
+    ]))
+    expect(ApacExport.count).to eq(0)
+
+    good = hemodialysis!(performed: 1, quantity: 1)
+    generate
+    expect([ response.status, json_body["apacs"], json_body["skipped"].size ]).to eq([ 201, 1, 3 ])
+    expect(records(ApacExport.find(json_body["id"]).bytes, "14", number_of(good)).size).to eq(1)
+    expect(response.body).not_to include(no_cns.patient.full_name)
   end
 
   it "OCI com dois secundários: valor zerado (a remessa vale só o principal); o motivo 1.2 vira 12" do

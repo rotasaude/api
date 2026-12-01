@@ -124,9 +124,11 @@ RSpec.describe Billing::Critic, type: :model do
       expect(recalculated(second).reasons).to include("oci_secondary_active")
       expect(recalculated(third).reasons).not_to include("oci_secondary_active")
       # Fora da validade (202611..202612) não bloqueia.
-      expect(Regulation::OciBlock.blocks_new?(patient: request.patient, sigtap_code: "0301010072", performed_on: Date.new(2027, 1, 4)))
+      expect(Regulation::OciBlock.blocks_new?(patient: request.patient, sigtap_code: "0301010072", performed_on: Date.new(2027, 1, 4),
+                                                      establishment: Billing::Establishment.for_unit(unit)))
         .to be(false)
-      expect(Regulation::OciBlock.blocks_new?(patient: request.patient, sigtap_code: "0301010072", performed_on: Date.new(2026, 12, 4)))
+      expect(Regulation::OciBlock.blocks_new?(patient: request.patient, sigtap_code: "0301010072", performed_on: Date.new(2026, 12, 4),
+                                                      establishment: Billing::Establishment.for_unit(unit)))
         .to be(true)
     end
 
@@ -220,6 +222,25 @@ RSpec.describe Billing::Critic, type: :model do
       later = consult!(first_oci, Date.new(2026, 11, 20))
       expect(later.blocking_reasons).to include("oci_secondary_active")
       expect(Regulation::OciBlock.active?(later)).to be(true)
+    end
+
+    # Q45 (fix round 1 da Task 12): só a unidade executante da OCI ocupa vaga;
+    # o secundário feito em outra unidade própria vai ao BPA-I dela.
+    it "Q45: secundário realizado em outra unidade própria → faturável no BPA-I, sem ocupar a vaga" do
+      request = oci!
+      other = create_unit("Outra #{SecureRandom.hex(3)}", kind: "other", cnes: regulation_cnes)
+      own_provider!(other)
+      there = Billing::Establishment.for_unit(other)
+      expect(Regulation::OciBlock.blocks_new?(patient: request.patient, sigtap_code: "0301010072", performed_on: Date.new(2026, 11, 12),
+                                              establishment: there)).to be(false)
+      elsewhere = Billing::Record.insert!(patient: request.patient, establishment: there, professional: doctor!(other), cbo_code: "225125",
+                                          source: "manual", performed_on: Date.new(2026, 11, 12), sigtap_code: "0301010072", quantity: 1,
+                                          cid10: nil, character: "elective", recorded_by: performer).reload
+      expect(elsewhere).to have_attributes(billable: true, blocking_reasons: [])
+      expect(Regulation::OciBlock.active?(elsewhere)).to be(false)
+      here = record!(request)
+      expect(here.blocking_reasons).to include("oci_secondary_active")
+      expect(Regulation::OciBlock.active?(elsewhere.reload)).to be(false)
     end
 
     it "procedimento sem ligação, principal ou de pedido não-OCI nunca bloqueia" do

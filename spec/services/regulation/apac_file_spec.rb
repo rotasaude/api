@@ -158,6 +158,23 @@ RSpec.describe Regulation::ApacFile, type: :model do
     expect(built.bytes).not_to include("23000")
   end
 
+  # Fix round 1 (Q46): apa_cnspct, apa_cnsres e apa_cnsdir são obrigatórios; a
+  # APAC sem eles (ou a OCI só com o principal, sem o CBO do executante) não se
+  # escreve — writable? é a rede de segurança que a deixa em `skipped`.
+  it "paciente sem CNS ou OCI só com o principal (sem CBO) → writable? false; build levanta sem o valor" do
+    expect(described_class.writable?(apac)).to be(true)
+    [ apac(cns: nil), apac(requester_cns: nil), apac(authorizer_cns: nil), apac(birth_date: nil),
+      apac(procedures: [ described_class::Procedure.new(code: "0901010014", cbo: nil, quantity: 1, value_cents: 23_000) ]) ].each do |broken|
+      expect(described_class.writable?(broken)).to be(false)
+    end
+    expect { described_class.build(header: header, apacs: [ apac(cns: nil) ]) }
+      .to raise_error(ArgumentError, "campo numérico fora do layout (15 posições)")
+    principal_only = apac(procedures: [ described_class::Procedure.new(code: "0901010014", cbo: "225125", quantity: 1, value_cents: 23_000) ])
+    rows = lines(described_class.build(header: header, apacs: [ principal_only ]))
+    expect(rows.map { |row| row[0, 2] }).to eq(%w[01 14 13 06])
+    parse("13", rows[2])
+  end
+
   it "campo fora do layout levanta sem citar o valor; inspect sem dado pessoal" do
     expect { described_class.build(header: header, apacs: [ apac(cns: "12345678901234567") ]) }
       .to raise_error(ArgumentError, "campo numérico fora do layout (15 posições)")
