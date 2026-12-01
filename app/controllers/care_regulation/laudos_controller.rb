@@ -20,16 +20,12 @@ module CareRegulation
                                                      .preload(:patient, :requester_unit, :requested_procedures, :laudo,
                                                               requester_user: :professional,
                                                               authorizations: { care_offer: :care_provider }).find_by(id: params[:id])
-      return not_found unless found && found.laudo && reader?(found)
+      return not_found unless found && found.laudo && found.laudo_reader?(Current.user)
 
       bytes = found.laudo.signed_signature&.signed_pdf_bytes || Regulation::LaudoPdf.call(found.laudo)
       Trail.person_viewed!(user: Current.user, patient_id: found.patient_id)
       response.headers["Cache-Control"] = "no-store"
       send_data bytes, type: "application/pdf", disposition: "attachment", filename: "laudo-regulacao-#{found.id}.pdf"
     end
-
-    private
-
-    def reader?(found) = regulator? || found.requester_user_id == Current.user.id
   end
 end
