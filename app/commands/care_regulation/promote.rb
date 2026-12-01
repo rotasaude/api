@@ -75,7 +75,8 @@ module CareRegulation
       return target unless laudo
 
       rules = LaudoRequest.check(kind: kind, target_code: target.code, cid10: diagnosis.payload[:cid10],
-                                 laudo: LaudoRequest.stored_laudo(draft), procedures: LaudoRequest.stored_procedures(draft), today: today)
+                                 laudo: LaudoRequest.stored_laudo(draft), procedures: LaudoRequest.stored_procedures(draft),
+                                 release: Terminology::Sigtap.release_in_force(now)) # Q56: a mesma release do canônico
       rules.failure? ? rules : target
     end
 
@@ -93,9 +94,7 @@ module CareRegulation
       return unless signing
 
       laudo = RegulationLaudo.find_by(regulation_request_id: draft.id)
-      return unless laudo && laudo.regulation_request.patient.cpf.present?
-
-      Signatures::OpenRequest.call(laudo, now: now, usable: signing)
+      Regulation::LaudoSignature.open(laudo, now: now, usable: signing) if laudo
     end
     private_class_method :revalidate, :promote!, :open_signature!
   end

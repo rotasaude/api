@@ -131,14 +131,15 @@ module Signatures
       built(LAUDO_SCHEMA, head.merge("schema" => LAUDO_SCHEMA, "request" => body, "laudo" => content))
     end
 
-    # Q51: o rótulo e a competência de cada procedimento são os da SIGTAP
-    # vigente no ATO — a release ativa da competência do requested_at (fuso da
-    # cidade), ou a última anterior (Terminology::Sigtap.release_for) —, nunca a
-    # release mais nova. O principal primeiro; depois a ordem gravada. Código sem
-    # rótulo na release sai com label nil (o esquema recusa; o PDF mostra "—").
-    # Também a fonte do Regulation::LaudoPdf (antes da assinatura).
+    # Q51, Q56: o rótulo e a competência de cada procedimento são os da SIGTAP
+    # em vigor no ATO da promoção (Terminology::Sigtap.release_in_force no
+    # requested_at: a mesma release do LaudoRules da promoção e do complemento),
+    # nunca a release mais nova nem a ativada depois. O principal primeiro;
+    # depois a ordem gravada. Código sem rótulo na release sai com label nil (o
+    # esquema recusa; o PDF mostra "—"). Também a fonte do Regulation::LaudoPdf
+    # (antes da assinatura).
     def laudo_procedures(request)
-      release = request.requested_at && Terminology::Sigtap.release_for(request.requested_at.in_time_zone.strftime("%Y%m"))
+      release = request.requested_at && Terminology::Sigtap.release_in_force(request.requested_at)
       rows = request.requested_procedures.to_a
       names = release ? SigtapProcedure.where(release_id: release.id, code: rows.map(&:sigtap_code)).pluck(:code, :name).to_h : {}
       principal, others = rows.partition { |row| row.role == "principal" }

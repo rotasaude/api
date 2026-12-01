@@ -30,11 +30,14 @@
 # - Q35 (Task 15): laudo com a assinatura CONCLUÍDA (SignatureRequest `signed`
 #   do RegulationLaudo) não muda — CID principal (cid10), CID secundário,
 #   resumo, achados, caráter, clínica e procedimentos; só a justificativa do
-#   26a. Mudança → laudo_signed path laudo (o laudo reenviado igual passa e não
-#   sobe a versão). Pendente ou de volta ao papel: a regra da Task 5 (o pedido
-#   pendente assina o laudo novo). O pedido de assinatura é travado (FOR UPDATE)
-#   antes da conferência: assinatura em curso termina antes, e o laudo não muda
-#   entre o canônico assinado e a gravação.
+#   26a (ciap2 e suggested_color seguem a regra do 26a, Q54: não estão no
+#   canônico). Mudança → laudo_signed path laudo; igual (procedimentos em
+#   qualquer ordem) passa sem revalidar no LaudoRules e sem subir a versão.
+#   Pendente ou de volta ao papel: a regra da Task 5 (o pedido pendente assina
+#   o laudo novo), com o LaudoRules na SIGTAP em vigor na promoção (Q56). O
+#   pedido de assinatura é travado (FOR UPDATE) antes da conferência: a
+#   assinatura em curso termina antes, e o laudo não muda entre o canônico
+#   assinado e a gravação.
 module CareRegulation
   module Complement
     KEYS = %w[justification cid10 ciap2 suggested_color laudo procedures].freeze
@@ -142,19 +145,23 @@ module CareRegulation
     end
 
     # -> nil (nada muda no laudo: A13) | payload do LaudoRules a gravar | Result (recusa).
+    # Q56: o LaudoRules na SIGTAP em vigor na promoção (a do canônico).
+    # Q35: assinado, compara antes — igual, nada a revalidar (uma SIGTAP nova
+    # não prende o complemento); diferente, laudo_signed.
     def laudo_values(request, attrs, cid10)
       sent = LAUDO_ONLY.any? { |key| attrs.key?(key) }
       changed_cid = cid10 != request.cid10
-      signed = signed_laudo?(request)
-      return laudo_signed if signed && changed_cid
+      if signed_laudo?(request)
+        return laudo_signed if changed_cid || (sent && !same_laudo?(request, attrs))
+
+        return nil
+      end
 
       rules = LaudoRequest.check(kind: request.authorization_kind, target_code: request.target_code, cid10: cid10,
                                  laudo: attrs.fetch("laudo") { LaudoRequest.stored_laudo(request) },
-                                 procedures: attrs.fetch("procedures") { LaudoRequest.stored_procedures(request) })
-      # Assinado: o que veio e não passa, ou passa diferente do guardado, mudaria o laudo.
-      return laudo_signed if signed && sent && (rules.failure? || rewrites?(request, rules.payload))
+                                 procedures: attrs.fetch("procedures") { LaudoRequest.stored_procedures(request) },
+                                 release: Terminology::Sigtap.release_in_force(request.requested_at))
       return rules if rules.failure?
-      return nil if signed
 
       sent || changed_cid ? rules.payload : nil
     end
@@ -165,15 +172,31 @@ module CareRegulation
       laudo.present? && SignatureRequest.lock.find_by(document_type: "RegulationLaudo", document_id: laudo.id)&.status == "signed"
     end
 
-    # O payload do LaudoRules difere do laudo e dos procedimentos guardados?
-    def rewrites?(request, payload)
+    # O enviado é o guardado? Texto sem os espaços das pontas (vazio = null), CID
+    # sem ponto e em maiúscula; procedimentos como conjunto (código, papel e
+    # quantidade), sem ordem. Chave ausente = o guardado. Forma estranha = diferente.
+    def same_laudo?(request, attrs)
       laudo = request.laudo
-      stored = { clinical_summary: laudo.clinical_summary, cid_secondary: laudo.cid_secondary, findings: laudo.findings,
-                 character: laudo.character, clinic: laudo.clinic }
-      procedures = request.requested_procedures.map { |row| { sigtap_code: row.sigtap_code, role: row.role, quantity: row.quantity } }
-      payload.fetch(:laudo).slice(*stored.keys) != stored ||
-        payload.fetch(:procedures).map { |item| item.slice(:sigtap_code, :role, :quantity) } != procedures
+      if attrs.key?("laudo")
+        sent = attrs["laudo"]
+        return false unless sent.is_a?(Hash)
+
+        sent = sent.to_h.stringify_keys
+        stored = [ laudo.clinical_summary, laudo.cid_secondary, laudo.findings, laudo.character, laudo.clinic ]
+        given = [ comparable(sent["clinical_summary"]), comparable(sent["cid_secondary"])&.delete(".")&.upcase,
+                  comparable(sent["findings"]), comparable(sent["character"]), comparable(sent["clinic"]) ]
+        return false unless given == stored.map { |value| comparable(value) }
+      end
+      return true unless attrs.key?("procedures")
+
+      sent = attrs["procedures"]
+      return false unless sent.is_a?(Array) && sent.all?(Hash)
+
+      given = sent.map { |item| item.to_h.stringify_keys.values_at("sigtap_code", "role", "quantity") }
+      given.sort_by(&:to_s) == request.requested_procedures.map { |row| [ row.sigtap_code, row.role, row.quantity ] }.sort_by(&:to_s)
     end
+
+    def comparable(value) = value.is_a?(String) ? value.strip.presence : value
 
     def laudo_signed = Result.fail(:laudo_signed, details: { path: "laudo" })
 
@@ -189,6 +212,7 @@ module CareRegulation
     end
 
     def invalid(path) = Result.fail(:invalid_request, details: { path: path })
-    private_class_method :shape, :values, :requester_cbo, :laudo_values, :signed_laudo?, :rewrites?, :laudo_signed, :target_of, :invalid
+    private_class_method :shape, :values, :requester_cbo, :laudo_values, :signed_laudo?, :same_laudo?, :comparable,
+                         :laudo_signed, :target_of, :invalid
   end
 end
