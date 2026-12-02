@@ -128,6 +128,42 @@ RSpec.describe TestSelect do
     expect(select_for("config/job_catalog.yml").full).to be true
   end
 
+  describe "arquivos de tarefas recorrentes" do
+    def write_spec(path, body)
+      FileUtils.mkdir_p(File.dirname(File.join(@root, path)))
+      File.write(File.join(@root, path), body)
+    end
+
+    it "resolve config/recurring.yml pelos specs que citam o arquivo" do
+      write_spec("spec/jobs/purge_job_spec.rb", 'parse(Rails.root.join("config/recurring.yml"))')
+      write_spec("spec/config/queue_spec.rb", 'parse(Rails.root.join("config", "recurring.yml"))')
+      write_spec("spec/jobs/platform_job_spec.rb", 'parse(Rails.root.join("config/recurring_platform.yml"))')
+
+      r = select_for("config/recurring.yml")
+
+      expect(r.full).to be false
+      expect(r.specs).to eq((%w[spec/config/queue_spec.rb spec/jobs/purge_job_spec.rb] + CORE).sort)
+      expect(r.reasons).to include("config: config/recurring.yml → 2 specs")
+    end
+
+    it "resolve config/recurring_platform.yml pelos specs que citam o arquivo" do
+      write_spec("spec/jobs/purge_job_spec.rb", 'parse(Rails.root.join("config/recurring.yml"))')
+      write_spec("spec/jobs/platform_job_spec.rb", 'parse(Rails.root.join("config/recurring_platform.yml"))')
+
+      r = select_for("config/recurring_platform.yml")
+
+      expect(r.full).to be false
+      expect(r.specs).to eq((%w[spec/jobs/platform_job_spec.rb] + CORE).sort)
+    end
+
+    it "pede suíte completa quando nenhum spec fora do núcleo cita o arquivo" do
+      expect(select_for("config/recurring.yml").full).to be true
+
+      write_spec("spec/invariants/i_spec.rb", 'Rails.root.join("config/recurring.yml")')
+      expect(select_for("config/recurring.yml").full).to be true
+    end
+  end
+
   it "pede suíte completa e avisa para arquivo sem regra" do
     r = select_for("Procfile")
 
