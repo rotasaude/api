@@ -33,6 +33,11 @@ module TestSelect
                                    spec/queries/admin/queues_query_spec.rb spec/requests/admin/api/queues_spec.rb]
   }.freeze
 
+  # Arquivo de config lido por muitos specs, que crescem com ele (cada job
+  # recorrente novo traz um spec que lê o arquivo): entram os specs que citam o
+  # nome do arquivo. A guarda dos argumentos (spec/architecture) roda no núcleo.
+  CITED_CONFIGS = %w[config/recurring.yml config/recurring_platform.yml].freeze
+
   ROUTE_WORD = /\b(?:namespace|scope|resources?|get|post|patch|put|delete)\s+[:"']?(\w+)/.freeze
 
   module_function
@@ -87,6 +92,8 @@ module TestSelect
       ruby_source(file, st)
     elsif CONFIG_SPECS.key?(file)
       found(st, file, "config", existing(st, CONFIG_SPECS.fetch(file)))
+    elsif CITED_CONFIGS.include?(file)
+      found(st, file, "config", useful(st, citing(st, File.basename(file))))
     elsif file == "config/routes.rb"
       routes(file, st, routes_diff)
     elsif (m = file.match(%r{\Aapp/views/([^/]+)/}))
@@ -114,6 +121,10 @@ module TestSelect
 
   def all_specs(st)
     glob(st[:root], ["spec/**/*_spec.rb"])
+  end
+
+  def citing(st, name)
+    all_specs(st).select { |s| File.read(File.join(st[:root], s), encoding: "UTF-8").include?(name) }
   end
 
   def found(st, file, kind, specs)
