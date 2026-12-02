@@ -78,8 +78,10 @@ module VaccinationHelpers
 
   # Membership health_professional, vínculo profissional na unidade da sala
   # com o CBO (vacinador 3222*/2235*/225*) e o vínculo ativo à sala (Desvio 6).
+  # Sufixo de 64 bits: um cenário cria dezenas de membros (um por dose do
+  # `create_immunization!`), e com 24 bits o e-mail colidiu no noturno de 01/12.
   def room_member!(room, role: "vaccinator", cbo: "322205")
-    user = screener!(room.health_unit, cbo: cbo, email: "#{role.tr('_', '-')}-#{SecureRandom.hex(3)}@cidade.gov.br")
+    user = screener!(room.health_unit, cbo: cbo, email: "#{role.tr('_', '-')}-#{SecureRandom.hex(8)}@cidade.gov.br")
     VaccineRoomStaff.create!(vaccine_room: room, user: user, role: role, granted_by_user: pharmacy_admin!, granted_at: Time.current)
     user
   end
