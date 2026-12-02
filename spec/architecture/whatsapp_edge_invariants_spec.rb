@@ -82,7 +82,7 @@ RSpec.describe "WhatsApp edge invariants (module 01 closing criteria)" do
                                              .fetch("production").fetch("purge_inbound_raw")
 
       expect(task).to include("class" => "PurgeInboundRawJob",
-                              "args" => { "older_than_days" => PurgeInboundRawJob::RAW_RETENTION_DAYS })
+                              "args" => [ { "older_than_days" => PurgeInboundRawJob::RAW_RETENTION_DAYS } ])
     end
 
     it "clears raw older than the window and keeps raw inside it" do

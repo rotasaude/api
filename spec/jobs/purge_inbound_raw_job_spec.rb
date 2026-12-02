@@ -48,7 +48,7 @@ RSpec.describe PurgeInboundRawJob, type: :job do
 
     it "is scheduled in production against PurgeInboundRawJob at RAW_RETENTION_DAYS" do
       expect(task["class"]).to eq("PurgeInboundRawJob")
-      expect(task["args"]).to eq("older_than_days" => described_class::RAW_RETENTION_DAYS)
+      expect(task["args"]).to eq([ { "older_than_days" => described_class::RAW_RETENTION_DAYS } ])
     end
   end
 
