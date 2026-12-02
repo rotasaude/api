@@ -4,6 +4,7 @@ require "rails_helper"
 # de metas do CEO, indicadores B1/B2 da eSB e a lista das eSB. Leitores dos
 # painéis (municipal_admin, analyst), só contagens, sem trilha.
 RSpec.describe "Saúde bucal — painéis", type: :request do
+  include ActiveSupport::Testing::TimeHelpers
   let!(:city) { dental_city! }
   let(:ceo) { ceo_unit!(type: "II") }
   let(:dentist) { dentist!(ceo) }
@@ -14,6 +15,9 @@ RSpec.describe "Saúde bucal — painéis", type: :request do
   def goals(unit: ceo, month: self.month) = get("/dental/ceo_goals", params: { health_unit_id: unit.id, month: month }.compact)
 
   describe "GET /dental/ceo_goals" do
+    # Meio do mês: perfil criado no dia 1 já tem o próprio mês avaliado (O35)
+    # e o mês sem produção conta como falta; o noturno de 01/12 caiu nisso.
+    before { travel_to(Time.zone.today.change(day: 15).noon) }
     let!(:consultation) { finalized_dental!(unit: ceo, by: dentist, citizen: verified_citizen!(1, social_name: "Mariana")) }
 
     it "analista → 200 na forma do §10 com history; goal/done numéricos, value string; sem trilha nem dado do paciente" do
