@@ -36,6 +36,6 @@ RSpec.describe Ledi::PurgeStalePayloadsJob do
     described_class.perform_now
     expect(CityConnection.with(city) { DomainEvent.where(name: "ledi.payload_purged").count }).to eq(0)
     task = YAML.load_file(Rails.root.join("config/recurring.yml"), aliases: true).dig("default", "ledi_purge_stale_payloads")
-    expect(task).to include("class" => "Ledi::PurgeStalePayloadsJob", "args" => { "older_than_days" => 90 })
+    expect(task).to include("class" => "Ledi::PurgeStalePayloadsJob", "args" => [ { "older_than_days" => 90 } ])
   end
 end
