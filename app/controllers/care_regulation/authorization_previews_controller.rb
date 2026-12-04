@@ -3,8 +3,9 @@
 # FPO, o saldo, a reserva e o número que a autorização teria, sem gravar nada
 # (Regulation::AuthorizationPreview). Só a query listada (outra chave → 422
 # invalid_request com o nome); nenhum dado do paciente nem do laudo na URL nem
-# na resposta, e por isso sem trilha. Rota só do laudo: care_regulation_apac
-# utilizável (403 feature_disabled).
+# na resposta, e por isso sem trilha. Exige care_regulation_apac utilizável
+# (403 feature_disabled); o dashboard também a chama no BPA (teto, Q5) e lê
+# esse 403 como "sem teto" (Q77).
 module CareRegulation
   class AuthorizationPreviewsController < BaseController
     QUERY = %w[offer_id financing faec_program].freeze
