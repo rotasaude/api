@@ -21,8 +21,8 @@ module Signatures
     ADDENDUM_SCHEMA = "rotasaude.consultation_addendum.v1".freeze
     DOCUMENT_SCHEMA = "rotasaude.clinical_document.v1".freeze
     LAB_REPORT_SCHEMA = Lab::ReportContent::SCHEMA
-    # Módulo 26b (Task 15): esquema da clinical-v1.3.0 do contracts (ainda sem
-    # tag; SHA-256 preso em spec/services/signatures/canonical_vector_spec.rb).
+    # Módulo 26b (Task 15): esquema da tag clinical-v1.3.0 do contracts (SHA-256
+    # preso em spec/services/signatures/canonical_vector_spec.rb).
     LAUDO_SCHEMA = "rotasaude.regulation_laudo.v1".freeze
     SCHEMA_FILES = { CONSULTATION_SCHEMA => Rails.root.join("config/clinical/consultation-v1.json"),
                      ADDENDUM_SCHEMA => Rails.root.join("config/clinical/consultation-addendum-v1.json"),
