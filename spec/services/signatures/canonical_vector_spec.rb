@@ -17,8 +17,8 @@ RSpec.describe "Vetor RFC 8785 do contracts (clinical-v1.0.0)" do
                             "addendum-structured.jcs" => "6ba35a6bd3dab76bdbe515769608fe30473dd3acc15e280672b8b41e54259279")
   end
 
-  # Módulo 26b, Task 15: o laudo de regulação (clinical-v1.3.0, ainda sem tag;
-  # contracts feat/mod-26b-apac, commit cd7cead). Esquema e vetores presos ao SHA-256.
+  # Módulo 26b, Task 15: o laudo de regulação (contracts, tag clinical-v1.3.0).
+  # Esquema e vetores presos ao SHA-256.
   it "os SHA-256 dos dois vetores do laudo e do esquema copiado são os do contracts" do
     expect(sums).to include("laudo-oci.jcs" => "0c79a781292879577305bedc8ce8daa7ffc016d8c1879035d0f6576a83519d2a",
                             "laudo-aih.jcs" => "828a00280d595c296be4c29ca4cb385f09c38baa8ed832238e438c1bda0821a6")
