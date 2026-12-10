@@ -35,3 +35,13 @@
 
 # Relatório da SimpleCov
 /coverage/
+
+# artefatos de agente/IA — não versionar
+.claude/
+.claude-artifacts/
+.cycle/
+.agents/
+.test-runs/
+.specstory/
+CLAUDE.md
+AGENTS.md
